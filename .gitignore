@@ -1,0 +1,14 @@
+# Build output
+/build/
+*.o
+*.d
+# Packaging output
+/packaging/out/
+*.deb
+*.changes
+*.buildinfo
+# Prototype captures and downloaded images never go in the repository
+*.img
+*.zip
+*.apk
+/prototype/captures/
