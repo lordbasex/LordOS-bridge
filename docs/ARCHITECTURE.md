@@ -21,8 +21,12 @@ change.
 5. **Isolation LordOS already has, per app:** a cgroup scope, Landlock, and the firewall's per-app rows (lord-netperm
    reads the scope). A Windows program launched in its own scope `lordbridge-<app>.scope` gets **its own firewall row**
    (allow, ask, block the network per Windows app) — something no other Linux launcher offers.
-6. **Flatpak is not supported** on LordOS (roadmap decision), so Bottles is not an option; LordBridge is its native
-   counterpart.
+6. **Flatpak is supported on LordOS since 0.8.9** (approved 2026-11-19, with its own reviewed exceptions). Its
+   pattern (an app source installed from the Store, a launch path built in C, a root-owned scope as the app's
+   identity, a catalog parsed by a sandboxed helper) is the precedent LordBridge's Android hooks follow. Bottles stays
+   out: LordBridge is its native counterpart with per-app firewall rows.
+7. **Android uses Waydroid's images, not Waydroid's root side** (direction approved 2026-12-06): LordOS's own
+   `lord-droid` launcher builds an unprivileged user-namespace container; see docs/ANDROID.md.
 
 ## Pieces
 
@@ -33,7 +37,7 @@ LordBridge Manager (LordOS app)         Files: "Open with LordBridge"     Dock /
 lordbridge (C, user process): detect · doctor · runtimes · apps · launch
             │  posix_spawn, fixed argv, its own scope, Landlock, firewall row
             ▼
-engines: wine (system or a version) · umu-run + Proton · waydroid (root actions via admin.c) · fex (ARM64)
+engines: wine (system or a version) · umu-run + Proton · Android images (lord-droid via admin.c) · fex (ARM64)
 ```
 
 - `src/detect.c` — what a file is, from its bytes only (ELF, PE with GUI/.NET/DLL, MSI, Mach-O, APK with its ABIs).

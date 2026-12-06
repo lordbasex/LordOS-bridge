@@ -1,0 +1,13 @@
+name: build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (no warnings allowed)
+        run: make CFLAGS="-O2 -g -Werror"
+      - name: Unit tests (ASan + UBSan)
+        run: make test

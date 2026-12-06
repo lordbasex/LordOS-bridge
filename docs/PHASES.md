@@ -1,23 +1,147 @@
-# LordBridge phases
+# LordBridge stages
 
-Each phase ends with something a person can use and check. Effort is rough, for one developer with Claude.
+Android comes first (the maintainer's order, 2026-12-06), then Windows. Each stage ends with something a person can use
+and check on a LordOS machine. Every **LordOS hook** below is a reviewed exception: it is written only after the LordOS
+maintainer approves it and it is recorded in LordOS's `AGENTS.md`. Effort is in **agent-hours** (one coding agent
+working), with the wall-clock time at our usual pace of several agents in parallel.
 
-| Phase | What | Needs from LordOS | Feasibility | Effort |
-|---|---|---|---|---|
-| **0** | repo, `detect`, `doctor`, runtime layout, docs | nothing | done | — |
-| **1 · Wine** | `app add/run/stop`, a prefix per app, Debian's wine from the Store, Xwayland, the .exe's icon in the Dock, "Open with LordBridge" in Files, Manager app | the `lord.bridge` exception (review) | **high** | 2–3 weeks |
-| **2 · Versions** | `runtime install/use/remove`, per-app pins, winetricks verbs, recipes | signed catalog + sandboxed downloader (review) | **high** | 2 weeks |
-| **3 · Proton / games** | umu-run + GE-Proton outside Steam, Steam's own games listed, DXVK/VKD3D, gamepads, per-game FPS cap | Vulkan (there), gamepad input in Xwayland (check) | **medium-high** | 2–4 weeks |
-| **4 · Android** | Waydroid: binder module, container start/stop, APK install, one window per app | 2–3 root actions in admin.c (review), Waydroid's Wayland windows on lord-server (test) | **medium-low** | 4–8 weeks |
-| **5 · ARM64** | FEX / Box64 on the Raspberry Pi 5 for x86 Linux and Wine | FEX packages, Pi 5 testing | medium | 3+ weeks |
-| **6 · macOS** | Mach-O inspector; Darling for command-line tools | none | **low** (GUI apps: no-go) | research |
+## Summary
 
-## Phase 1 in detail (the first useful one)
+| Stage | What | LordOS hooks | Feasibility | Agent-h | Wall-clock |
+|---|---|---|---|---|---|
+| **0** | repo, `lordbridge detect/doctor`, runtime layout | none | done | — | — |
+| **A0 · Android spike** | stock Waydroid on a throwaway test VM: windows on lord-server, GPU, input, clipboard, audio; unprivileged-container proof | none | **done (part 1), see ANDROID.md** | 15 | 6 h |
+| **A1 · Android MVP** | Android 13 on x86-64 PCs, own launcher, F-Droid in the Store, guided Google Play | X1–X14 | medium | ~140 | 30–40 h over 3–4 days |
+| **A2 · ARM apps** | translation profiles at install: General (libndk_translation) or Games (libhoudini), downloaded on the person's request, hash-pinned | X2 slot, X11 host, legal check | medium | 25 | 6–8 h |
+| **A8 · Own ARM translator** | LordOS's clean-room ARM64 → x86-64 translator (NativeBridge), default once it passes the compatibility bar | none new | research | estimate after A1, measured | months |
+| **A3 · Devices and privacy** | camera through a proxy, mic, location, sensors, per-app permissions mirror | camera proxy, location provider | medium | 45 | 10–12 h |
+| **A4 · Raspberry Pi 5** | arm64 images, v3d GPU, 16 KB page question | kernel decision | medium-low | 25+ | 8 h + kernel |
+| **A5 · Newer Android** | Waydroid's Android 16 images, or our own signed LineageOS builds | none new | medium | 30 / ongoing | — |
+| **A6 · VM-grade isolation** | Android in a Machines-style microVM with per-app windows | QEMU display path | low-medium | ~300 | ~2 weeks |
+| **A7 · microG** | FOSS Google-services replacement | none new | medium | 20 | 5 h |
+| **W1 · Wine** | `app add/run/stop`, a prefix per app, Manager app, "Open with LordBridge" | `lord.bridge.*` | **high** | 50 | 12–15 h |
+| **W2 · Versions** | `runtime install/use/remove`, per-app pins, recipes, winetricks verbs | signed catalog + downloader | **high** | 35 | 8–10 h |
+| **W3 · Proton / games** | umu-run + GE-Proton outside Steam, DXVK/VKD3D, gamepads | none beyond W1/W2 | medium-high | 45 | 10–12 h |
+| **W4 · ARM64 x86** | FEX / Box64 on the Raspberry Pi 5 for x86 Linux and Wine | FEX packages | medium | 40 | 10 h |
+| **W5 · macOS** | Mach-O inspector; Darling for command-line tools only | none | low (GUI apps: no-go) | research | — |
 
-1. `lordbridge app add <file.exe>` → an app id, a prefix in `prefixes/<id>`, the engine and version chosen, the icon
-   taken from the PE's resources (parsed like `detect`, in a sandbox).
+## A0 · Android spike (prototype)
+
+Deliverables: a page of screenshots and findings (docs/ANDROID.md, "Prototype"), a yes/no on each piece, and the
+exact list of LordOS hooks. Runs only on a throwaway PROXMOX_HOST test VM with LordOS test packages; stock Waydroid
+from its official repository is acceptable there only to measure. Only F-Droid is installed; GApps, libhoudini and
+libndk are not downloaded.
+
+Part 2 (still open): boot Waydroid's images in an **unprivileged** user-namespace container (`lxc.idmap` to a subuid
+range, only binder and render nodes bind-mounted, no `chmod 777`, network through `pasta`). If it fails, A1 switches
+to approach A6 (VM) or stops.
+
+## A1 · Android MVP (x86-64, Android 13, one Android per computer)
+
+Deliverables:
+
+1. `lord-droid` (C, in LordOS `server/src/droid/`): the root launcher started only through admin.c. Verifies the
+   images against the signed list, mounts `system.img` and `vendor.img` read-only, builds the namespaces with an
+   idmap, the scope `lordos-android-<uid>.scope`, seccomp, bounded capabilities, the device filter.
+2. Network through `pasta`: one firewall row "Android", Monitor counters; no bridge, NAT, dnsmasq or root iptables.
+3. lord-server identity: a dedicated `wp_security_context` socket (engine `lordos.android`), windows grouped per
+   `waydroid.<package>` app id with the app's icon, theme frames, audio as one "Android" app (mic asks).
+4. `lord-droidd`, the person's sandboxed host agent: binder only through fds handed by admin.c; list, launch,
+   install-from-fd, uninstall, notifications into LordOS notifications, the GSF id for the Google flow.
+5. Images: signed catalog with Waydroid's VANILLA and GAPPS x86_64 images (name, size, SHA-256), sandboxed fetcher.
+6. Store: "Android apps" live with F-Droid (signed index-v2, sandboxed parser), install/update/remove, "Installed",
+   the "Add Google Play" card (off by default, person-driven, docs/ANDROID.md §4) and "Open Google Play".
+7. Settings → Android: on/off, start on demand, the `~/Android` shared folder, storage, Remove Google Play, Remove
+   Android (data to the Trash).
+8. `lordbridge`: `doctor` reports binder, pasta and images; `detect app.apk` (ABIs, min SDK) feeds the Store's "will it
+   run" label; `lordbridge android install <apk>` for the terminal.
+9. Tests: launcher plan tests, admin refusal tests, binder client fuzz, F-Droid index parser tests and fuzz, a headless
+   lord-server test with a fake `waydroid.*` client, e2e on a PROXMOX_HOST test VM with screenshots, a Claude Security
+   review per feature.
+
+LordOS hooks (each to be approved; details in docs/ANDROID.md §6):
+
+| # | Hook | Kind |
+|---|---|---|
+| X1 | admin.c `android-binder`: `modprobe binder_linux devices=binder,hwbinder,vndbinder`, nodes stay root 0600 | root action |
+| X2 | admin.c `android-image-install <slot>`: image by fd, size + SHA-256 against the signed list | root action |
+| X3 | admin.c `android-start` / `android-stop` (uid from the session): runs `lord-droid` with argv built in C; stop on logout | root action (2 verbs) |
+| X4 | admin.c `android-binder-fds`: opens the binder nodes and hands the fds to `lord-droidd` (`admin_say_fd`) | root action |
+| X5 | admin.c `android-remove`: deletes images and `/var/lib/lordos/android/<uid>` only | root action |
+| X6 | `lord-droid`, a root launcher creating an unprivileged container (subuid range, scope, seccomp, device filter) | new root program |
+| X7 | `lord.android.*` in lord-server: launch, install from the Store, remove, start, stop; ids checked in C | JS→program |
+| X8 | `lord-droidd`: sandboxed helper allowed only `BINDER_*` ioctls on handed fds | helper with one ioctl family |
+| X9 | a dedicated `wp_security_context` socket for Android, bind-mounted into the container | compositor |
+| X10 | F-Droid index parser helper + signature check (own RSA verify, or a helper allowed OpenSSL) | parser + crypto |
+| X11 | fetcher for `ota.waydro.id` (+ its mirror) and `f-droid.org`, fixed hosts, size caps | network path |
+| X12 | `fsops_protected`: Android data, images, `waydroid.*` desktop entries; `~/Android` stays writable | deny list |
+| X13 | dependencies: `passt` (already used by Machines), optionally libgbinder in `lord-droidd` only; no LXC, no Waydroid Python, no dnsmasq | dependency policy |
+| X14 | the "Add Google Play" card downloading Waydroid's GAPPS image on request | product + legal decision |
+
+Direction approved by the maintainer on 2026-12-06: approach A (Waydroid's Android images with our own `lord-droid`
+launcher, not Waydroid's privileged LXC). It supersedes the 2026-11-22 "Android only as a Machines VM" decision. Each
+hook X1–X14 still needs its own review before it is written in LordOS; until then the launcher and the manager are
+developed and tested in this repository, on test VMs, and the LordOS side stays a proposal.
+
+## A2 · ARM apps on PCs: translation profiles
+
+When Android is turned on, the person picks a translation profile (changeable later in Settings → Android):
+**General apps** = libndk_translation (Google, from Google's official ChromeOS recovery image) or **Games** =
+libhoudini (Intel; offered only once a publisher source we can pin is confirmed). Both are downloaded at the person's
+request, SHA-256 pinned in our signed catalog, extracted by a sandboxed helper, installed by an X2 slot, and **never
+shipped or hosted by us**. Per-app "needs ARM translation" labels from `lordbridge detect`. Not needed on the Raspberry
+Pi. Same legal check as Google Play. Details: docs/ANDROID.md §5.1.
+
+## A8 · LordOS's own ARM → x86-64 translator
+
+Clean room only: no reverse engineering of libhoudini or libndk_translation (licences forbid it; it would taint our
+code). We learn from QEMU user-mode TCG, AOSP's open-source Berberis (Apache-2.0), box64 and FEX-Emu designs, and
+Android's public NativeBridge interface. Stages: (1) NativeBridge plug-in shell + interpreter for correctness tests;
+(2) block JIT ARM64 → x86-64 with a corpus (CTS native tests, popular F-Droid apps); (3) thunks for libc, libm, GLES,
+Vulkan; (4) games and general profiles; (5) the default when it passes the compatibility bar on an agreed app list.
+A multi-month research project, estimated with measurements after A1 ships. Details: docs/ANDROID.md §5.2.
+
+## A3 · Devices and privacy
+
+Camera through a proxy with LordOS's `camera` permission (never the device node in the container), mic indicator,
+location from LordOS's own provider, sensors, per-app network rules mapped to firewall rows, per-app permission mirror
+in Settings → Privacy, "Open with" an Android app through a lent copy of the file.
+
+## A4 · Raspberry Pi 5 / arm64
+
+arm64 images (no translation), v3d GPU, and the page size: LordOS's Pi kernel uses 16 KB pages, Android 13 expects 4 KB.
+
+## A5 · Newer Android
+
+Follow Waydroid's Android 16 images, or build our own LineageOS images signed by us with a monthly patch cadence (a
+standing cost).
+
+## A6 · VM-grade isolation
+
+Android in a Machines-style microVM; per-app windows need a Wayland proxy over vsock or a QEMU with rutabaga
+cross-domain (not in Debian 13's QEMU). The fallback if A0 part 2 says no.
+
+## A7 · microG
+
+Apache-2.0 replacement for Google services, for people who want no Google; needs signature spoofing in the image.
+
+## W1 · Wine (the first Windows stage)
+
+1. `lordbridge app add <file.exe>` → an app id, a prefix in `prefixes/<id>`, the engine and version, the icon from the
+   PE's resources (parsed like `detect`, in a sandbox).
 2. `lordbridge app run <id>` → `posix_spawn` of wine with a fixed argv, `WINEPREFIX` set, in scope
-   `lordbridge-<id>.scope` (its firewall row), Landlock: its prefix and the folders the person allowed.
-3. LordOS: `lord.bridge.run(id)` etc. in lord-server (closed, checked), the Manager app (library, add, settings,
-   logs), a `.desktop` per app so the Dock, Search and the session restore treat it as any Linux app.
+   `lordbridge-<id>.scope` (its firewall row), Landlock limited to its prefix and the folders the person allowed.
+3. LordOS: `lord.bridge.*` in lord-server (closed, checked), the Manager app, a `.desktop` per app so the Dock, Search
+   and session restore treat it like any Linux app. Debian's `wine` from the Store.
 4. Checks: Notepad++, 7-Zip, a .NET program, an MSI installer; logs redacted; uninstall leaves nothing.
+
+Hook: `lord.bridge.*` runs `/usr/lib/lordos/bin/lordbridge` with fixed verbs (detect an fd, run/stop an app id, list
+runtimes), arguments checked in C, no shell.
+
+## W2–W5
+
+- **W2 · Versions**: signed catalog of engine builds (SHA-256 each) and a sandboxed downloader into the home folder
+  (a new network path, a hook). See docs/RUNTIMES.md.
+- **W3 · Proton**: umu-run + GE-Proton outside Steam; Steam's own Proton games need nothing from LordBridge.
+- **W4 · ARM64**: FEX / Box64 on the Raspberry Pi 5.
+- **W5 · macOS**: research only; Darling runs command-line Mach-O, not GUI apps.
