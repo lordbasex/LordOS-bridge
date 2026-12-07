@@ -37,8 +37,11 @@ What it does, step by step (re-running skips what is done; about 7 minutes the f
    (`persist.waydroid.multi_windows=true`).
 4. Turns off Android's on-screen keyboard (a hardware keyboard is there).
 5. `lordos-bridge-store refresh`: F-Droid's signed index (entry.jar signature with F-Droid's pinned key, then
-   index-v2 by its signed hash; parsed by the sandboxed `lordos-bridge-fdroid`). Then `search catima` and
-   `--backend waydroid install me.hackerchick.catima` (the APK is checked against the SHA-256 in the signed index).
+   index-v2 by its signed hash; parsed by the sandboxed `lordos-bridge-fdroid`), as the person. Then `search catima`
+   and `--backend waydroid install me.hackerchick.catima` under **sudo** (test VM only): the APK is checked against
+   the SHA-256 in the signed index, and the backend confirms Android's installed versionCode with
+   `waydroid shell -- dumpsys package`, which needs root on stock Waydroid. Without root the install is refused
+   ("installed version can't be confirmed").
 6. Opens Catima: it appears as **its own window on the LordOS desktop, with its icon in the Dock**.
 
 Variables: `MVP_APP=<package>` and `MVP_SEARCH=<text>` choose another app; `MVP_FDROID_APP=1` also installs the
@@ -50,10 +53,12 @@ F-Droid client app (its APK checked with F-Droid's GPG key) so you can browse an
 S=./build/lordos-bridge-store
 $S search "notes"                          # JSON rows: id, name, summary, compat (native / needs ARM translation)
 $S show org.fossify.notes                  # details, versions, permissions, anti-features
-$S --backend waydroid install org.fossify.notes
+# install/remove confirm through `waydroid shell` (root): run them with sudo and your store folder (test VM only)
+SD=~/.cache/lordos-bridge/store
+sudo $S --root $SD --backend waydroid install org.fossify.notes; sudo chown -R "$USER": $SD
 waydroid app launch org.fossify.notes      # a new LordOS window
-$S --backend waydroid installed            # what Android has
-$S --backend waydroid remove org.fossify.notes
+sudo $S --root $SD --backend waydroid installed     # what Android has
+sudo $S --root $SD --backend waydroid remove org.fossify.notes
 ./build/lordos-bridge android status --json
 ./build/lordos-bridge android disable --yes        # stops Android
 ```
