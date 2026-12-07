@@ -3,7 +3,10 @@
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -59,6 +62,40 @@ int main(void) {
     CHECK(droid_props(b, sizeof b, &c) > 0);
     CHECK(strstr(b, "ro.hardware.gralloc=gbm\n") && strstr(b, "multi_windows=true\n"));
     CHECK(droid_props(b, 64, &c) < 0);
+    CHECK(droid_props(b, sizeof b, &c) > 0);
+    CHECK(strstr(b, "waydroid.pulse_runtime_path=/run/pulse\n"));
+    /* /dev/input: the hwcomposer's three FIFOs, owned by `system` (here: whoever runs the test) */
+    {
+        char tmpl[] = "/tmp/droid-test-XXXXXX";
+        CHECK(mkdtemp(tmpl) != NULL);
+        int d = open(tmpl, O_RDONLY | O_DIRECTORY);
+        CHECK(d >= 0 && droid_dev_input(d, getuid(), getgid()) == 0);
+        struct stat st;
+        CHECK(fstatat(d, "input", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0775);
+        for (int i = 0; i < DROID_INPUT_FIFOS; i++) {
+            char f[64];
+            snprintf(f, sizeof f, "input/%s", droid_input_fifo[i]);
+            CHECK(fstatat(d, f, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISFIFO(st.st_mode) && (st.st_mode & 07777) == 0660 &&
+                  st.st_uid == getuid());
+            /* what the supervisor does: hold it read-write; then a read-only open (init's keychord scan) never blocks */
+            if (i == 0) {
+                int hold = openat(d, f, O_RDWR | O_NONBLOCK);
+                CHECK(hold >= 0);
+                int ro = openat(d, f, O_RDONLY);        /* would block forever without the holder */
+                CHECK(ro >= 0);
+                if (ro >= 0) close(ro);
+                if (hold >= 0) close(hold);
+            }
+            unlinkat(d, f, 0);
+        }
+        CHECK(!strcmp(droid_input_fifo[1], "wl_keyboard_events") && !strcmp(droid_input_fifo[3], "wl_tablet_events"));
+        /* an existing FIFO (a second start in the same /dev) is an error, not silently reused */
+        CHECK(mkfifoat(d, "input/wl_touch_events", 0600) == 0 && droid_dev_input(d, getuid(), getgid()) < 0);
+        unlinkat(d, "input/wl_touch_events", 0);
+        unlinkat(d, "input", AT_REMOVEDIR);
+        close(d);
+        rmdir(tmpl);
+    }
     /* the seccomp filter, in a child (no_new_privs: the test runs unprivileged) */
     pid_t p = fork();
     if (p == 0) {

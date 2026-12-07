@@ -2,7 +2,11 @@
  * Tested by tests/droid_test.c. */
 #include "droid.h"
 #include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 int droid_uid_ok(unsigned long uid) {
     return uid >= DROID_UID_MIN && uid <= DROID_UID_MAX;
@@ -63,7 +67,7 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         "waydroid.host.gid=%u\n"
         "waydroid.host_data_path=/data/media/0\n"
         "waydroid.xdg_runtime_dir=/run/xdg\n"
-        "waydroid.pulse_runtime_path=/run/xdg/pulse\n"
+        "waydroid.pulse_runtime_path=" DROID_PULSE_DIR "\n"
         "waydroid.wayland_display=wayland-0\n"
         "waydroid.stub_sensors_hal=1\n"
         "waydroid.background_start=true\n"
@@ -75,4 +79,20 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         c->gpu ? "gralloc.gbm.device=/dev/dri/renderD128\n" : "debug.stagefright.ccodec=0\n",
         DROID_HOST_AID, DROID_HOST_AID, c->multiwin ? "true" : "false");
     return w < 0 || (size_t)w >= n ? -1 : w;
+}
+
+const char *const droid_input_fifo[DROID_INPUT_FIFOS] = {
+    "wl_touch_events", "wl_keyboard_events", "wl_pointer_events", "wl_tablet_events",
+};
+int droid_dev_input(int devdir, uid_t owner, gid_t group) {
+    const char *const *fifos = droid_input_fifo;
+    if (mkdirat(devdir, "input", 0775) && errno != EEXIST) return -1;
+    int d = openat(devdir, "input", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (d < 0) return -1;
+    int r = fchown(d, owner, group) || fchmod(d, 0775);
+    for (int i = 0; !r && i < DROID_INPUT_FIFOS; i++)
+        r = mkfifoat(d, fifos[i], 0660) || fchownat(d, fifos[i], owner, group, AT_SYMLINK_NOFOLLOW) ||
+            fchmodat(d, fifos[i], 0660, 0);
+    close(d);
+    return r ? -1 : 0;
 }

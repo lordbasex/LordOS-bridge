@@ -285,7 +285,9 @@ What breaks, and what was done about it:
 | zygote → system_server abort | seccomp returned EPERM for `userfaultfd` | ENOSYS | keep |
 | logd, zygote capset failures | bounding set dropped SYSLOG / SYS_MODULE / SYS_TIME | kept in the bounding set | keep |
 | oom_score_adj -1000, ioprio, task profiles, cgroup v1 controllers, perf_event_open, wake alarms | need host privileges | logged, harmless | — |
-| no audio, camera, sensors, clipboard bridge | no PipeWire socket passed, no host-side services | — | A1/A3 |
+| no audio | no PulseAudio socket passed | the filtering sound proxy (§9.3) | keep |
+| no pointer or keyboard ("Failed to open pipe to InputFlinger") | no `/dev/input` in the private `/dev` | the launcher makes `/dev/input` and the four FIFOs and holds them open (§9.3) | keep |
+| camera, sensors | no host-side services | — | A3 |
 
 **Open: BPF.** Android 13's network stack (netd, ConnectivityService traffic accounting, the per-app firewall,
 clatd) uses BPF programs that only a process with CAP_BPF/CAP_SYS_ADMIN in the host's namespace can load. Waydroid
@@ -306,3 +308,106 @@ Privileged steps the prototype needs (each becomes a closed `admin.c` action, do
    uid), the uid/gid maps, cgroup delegation, the nsfs bind mounts for pasta, the route rule in the container's
    netns. Nothing else on the host changes.
 4. Images root-owned in `/var/lib/lordos/android/images` (X2).
+
+### 9.3 Sound, microphone, clipboard and input (stage A1, 2026-12-06)
+
+Tested on VM 148 `lbr-droid` with `lord-droid start --multiwin 1000` (branch `a1/audio-clipboard`). The VM had no
+sound card: a PipeWire null sink ("Test speaker") and a null source ("Test mic") stood in for them; the session's
+default sink and source were LordOS's noise-reduction filter on top of them. Apps from F-Droid, downloaded and
+hash-checked by `lordos-bridge-store download`: Metronome (`com.bobek.metronome` 2.3.0) and Fossify Voice Recorder
+(`org.fossify.voicerecorder` 1.7.5). Screenshots: `~/Pictures/LordOS QA/lordos-bridge-a1/` on the maintainer's machine.
+
+#### How Waydroid does it, and why we don't
+
+Waydroid's audio HAL (`audio.primary.waydroid.so`) is ALSA's PulseAudio plugin over libpulse inside the vendor
+image; it connects to `$PULSE_RUNTIME_PATH/native`, from the property `waydroid.pulse_runtime_path`. Waydroid binds
+the person's `pulse/native` socket into the container. That socket is the whole PulseAudio API: whoever reaches it
+can load modules (`module-loopback`, `module-native-protocol-tcp`), record any source including the monitor of what
+other apps play, move, mute or kill other apps' streams, change the system volume, and set its own name. In
+Waydroid's container every Android app could reach it (no SELinux in a container like ours).
+
+#### What lord-droid does: a filtering proxy (`android/launcher/pulse.h`, `pulsefilter.c`, `pulseproxy.c`)
+
+- The launcher makes a socket of its own, `run/pulse/native` (root 0700 directory, socket 0666), bound into the
+  container at `/run/pulse/native`; `/run/pulse` is `system:audio 0750`, so only Android's `system` uid and the
+  `audio` group (the HAL) reach it, not apps. `waydroid.pulse_runtime_path=/run/pulse`.
+- A child of the supervisor relays each connection to the person's `/run/user/<uid>/pulse/native`. It runs as the
+  person (it has to reach their socket), not dumpable, `no_new_privs`, with a seccomp allowlist (no open, no exec,
+  `socket()` only for AF_UNIX), in the service's `supervisor/` cgroup, killed with the supervisor.
+- Packet by packet (PulseAudio's 20-byte descriptor + tagstruct; frames capped at 1 MiB, each command parsed whole
+  with bounds checks):
+  - **Handshake**: AUTH must come first; protocol ≥ 13; the shm and memfd flags are cleared both ways, so no shared
+    memory and no srbchannel: every byte passes through the filter; a server packet that starts one ends the
+    connection; fds sent with a packet are dropped (recv without a control buffer).
+  - **Identity**: SET_CLIENT_NAME is replaced, whatever Android sends: `application.name=Android`,
+    `application.id=org.lordos.android`, `application.icon_name=android`, `application.process.id=<the proxy's pid>`,
+    `application.process.binary=lord-droid`. Stream properties lose `application.*` and `window.*` (pipewire-pulse
+    merges a stream's keys over the client's, so a stream could otherwise pose as another app).
+  - **Allowlist**: create/delete its own playback stream, its own stream controls (cork, flush, trigger, prebuf,
+    drain, buffer attributes, rate, name), latency queries, server info, sink lookup/info. Record stream, source
+    lookup/info: only while the microphone is allowed. Everything else (modules, other clients' streams, volumes,
+    defaults, sample cache, subscriptions, card profiles, extensions, proplist updates, a second AUTH) is answered
+    `PA_ERR_ACCESS` by the proxy and never reaches the server.
+  - **Recording**: the source index and name are replaced by "the default", and `direct_on_input` by "none", so
+    Android can't pick a monitor or another app's stream.
+- **Microphone, off by default.** `run/mic` (root-owned) holds `0` or `1`; the proxy keeps a read-only fd opened
+  before dropping root and re-reads it every second. `lord-droid start --mic` starts with it allowed;
+  `lord-droid mic-on|mic-off <uid>` flips it while Android runs. Turning it off closes every connection that
+  recorded (the HAL reconnects; its next recording is refused). In LordOS this becomes the person-only switch
+  Settings → Android → Microphone (an `android-start` argument plus an `android-mic on|off` verb, both admin.c).
+- Waydroid's HAL leaves a connection behind after every failed input open, and retries several times a second while
+  an app records with the microphone off. The proxy keeps at most 32 connections and, when full, closes the one quiet
+  the longest (a playing stream is never quiet).
+
+Measured:
+
+| | Result |
+|---|---|
+| Playback | Metronome's ticks reach the default sink (captured from its monitor: one click every 0.8 s, peaks present). PipeWire shows **one client "Android"** (`application.id org.lordos.android`, pid = the proxy) with one stream "Android" (`ALSA Playback`, S16LE stereo 48 kHz). |
+| Latency | Android's mixer and HAL buffer 1024 frames (21.3 ms); pulse `tlength` 4096 bytes (21.3 ms); PipeWire node latency 1024/48000 (21.3 ms): **~64 ms of buffering** on the path. The app's own AudioTrack timestamps put write → output at **72–113 ms**. No underruns; the VM was overloaded (load 9, 2 GB after ballooning, 34 % I/O wait), so this is an upper bound. |
+| Microphone off | Voice Recorder's recording: the proxy refuses CREATE_RECORD_STREAM, the HAL logs `start_input_stream failed` and the app records silence; no capture stream exists in PipeWire. |
+| Microphone on | A capture stream "Android" (`ALSA Capture`, 16 kHz) linked to the default source; LordOS's **microphone indicator lights** in the menu bar. |
+| Turning it off | `mic-off` → the capture stream is gone in **1.4 s** (the proxy's one-second check plus the HAL's reconnect). |
+| Refused commands | 23 kinds tested in `tests/pulse_test.c`; on the VM the HAL never needed one outside the allowlist for playback. |
+
+#### Clipboard
+
+Waydroid's hwcomposer (`hwcomposer.waydroid.so`) serves the HIDL `vendor.waydroid.clipboard@1.0::IWaydroidClipboard`
+and speaks the standard `wl_data_device`: Android's ClipboardService calls `sendClipboardData` when something is
+copied (the hwcomposer offers it as a `wl_data_source` with `text/plain;charset=utf-8` and calls `set_selection`) and
+`getClipboardData` when an Android app pastes (the last selection lord-server offered it). No Waydroid Python, no
+`wl-clipboard` on the host. Nothing in the launcher was needed.
+
+| | Result |
+|---|---|
+| Android → LordOS | **Works.** Text copied in Markor's search field reached the session clipboard (`RP_CLIP 'LordOSclip123'` on the session's remote socket, `prototype/android/clip.py watch`) and pasted into LordOS's Terminal. |
+| LordOS → Android, Android not focused | **Not delivered**: a text set on the session clipboard while no Android window had the keyboard did not reach Android; a paste there gave Android's own last copy. lord-server offers the selection only to the client with the keyboard and an offer is good only for that generation while focused, so Android can't read the clipboard in the background. |
+| LordOS → Android, focused | Worked in the A0 run (§9, pasted into F-Droid's search). Not re-run here: during this run lord-server showed no Android window (the hwcomposer committed only 1x1 buffers, a window issue being worked on separately). |
+| Size | lord-server reads a selection up to 16 MiB (`CLIP_MAX`); Android's ClipboardService has its own Binder transaction limit (~1 MB). |
+
+What LordOS's rules don't yet cover for Android (hooks, below): lord-server accepts `set_selection` from any client
+without checking focus or the serial, so a **background Android app** that copies (Android lets background apps
+write the clipboard) replaces the person's clipboard; and a text marked sensitive in LordOS (a password copied from
+Passwords) is offered to Android like to any focused client.
+
+#### Input FIFOs
+
+Waydroid's hwcomposer writes the Wayland input it receives into FIFOs in `/dev/input` (`wl_touch_events`,
+`wl_keyboard_events`, `wl_pointer_events`, `wl_tablet_events`), which Android's InputFlinger reads; without
+`/dev/input` it logs "Failed to open pipe to InputFlinger" and Android gets no input (found by the wm agent). The
+launcher now makes `/dev/input` (`system` 0775) and the four FIFOs (`system` 0660) in the private `/dev` before init.
+Measured trap: Android's init scans `/dev/input` at `KeychordInit` and opens every entry read-only; on a FIFO without
+a writer that open **blocks init itself** and Android hangs (seen twice, both with pre-made FIFOs and with the
+hwcomposer making them). The supervisor therefore keeps each FIFO open read-write for Android's lifetime: init's open
+returns, the evdev ioctl fails, init closes it; InputFlinger still reads everything (the supervisor never reads).
+Boot with them: launcher up in 20.7 s.
+
+#### LordOS-side hooks this needs (proposals, each for review)
+
+| # | Hook | Why |
+|---|---|---|
+| X19 | pwguard + the privacy indicator: a PipeWire/pulse client whose verified pid (pipewire-pulse's `application.process.id`, checked like a Flatpak's: the process holds that many pulse connections) lives in `/system.slice/lordos-android-<uid>.service/` (root-owned) is the app `lordos:android`, named "Android" | today LordOS shows "Un programa desconocido" for Android's microphone and can't turn it off from the popover (screenshot 05); with this, "no microphone" in Settings → Privacy applies to Android like to any app, and the popover's Stop calls `android-mic off` |
+| X20 | admin.c `android-mic on\|off` (uid from the session; writes `/run/lordos-android/<uid>/mic`) and `android-start` carrying the person's saved choice; the switch is person-only (Hands can't flip it) | the person's microphone permission for Android, off by default |
+| X21 | lord-server: accept `set_selection` from a sandboxed client (security-context engine set, as `lordos.android`) only while it has the keyboard, or within a short time of its last input serial | stops background Android apps from overwriting the clipboard |
+| X22 | lord-server: don't offer a selection marked sensitive (`term_clipboard_sensitive`) to `lordos.android` clients | passwords copied in LordOS stay out of Android |
+| — | nothing new for the sound socket itself: the proxy is part of `lord-droid` (X6); it runs as the person, not root | |

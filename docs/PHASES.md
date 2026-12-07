@@ -113,6 +113,17 @@ From `proto/droid` (`lord-droid` boots the images unprivileged, docs/ANDROID.md 
 | X18 | Android 13's BPF network stack (netd maps, per-app traffic stats, per-app blocking): (a) a closed root action loading the image's BPF objects into a bpffs bound into the container (untrusted ELF parsed by our loader, the kernel verifier as boundary), (b) BPF tokens with a patched image, or (c) keep the route-rule workaround (apps get network; no per-app stats or blocking inside Android). Prototype uses (c) | decision |
 | — | seccomp returns ENOSYS for `userfaultfd`; SYSLOG, SYS_MODULE, SYS_TIME kept in the container's bounding set (inside the user namespace only) | container policy (X6) |
 
+From `a1/audio-clipboard` (sound proxy, microphone switch, clipboard, input FIFOs; docs/ANDROID.md §9.3),
+**pending approval**:
+
+| # | Hook | Kind |
+|---|---|---|
+| X19 | pwguard and the privacy indicator name a pulse client verified to live in `lordos-android-<uid>.service` the app `lordos:android` ("Android"), so "no microphone" and the indicator's Stop apply to it | compositor / privacy |
+| X20 | admin.c `android-mic on\|off` (person-only) and the saved choice passed to `android-start`; the microphone is off by default | root action |
+| X21 | lord-server accepts `set_selection` from a `lordos.android` client only while it has the keyboard (no background clipboard writes) | compositor |
+| X22 | lord-server doesn't offer a sensitive selection (a password copied in LordOS) to `lordos.android` clients | compositor |
+| — | `lord-droid` relays Android's PulseAudio connections through a filtering proxy running as the person (allowlist, own identity, default source only, no shared memory); part of X6 | root program (X6) |
+
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
 SHA-256 from the signed index pins the exact file and Android refuses an update signed by another key.
