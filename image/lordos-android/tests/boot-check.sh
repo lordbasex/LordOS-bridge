@@ -238,8 +238,11 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
         # its launcher activity, started the way LordOS's launcher does (am start of the component), output kept
         ACT=$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER org.fdroid.fdroid | tr -d '\r' | tail -1)
         log "F-Droid launcher activity: ${ACT:-none}"
-        case $ACT in */*) sh_ am start -W -n "$ACT" > "$RES/fdroid-start.txt" 2>&1 || true ;;
+        if [ -n "$MW" ]; then   # as LordOS opens an app: lord-droid app launch (sets waydroid.active_apps first)
+            "$LD" app "$U" launch org.fdroid.fdroid > "$RES/fdroid-start.txt" 2>&1 || true
+        else case $ACT in */*) sh_ am start -W -n "$ACT" > "$RES/fdroid-start.txt" 2>&1 || true ;;
                      *) sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 > "$RES/fdroid-start.txt" 2>&1 || true ;; esac
+        fi
         sed 's/^/  am: /' "$RES/fdroid-start.txt" | head -8 | tee -a "$RES/summary.txt" || true
         sleep 45
         shot fdroid

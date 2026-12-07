@@ -29,8 +29,29 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* An Android package name: dot-separated segments that start with a letter, then letters, digits or '_'. */
+static int pkg_ok(const char *p) {
+    size_t n = p ? strlen(p) : 0;
+    if (n < 3 || n > 255) return 0;
+    int start = 1, dots = 0;
+    for (size_t i = 0; i < n; i++) {
+        char ch = p[i];
+        if (start) {
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return 0;
+            start = 0;
+        } else if (ch == '.') {
+            start = 1;
+            dots++;
+        } else if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_')) {
+            return 0;
+        }
+    }
+    return !start && dots > 0;
+}
+
 static int usage(void) {
     fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera|mic-on|mic-off [--gpu renderD<n>]\n"
+          "       lord-droid app <uid> launch <package>\n"
           "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--sensors]\n"
           "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
@@ -220,6 +241,26 @@ int main(int argc, char **argv) {
         if (i + 2 != argc || (strcmp(argv[i + 1], "lend") && strcmp(argv[i + 1], "return"))) return usage();
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
         return droid_camera(&c, (pid_t)pid, !strcmp(argv[i + 1], "lend")) ? 1 : 0;
+    }
+    if (!strcmp(cmd, "app")) {
+        /* app <uid> launch <package>: open an app as its own LordOS window. In multi-window mode Waydroid's
+         * hwcomposer gives tasks their own windows only once waydroid.active_apps names an app (unset, it stays
+         * in closed mode and shows nothing), so set it, then start the app's launcher activity. The package is
+         * checked (letters, digits, '_' and dots) before it goes into the shell command. */
+        if (i + 3 != argc || strcmp(argv[i + 1], "launch") || !pkg_ok(argv[i + 2])) return usage();
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
+        char t[16], sh[1024];
+        const char *p = argv[i + 2];
+        snprintf(t, sizeof t, "%d", pid);
+        snprintf(sh, sizeof sh,
+                 "setprop waydroid.active_apps %s && "
+                 "a=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                 "-c android.intent.category.LAUNCHER %s | tail -1) && "
+                 "case $a in */*) exec am start -W -n \"$a\" ;; *) echo \"no launcher activity\" >&2; exit 1 ;; esac",
+                 p, p);
+        char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/sh", "-c", sh, NULL };
+        execv(av[0], av);
+        return 127;
     }
     if (!strcmp(cmd, "shell")) {
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
