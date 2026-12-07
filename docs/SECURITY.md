@@ -53,7 +53,10 @@ person's Google credentials.
   nodes and, with GPU acceleration, one DRM render node the person can open themselves: `renderD*` only, never
   `card*`, checked by device number and sysfs on the root side; docs/ANDROID.md §9.3). No cameras, no
   uinput, no uevents, never a permission change on a host node. Network through `pasta`, so the LordOS firewall sees
-  one row "Android" with Allow / Ask / Block. One shared folder (`~/Android`), nothing else of the home folder.
+  one row "Android" with Allow / Ask / Block; outgoing only, and the gateway is never mapped to the host's loopback
+  (`--no-map-gw`, `--map-host-loopback none`), so Android apps can't reach services listening on the host's
+  127.0.0.1; DNS reaches a loopback resolver only through one forwarded address (docs/ANDROID.md). One shared
+  folder (`~/Android`), nothing else of the home folder.
 - **Windows programs** run as the person, in their own scope `lordos-bridge-<app>.scope` (their own firewall row), with
   Landlock limited to their prefix and the folders the person allowed.
 - Android's windows reach lord-server through a dedicated `wp_security_context` socket, so lord-server knows they are
@@ -63,11 +66,20 @@ person's Google credentials.
   and the stream's own controls, names the client "Android", and refuses modules, other apps' streams, volumes and
   shared memory (docs/ANDROID.md §9.4).
 
+- The sensors and location bridge (`droidhal`) answers the IGnss and ISensors methods only for Android's `system`
+  uid (system_server): `/dev/hwbinder` is open to every app in the container, which runs without SELinux. The GNSS
+  callback has a single owner until its binder dies, so no other process can take the lent place or stop the
+  framework's feed, and a sensors `poll` never holds more than one binder thread nor waits forever.
+
 ## 5. Untrusted data
 
-APK and PE headers, the F-Droid index, Android's binder replies and engine catalogs are untrusted. They are parsed in
-C with bounds checks, in sandboxed helpers that receive file descriptors (never paths), and each parser has unit tests
-and a fuzz target. The F-Droid index is accepted only with a valid signature from F-Droid's key.
+APK and PE headers, the F-Droid index, Android's binder transactions and replies and engine catalogs are untrusted.
+They are parsed in C with bounds checks, in sandboxed helpers that receive file descriptors (never paths), and each
+parser has unit tests and a fuzz target. The F-Droid index is accepted only with a valid signature from the key
+pinned for that repository; what was read under one key (catalog, anti-replay state) is kept per id and key, removed
+with the repository, and a cached catalog is used only when it names the key pinned now. File names that
+`lordos-bridge detect` prints are escaped (control bytes, bidi overrides and invalid UTF-8 as `\xNN`), so a hostile
+name can't send escape sequences to the terminal or forge a verdict line.
 
 ## 6. The desktop runs no commands
 

@@ -103,7 +103,14 @@ how Waydroid's own GPL `waydroid-sensors` works, through libgbinder and sensorfw
 - **`lord-droidhal`** (here `android/hal/droidhal.c`, MIT, written from the HIDL interface, no Android library and no
   libgbinder, which Debian doesn't package): registers `ISensors/default` with Android's hwservicemanager over the
   hwbinder fd and answers sensorservice. Only `BINDER_WRITE_READ`, `BINDER_VERSION`, `BINDER_SET_MAX_THREADS`; every
-  incoming parcel is read with bounds checks.
+  incoming parcel is read with bounds checks (`tests/droidhal_test.c`, fuzz target `tests/droidhal_fuzz.c`).
+- Callers: `/dev/hwbinder` is 0666 in the container and Android runs without SELinux, so any app could call the
+  HAL. The ISensors and IGnss methods answer only Android's `system` uid (`--system-uid`, the euid the kernel
+  reports in droidhal's own user namespace); everyone else gets `EX_SECURITY`. The HIDL base methods
+  (`interfaceChain`, `ping`, ...) answer anyone, since hwservicemanager calls them while registering. The GNSS
+  callback has one owner, the process that set it, until its binder dies (a death notification frees it for the
+  restarted system_server); `setCallback`, `start` and `stop` from another process are refused. `poll` never holds
+  more than one looper thread and returns empty after a second when no sensor is active.
 - Readings come **from lord-server**, never from sysfs or a device opened by the helper: lord-server already reads the
   IIO accelerometer for automatic rotation (`server/src/hw/accel.c`, mount matrix applied, the screen's frame); the
   ambient light sensor would be one more sysfs read there (`in_illuminance_raw`/`_input`). They are sent only while the
@@ -184,7 +191,9 @@ through gpsd, GeoClue) would be a separate decision and a new dependency; not pr
 sudo modprobe v4l2loopback devices=1 video_nr=48 card_label="LordOS Android" exclusive_caps=1 max_buffers=4   # patched DKMS (§1)
 sudo lord-droid start --multiwin --sensors --location 1000
 sudo touch /run/lbr-hal.in
-sleep 12; sudo systemd-run --unit=lbr-droidhal --collect sh -c 'tail -n +1 -f /run/lbr-hal.in | droidhal --gnss'
+# --system-uid: Android's system (AID 1000) as droidhal sees it; from the host, the container's base + 1000
+# (base_uid in `lord-droid status 1000`: 1073741824 for uid 1000, so 1073742824)
+sleep 12; sudo systemd-run --unit=lbr-droidhal --collect sh -c 'tail -n +1 -f /run/lbr-hal.in | droidhal --gnss --system-uid 1073742824'
 mkdir -p /tmp/camframes && gst-launch-1.0 -q videotestsrc pattern=ball num-buffers=60 ! video/x-raw,width=1280,height=720 ! timeoverlay ! jpegenc ! multifilesink location=/tmp/camframes/f%05d.jpg
 sudo systemd-run --unit=lbr-camfeed --collect python3 ~/lbr/prototype/android/camfeed.py /dev/video48 /tmp/camframes 15
 sudo lord-droid camera 1000 lend          # ... return

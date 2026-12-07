@@ -255,6 +255,14 @@ How it is built (docs/ANDROID.md §7, as implemented):
   libwayland). lord-server shows Android's window ("Waydroid", 1280x800) and treats it as a sandboxed client.
 - Network: pasta (`--config-net -I eth0 --dhcp-dns`, IPv4, no port forwards) as the container's base uid. Android's
   DHCP client gets the address, gateway and DNS; `ping f-droid.org` works from inside Android.
+- The gateway is **not** the host's loopback: pasta's default maps traffic to the gateway address onto the host's
+  127.0.0.1, which would let any app reach every service listening there (ssh `-L` forwards, a local LLM server,
+  CUPS, debug ports). The launcher passes `--no-map-gw --map-host-loopback none` (`droid_pasta_argv` in
+  `plan.c`, checked by `tests/droid_test.c`). DNS: DHCP announces the host's nameservers; when the host only has a
+  loopback resolver (systemd-resolved, dnsmasq), queries sent to `169.254.0.53` (`--dns-forward`) go to the host's
+  first nameserver, the one way into the host's loopback, like LordOS Machines' Shared network. Measured on the test
+  VM (passt 0.0~git20250503): a listener on the host's 127.0.0.1 answered Android at the gateway address before the
+  change and is refused after; DNS, ping and outgoing TCP still work.
 
 Measured on the VM (4 vCPU, software rendering, `prototype/android/measure.sh`):
 
