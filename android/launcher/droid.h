@@ -32,7 +32,10 @@ typedef struct {
     char run[128];              /* /run/lordos-android/<uid> (root 0700) */
     char root[160];             /* run/root: the container's root mount point */
     uid_t base;                 /* host uid of Android's root */
-    int gpu;                    /* bind the render node (else software rendering) */
+    char render[16];            /* "renderD<n>": the render node Android's Mesa uses; empty = software rendering */
+    char gralloc[24];           /* ro.hardware.gralloc with a render node: minigbm_gbm_mesa (default) or gbm */
+    char vulkan[16];            /* ro.hardware.vulkan, from the node's kernel driver (radeon, intel); may be empty */
+    char test_display[200];     /* test only: bind this Wayland socket (owned by the person) instead of lord-server's */
     int multiwin;               /* persist.waydroid.multi_windows */
     int net;                    /* pasta networking */
     unsigned long mem_max_mb;   /* service MemoryMax */
@@ -45,6 +48,14 @@ int droid_idmap_line(char *buf, size_t n, uid_t base);
 int droid_props(char *buf, size_t n, const DroidCfg *c);
 int droid_name_ok(const char *s, size_t max);     /* user and display names: [A-Za-z0-9._-], no leading dot */
 int droid_cfg_paths(DroidCfg *c);                  /* fills run/root/data/images from uid; 0 or -1 */
+
+/* Render nodes (docs/ANDROID.md §9.3). Only DRM render nodes, never a primary node (card*, KMS/modesetting) or
+ * anything else: name "renderD<128..255>" and device 226:<the same number>. */
+#define DROID_DRM_MAJOR   226u
+int droid_render_name_ok(const char *name);        /* "renderD128".."renderD255", no leading zeros */
+int droid_render_dev_ok(const char *name, unsigned major, unsigned minor);   /* major 226, minor = the name's */
+const char *droid_vulkan_for_driver(const char *kdriver);   /* amdgpu -> radeon, i915/xe -> intel, else NULL */
+int droid_gralloc_ok(const char *g);               /* the gralloc HALs Waydroid's vendor image ships for Mesa */
 
 /* seccomp.c */
 int droid_seccomp_install(void);

@@ -55,10 +55,37 @@ int main(void) {
     CHECK(strstr(b, "ro.hardware.egl=swiftshader\n"));
     CHECK(strstr(b, "waydroid.host.uid=1000\n"));
     CHECK(strstr(b, "persist.waydroid.multi_windows=false\n"));
-    c.gpu = 1; c.multiwin = 1;
+    CHECK(!strstr(b, "gralloc.gbm.device"));
+    strcpy(c.render, "renderD129"); c.multiwin = 1;
     CHECK(droid_props(b, sizeof b, &c) > 0);
-    CHECK(strstr(b, "ro.hardware.gralloc=gbm\n") && strstr(b, "multi_windows=true\n"));
+    CHECK(strstr(b, "ro.hardware.gralloc=minigbm_gbm_mesa\n") && strstr(b, "ro.hardware.egl=mesa\n"));
+    CHECK(strstr(b, "gralloc.gbm.device=/dev/dri/renderD129\n") && strstr(b, "multi_windows=true\n"));
+    CHECK(!strstr(b, "ro.hardware.vulkan="));
+    strcpy(c.gralloc, "gbm"); strcpy(c.vulkan, "radeon");
+    CHECK(droid_props(b, sizeof b, &c) > 0);
+    CHECK(strstr(b, "ro.hardware.gralloc=gbm\n") && strstr(b, "ro.hardware.vulkan=radeon\n"));
+    strcpy(c.gralloc, "../x");                       /* never written as is */
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "ro.hardware.gralloc=minigbm_gbm_mesa\n"));
+    strcpy(c.render, "card0");                       /* not a render node: software rendering */
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "ro.hardware.egl=swiftshader\n") && !strstr(b, "/dev/dri"));
+    strcpy(c.render, "renderD128");
     CHECK(droid_props(b, 64, &c) < 0);
+    /* render nodes: only renderD128..255 with device 226:<same number>; never card*, controlD*, accel */
+    CHECK(droid_render_name_ok("renderD128") && droid_render_name_ok("renderD255"));
+    CHECK(!droid_render_name_ok("renderD127") && !droid_render_name_ok("renderD256"));
+    CHECK(!droid_render_name_ok("renderD0128") && !droid_render_name_ok("renderD12") && !droid_render_name_ok("renderD"));
+    CHECK(!droid_render_name_ok("card0") && !droid_render_name_ok("card1") && !droid_render_name_ok("controlD64"));
+    CHECK(!droid_render_name_ok("renderD128/") && !droid_render_name_ok("../renderD128") && !droid_render_name_ok(NULL));
+    CHECK(!droid_render_name_ok("renderD12a") && !droid_render_name_ok("renderD+28") && !droid_render_name_ok("renderD 128"));
+    CHECK(droid_render_dev_ok("renderD129", 226, 129));
+    CHECK(!droid_render_dev_ok("renderD129", 226, 1));     /* a card's minor behind a render name */
+    CHECK(!droid_render_dev_ok("renderD129", 226, 128));
+    CHECK(!droid_render_dev_ok("renderD129", 261, 129));   /* accel or anything else */
+    CHECK(!droid_render_dev_ok("card1", 226, 1));
+    CHECK(droid_vulkan_for_driver("amdgpu") && !strcmp(droid_vulkan_for_driver("amdgpu"), "radeon"));
+    CHECK(droid_vulkan_for_driver("i915") && !strcmp(droid_vulkan_for_driver("i915"), "intel"));
+    CHECK(!droid_vulkan_for_driver("nvidia") && !droid_vulkan_for_driver(NULL) && !droid_vulkan_for_driver("radeon"));
+    CHECK(droid_gralloc_ok("gbm") && droid_gralloc_ok("minigbm_gbm_mesa") && !droid_gralloc_ok("default") && !droid_gralloc_ok(NULL));
     /* the seccomp filter, in a child (no_new_privs: the test runs unprivileged) */
     pid_t p = fork();
     if (p == 0) {

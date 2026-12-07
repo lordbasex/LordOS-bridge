@@ -2,6 +2,7 @@
  * Tested by tests/droid_test.c. */
 #include "droid.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int droid_uid_ok(unsigned long uid) {
@@ -45,9 +46,43 @@ int droid_cfg_paths(DroidCfg *c) {
     return droid_name_ok(c->wayland, sizeof c->wayland) ? 0 : -1;
 }
 
+int droid_render_name_ok(const char *name) {
+    if (!name || strncmp(name, "renderD", 7)) return 0;
+    const char *d = name + 7;
+    size_t n = strlen(d);
+    if (n != 3) return 0;                           /* 128..255: always three digits, so no leading zeros */
+    unsigned v = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (d[i] < '0' || d[i] > '9') return 0;
+        v = v * 10 + (unsigned)(d[i] - '0');
+    }
+    return v >= 128 && v <= 255;
+}
+
+int droid_render_dev_ok(const char *name, unsigned major, unsigned minor) {
+    return droid_render_name_ok(name) && major == DROID_DRM_MAJOR && minor == (unsigned)atoi(name + 7);
+}
+
+const char *droid_vulkan_for_driver(const char *k) {
+    if (!k) return NULL;
+    if (!strcmp(k, "amdgpu")) return "radeon";      /* RADV */
+    if (!strcmp(k, "i915") || !strcmp(k, "xe")) return "intel";   /* ANV (Gen9+; Gen7/8 would be intel_hasvk) */
+    return NULL;
+}
+
+int droid_gralloc_ok(const char *g) {
+    return g && (!strcmp(g, "minigbm_gbm_mesa") || !strcmp(g, "gbm"));
+}
+
 /* /vendor/waydroid.prop, the file Waydroid's images read at boot (Waydroid writes the same keys from
  * tools/helpers/lxc.py). Software rendering unless the render node is handed in. */
 int droid_props(char *buf, size_t n, const DroidCfg *c) {
+    int gpu = droid_render_name_ok(c->render);
+    char gpuprops[160] = "debug.stagefright.ccodec=0\n";
+    if (gpu && snprintf(gpuprops, sizeof gpuprops, "gralloc.gbm.device=/dev/dri/%s\n%s%s%s", c->render,
+                        c->vulkan[0] ? "ro.hardware.vulkan=" : "", c->vulkan, c->vulkan[0] ? "\n" : "")
+                   >= (int)sizeof gpuprops)
+        return -1;
     int w = snprintf(buf, n,
         "# written by lord-droid\n"
         "sys.use_memfd=true\n"                      /* Debian's kernel has no ashmem: memfd instead */
@@ -71,8 +106,8 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         "ro.product.waydroid.brand=LordOS\n"
         "ro.product.waydroid.manufacturer=LordOS\n"
         "ro.product.waydroid.model=LordOS Android\n",
-        c->gpu ? "gbm" : "default", c->gpu ? "mesa" : "swiftshader",
-        c->gpu ? "gralloc.gbm.device=/dev/dri/renderD128\n" : "debug.stagefright.ccodec=0\n",
+        gpu ? (droid_gralloc_ok(c->gralloc) ? c->gralloc : "minigbm_gbm_mesa") : "default",
+        gpu ? "mesa" : "swiftshader", gpuprops,
         DROID_HOST_AID, DROID_HOST_AID, c->multiwin ? "true" : "false");
     return w < 0 || (size_t)w >= n ? -1 : w;
 }

@@ -188,6 +188,99 @@ static int bind_tree(const char *path) {
     return m;
 }
 
+/* ---- the render node (docs/ANDROID.md §9.3) ----
+ * Only a DRM render node: no modesetting, no DRM master, no display; just GPU command submission and buffer
+ * allocation, which the kernel already isolates per open file. The container gets a new inode with the node's
+ * device number in its private /dev (the host's node keeps its owner and mode), and the service's device
+ * filter allows that one device and nothing else under major 226. The person must be able to open the node
+ * themselves: Android never gets a GPU its person could not use. */
+static dev_t render_rdev;
+
+static int read_line_val(const char *path, const char *key, char *out, size_t n) {
+    char b[1024];
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    ssize_t r = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (r <= 0) return -1;
+    b[r] = 0;
+    size_t kl = strlen(key);
+    for (char *l = b; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        if (!strncmp(l, key, kl) && l[kl] == '=') {
+            size_t vl = strcspn(l + kl + 1, "\n");
+            if (vl >= n) return -1;
+            memcpy(out, l + kl + 1, vl);
+            out[vl] = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int render_setup(DroidCfg *c) {
+    if (!droid_render_name_ok(c->render)) { logf_("render node: name must be renderD128..renderD255"); return -1; }
+    int dir = open("/dev/dri", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = dir < 0 ? -1 : openat(dir, c->render, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (dir >= 0) close(dir);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) || !S_ISCHR(st.st_mode) ||
+        !droid_render_dev_ok(c->render, major(st.st_rdev), minor(st.st_rdev))) {
+        logf_("render node /dev/dri/%s: not a DRM render node", c->render);
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    /* the kernel's own name for that device number must be the render node, never card* */
+    char sp[96], v[64];
+    snprintf(sp, sizeof sp, "/sys/dev/char/%u:%u/uevent", major(st.st_rdev), minor(st.st_rdev));
+    char want[32];
+    snprintf(want, sizeof want, "dri/%s", c->render);
+    if (read_line_val(sp, "DEVNAME", v, sizeof v) || strcmp(v, want)) {
+        logf_("render node %s: sysfs names it %s", c->render, v);
+        close(fd);
+        return -1;
+    }
+    /* the person's own access, decided by the kernel (mode, group, logind's ACL): reopen this inode as them */
+    pid_t p = fork();
+    if (p == 0) {
+        char self[64];
+        snprintf(self, sizeof self, "/proc/self/fd/%d", fd);
+        if (initgroups(c->user, c->gid) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid))
+            _exit(2);
+        int o = open(self, O_RDWR | O_CLOEXEC | O_NOCTTY);
+        _exit(o < 0 ? 1 : 0);
+    }
+    int ws = 0;
+    if (p < 0 || waitpid(p, &ws, 0) < 0 || !WIFEXITED(ws) || WEXITSTATUS(ws)) {
+        logf_("render node %s: %s may not open it", c->render, c->user);
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    render_rdev = st.st_rdev;
+    snprintf(sp, sizeof sp, "/sys/dev/char/%u:%u/device/uevent", major(st.st_rdev), minor(st.st_rdev));
+    const char *vk = read_line_val(sp, "DRIVER", v, sizeof v) ? NULL : droid_vulkan_for_driver(v);
+    snprintf(c->vulkan, sizeof c->vulkan, "%s", vk ? vk : "");
+    logf_("GPU: /dev/dri/%s (%u:%u, driver %s)", c->render, major(st.st_rdev), minor(st.st_rdev), vk ? v : "?");
+    return 0;
+}
+
+/* Test only (--display): a Wayland socket of a compositor the person runs (a headless weston in the GPU test),
+ * bound into the container instead of a lord-server security-context socket. It must be a socket the person
+ * owns and others may write (the hwcomposer connects as an unprivileged uid of the container's range). */
+static int test_display_tree(const DroidCfg *c) {
+    int fd = open(c->test_display, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != c->uid || !(st.st_mode & 0002)) {
+        logf_("--display %s: must be a socket owned by %s, mode o+w", c->test_display, c->user);
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    int m = (int)open_tree(fd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+    if (m < 0) logf_("open_tree %s: %s", c->test_display, strerror(errno));
+    close(fd);
+    return m;
+}
+
 /* A copy of one of the image's init files, edited line by line, bound over the original. The image is data:
  * size-capped read, no links followed, only whole lines dropped or replaced. */
 typedef const char *(*LineEdit)(const char *line, size_t len);
@@ -262,12 +355,10 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         if (node(dev, binders[i], S_IFCHR | 0666, d, c->base)) return -1;
     }
     if (node(dev, "kmsg", S_IFIFO | 0622, 0, c->base)) return -1;      /* Android's kernel log -> our journal */
-    if (c->gpu) {
-        dev_t d;
-        if (host_rdev("/dev/dri/renderD128", &d) == 0) {
-            if (mkdirat(dev, "dri", 0755) || fchownat(dev, "dri", c->base, c->base, 0) ||
-                node(dev, "dri/renderD128", S_IFCHR | 0666, d, c->base)) return -1;
-        } else logf_("no render node: software rendering");
+    if (c->render[0]) {
+        snprintf(p, sizeof p, "dri/%s", c->render);
+        if (!render_rdev || mkdirat(dev, "dri", 0755) || fchownat(dev, "dri", c->base, c->base, 0) ||
+            node(dev, p, S_IFCHR | 0666, render_rdev, c->base)) return -1;
     }
     if (symlinkat("pts/ptmx", dev, "ptmx") || mkdirat(dev, "pts", 0755)) return -1;
 
@@ -290,7 +381,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
     int prop = bind_tree(p);
     snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
-    int wl = access(p, F_OK) == 0 ? bind_tree(p) : -2;
+    int wl = c->test_display[0] ? test_display_tree(c) : access(p, F_OK) == 0 ? bind_tree(p) : -2;
     if (data < 0 || prop < 0 || wl == -1) return -1;
 
     snprintf(p, sizeof p, "%s/ueventd.rc", c->run);
@@ -382,6 +473,7 @@ static void on_term(int s) { (void)s; stop_req = 1; }
 
 static int start_wayland(const DroidCfg *c, int *close_wr) {
     char path[300], disp[300];
+    if (c->test_display[0]) { logf_("Wayland: test display %s (no lord-server)", c->test_display); return 0; }
     /* in run/wl (root 0700): the socket itself is 0666, reachable only through the container's bind mount */
     snprintf(path, sizeof path, "%s/wl", c->run);
     if ((mkdir(path, 0700) && errno != EEXIST) || chmod(path, 0700)) return -1;
@@ -540,6 +632,7 @@ int droid_run(DroidCfg *c) {
     if (mkdir(c->data, 0771) && errno != EEXIST) FAIL("%s: %s", c->data, strerror(errno));
     if (chown(c->data, c->base + DROID_HOST_AID, c->base + DROID_HOST_AID) || chmod(c->data, 0771))
         FAIL("%s: %s", c->data, strerror(errno));
+    if (c->render[0] && render_setup(c)) FAIL("no GPU for Android");
     char props[2048];
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
     int pf = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);

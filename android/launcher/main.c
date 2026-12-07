@@ -1,6 +1,10 @@
 /* lord-droid — LordOS's Android container launcher (prototype; test virtual machines only).
  *
- *   lord-droid start  [--gpu] [--multiwin] [--no-net] [--mem MiB] <uid>   start Android for that person
+ *   lord-droid start  [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mem MiB]
+ *                     [--display <socket>] <uid>          start Android for that person
+ *     --gpu: a DRM render node only (renderD128..255; never card*), checked on the root side (docs/ANDROID.md §9.3)
+ *     --nice: test only, the service's Nice= (Android may still raise its own threads within LimitNICE)
+ *     --display: test only, a Wayland socket of a compositor the person runs (the GPU test's headless weston)
  *   lord-droid stop   <uid>
  *   lord-droid status <uid>
  *   lord-droid logs   <uid>                 the supervisor's journal (Android's kernel log included)
@@ -21,7 +25,8 @@
 #include <unistd.h>
 
 static int usage(void) {
-    fputs("usage: lord-droid start|stop|status|logs|shell|props|run [--gpu] [--multiwin] [--no-net] [--mem MiB] <uid>\n",
+    fputs("usage: lord-droid start|stop|status|logs|shell|props|run [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm]\n"
+          "       [--multiwin] [--no-net] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
     return 2;
 }
@@ -66,9 +71,24 @@ int main(int argc, char **argv) {
     memset(&c, 0, sizeof c);
     c.net = 1;
     c.mem_max_mb = 4096;
+    long nice_ = 0;
     int i = 2;
     for (; i < argc && argv[i][0] == '-'; i++) {
-        if (!strcmp(argv[i], "--gpu")) c.gpu = 1;
+        if (!strcmp(argv[i], "--gpu") && i + 1 < argc) {
+            if (!droid_render_name_ok(argv[++i])) { fprintf(stderr, "lord-droid: --gpu takes renderD128..renderD255\n"); return 2; }
+            snprintf(c.render, sizeof c.render, "%s", argv[i]);
+        } else if (!strcmp(argv[i], "--gralloc") && i + 1 < argc) {
+            if (!droid_gralloc_ok(argv[++i])) return usage();
+            snprintf(c.gralloc, sizeof c.gralloc, "%s", argv[i]);
+        } else if (!strcmp(argv[i], "--nice") && i + 1 < argc) {
+            char *e;
+            nice_ = strtol(argv[++i], &e, 10);
+            if (*e || nice_ < 0 || nice_ > 19) return usage();
+        } else if (!strcmp(argv[i], "--display") && i + 1 < argc) {
+            const char *d = argv[++i];
+            if (d[0] != '/' || strstr(d, "/../") || strlen(d) >= sizeof c.test_display) return usage();
+            snprintf(c.test_display, sizeof c.test_display, "%s", d);
+        }
         else if (!strcmp(argv[i], "--multiwin")) c.multiwin = 1;
         else if (!strcmp(argv[i], "--no-net")) c.net = 0;
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) {
@@ -126,10 +146,18 @@ int main(int argc, char **argv) {
             NULL };
         for (int j = 0; props[j]; j++) { av[k++] = "-p"; av[k++] = props[j]; }
         av[k++] = "-p"; av[k++] = mem;
-        if (c.gpu) { av[k++] = "-p"; av[k++] = "DeviceAllow=/dev/dri/renderD128 rwm"; }
+        char nicep[32];
+        if (nice_ > 0) { snprintf(nicep, sizeof nicep, "Nice=%ld", nice_); av[k++] = "-p"; av[k++] = nicep; }
+        char devallow[64];
+        if (c.render[0]) {      /* that one node; systemd resolves the path to its 226:<n> */
+            snprintf(devallow, sizeof devallow, "DeviceAllow=/dev/dri/%s rwm", c.render);
+            av[k++] = "-p"; av[k++] = devallow;
+        }
         av[k++] = self;
         av[k++] = "run";
-        if (c.gpu) av[k++] = "--gpu";
+        if (c.render[0]) { av[k++] = "--gpu"; av[k++] = c.render; }
+        if (c.gralloc[0]) { av[k++] = "--gralloc"; av[k++] = c.gralloc; }
+        if (c.test_display[0]) { av[k++] = "--display"; av[k++] = c.test_display; }
         if (c.multiwin) av[k++] = "--multiwin";
         if (!c.net) av[k++] = "--no-net";
         av[k++] = uidb;
