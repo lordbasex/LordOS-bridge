@@ -269,10 +269,31 @@ collect() {
         [ "$(od -A n -t x2 -j 1080 -N 2 "$out/lordos-android-TEST-$f.img" | tr -d ' ')" = ef53 ] \
             && file -b "$out/lordos-android-TEST-$f.img" | grep -q extents || die "$f.img is not ext4 (lord-droid needs ext4)"
     done
+    check_flattened "$OUT" "$out"
     echo "$LABEL: $PRODUCT-$VARIANT, test-keys, built on a shared host by build-host.sh" > "$out/README-TEST.txt"
     record "$out" "$OUT"
     ln -sfn "$out" "$DIST/latest-$BASE-TEST"
     echo "images in $out"
+}
+
+# Every APEX that flatten-apex.py unpacked must be inside the image (the build packs only the files named in
+# its file list; a stale list would leave them out and apexd would find no payload at boot).
+check_flattened() {
+    local OUT=$1 out=$2 dfs=$TOP/out/host/linux-x86/bin/debugfs_static d rel img inimg n=0
+    for d in "$OUT"/system/apex/*/ "$OUT"/system/system_ext/apex/*/ "$OUT"/system/product/apex/*/ "$OUT"/vendor/apex/*/; do
+        [ -f "$d/lordos-apex-file" ] || continue
+        rel=${d#"$OUT"/}; rel=${rel%/}
+        case $rel in
+            system/*) img=system; inimg=/$rel ;;          # system-as-root: the image holds /system
+            vendor/*) img=vendor; inimg=/${rel#vendor/} ;;
+            *) continue ;;
+        esac
+        "$dfs" -R "stat $inimg/apex_manifest.pb" "$out/lordos-android-TEST-$img.img" 2>/dev/null | grep -q '^Inode:' \
+            || die "$img.img has no $inimg/apex_manifest.pb (flattened APEX left out of the image file list)"
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || die "no flattened APEX in $OUT (did flatten-apex.py run?)"
+    echo "flattened APEXes in the images: $n"
 }
 
 record() {
