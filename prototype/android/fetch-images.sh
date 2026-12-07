@@ -1,5 +1,5 @@
 #!/bin/sh
-# Test VM only (lbr-droid on PROXMOX_HOST). Downloads Waydroid's official VANILLA system image and MAINLINE vendor image
+# Test VM only (lbr-droid, a Proxmox test VM). Downloads Waydroid's official VANILLA system image and MAINLINE vendor image
 # (x86_64, LineageOS 20) from the URLs and SHA-256 published by Waydroid's OTA server, checks each hash, unzips the
 # raw ext4 images. No GApps, no ARM translators.
 # Usage: fetch-images.sh <dir>

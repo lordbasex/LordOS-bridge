@@ -3,7 +3,11 @@
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <sys/prctl.h>
+#include <sys/sysmacros.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -61,12 +65,35 @@ int main(void) {
     CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "waydroid.stub_sensors_hal=0\n"));
     c.sensors = 0;
     /* only LordOS's own loopback is ever lent as Android's camera */
-    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android"));
-    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Studio"));
-    CHECK(!droid_cam_caps_ok("v4l2 loopback", "OBS Virtual Camera"));
-    CHECK(!droid_cam_caps_ok("uvcvideo", "LordOS Android"));
-    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Android "));
-    CHECK(!droid_cam_caps_ok(NULL, "LordOS Android"));
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android", 1000) == 1);
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 1000", 1000) == 2);
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 1001", 1000) == 0);  /* another person's */
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 10000", 1000) == 0);
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 0", 0) == 0);
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Studio", 1000));
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "OBS Virtual Camera", 1000));
+    CHECK(!droid_cam_caps_ok("uvcvideo", "LordOS Android", 1000));
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Android ", 1000));
+    CHECK(!droid_cam_caps_ok(NULL, "LordOS Android", 1000));
+    /* camera leases */
+    CHECK(droid_lease_name(b, sizeof b, makedev(81, 48)) == 0 && !strcmp(b, "camera-81-48.lease"));
+    CHECK(droid_lease_name(b, 8, makedev(81, 48)) < 0);
+    uid_t lu = 0;
+    CHECK(droid_lease_parse("uid=1000\n", &lu) == 0 && lu == 1000);
+    CHECK(droid_lease_parse("uid=1001", &lu) == 0 && lu == 1001);
+    CHECK(droid_lease_parse("uid=0\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=1000x\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=1000\n\n", &lu) < 0);
+    CHECK(droid_lease_parse("pid=1000\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=99999\n", &lu) < 0);
+    /* another unit's DeviceAllow naming the loopback */
+    CHECK(droid_allow_names("/dev/binder rwm\n/dev/video48 rw\n", "/dev/video48"));
+    CHECK(!droid_allow_names("/dev/binder rwm\n/dev/video480 rw\n", "/dev/video48"));
+    CHECK(!droid_allow_names("/dev/binder rwm\nchar-pts rw\n", "/dev/video48"));
+    CHECK(!droid_allow_names("", "/dev/video48"));
+    /* the baseline filter never names a camera */
+    for (const char *const *d = droid_device_allow(); *d; d++) CHECK(!strstr(*d, "video"));
     strcpy(c.render, "renderD129"); c.multiwin = 1;
     CHECK(droid_props(b, sizeof b, &c) > 0);
     CHECK(strstr(b, "ro.hardware.gralloc=minigbm_gbm_mesa\n") && strstr(b, "ro.hardware.egl=mesa\n"));
@@ -97,6 +124,40 @@ int main(void) {
     CHECK(droid_vulkan_for_driver("i915") && !strcmp(droid_vulkan_for_driver("i915"), "intel"));
     CHECK(!droid_vulkan_for_driver("nvidia") && !droid_vulkan_for_driver(NULL) && !droid_vulkan_for_driver("radeon"));
     CHECK(droid_gralloc_ok("gbm") && droid_gralloc_ok("minigbm_gbm_mesa") && !droid_gralloc_ok("default") && !droid_gralloc_ok(NULL));
+    CHECK(droid_props(b, sizeof b, &c) > 0);
+    CHECK(strstr(b, "waydroid.pulse_runtime_path=/run/pulse\n"));
+    /* /dev/input: the hwcomposer's three FIFOs, owned by `system` (here: whoever runs the test) */
+    {
+        char tmpl[] = "/tmp/droid-test-XXXXXX";
+        CHECK(mkdtemp(tmpl) != NULL);
+        int d = open(tmpl, O_RDONLY | O_DIRECTORY);
+        CHECK(d >= 0 && droid_dev_input(d, getuid(), getgid()) == 0);
+        struct stat st;
+        CHECK(fstatat(d, "input", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0775);
+        for (int i = 0; i < DROID_INPUT_FIFOS; i++) {
+            char f[64];
+            snprintf(f, sizeof f, "input/%s", droid_input_fifo[i]);
+            CHECK(fstatat(d, f, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISFIFO(st.st_mode) && (st.st_mode & 07777) == 0660 &&
+                  st.st_uid == getuid());
+            /* what the supervisor does: hold it read-write; then a read-only open (init's keychord scan) never blocks */
+            if (i == 0) {
+                int hold = openat(d, f, O_RDWR | O_NONBLOCK);
+                CHECK(hold >= 0);
+                int ro = openat(d, f, O_RDONLY);        /* would block forever without the holder */
+                CHECK(ro >= 0);
+                if (ro >= 0) close(ro);
+                if (hold >= 0) close(hold);
+            }
+            unlinkat(d, f, 0);
+        }
+        CHECK(!strcmp(droid_input_fifo[1], "wl_keyboard_events") && !strcmp(droid_input_fifo[3], "wl_tablet_events"));
+        /* an existing FIFO (a second start in the same /dev) is an error, not silently reused */
+        CHECK(mkfifoat(d, "input/wl_touch_events", 0600) == 0 && droid_dev_input(d, getuid(), getgid()) < 0);
+        unlinkat(d, "input/wl_touch_events", 0);
+        unlinkat(d, "input", AT_REMOVEDIR);
+        close(d);
+        rmdir(tmpl);
+    }
     /* the seccomp filter, in a child (no_new_privs: the test runs unprivileged) */
     pid_t p = fork();
     if (p == 0) {
@@ -115,6 +176,26 @@ int main(void) {
     int st = 0;
     waitpid(p, &st, 0);
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    /* pasta: the gateway is not the host's loopback; DNS only through the forwarded address (F1) */
+    {
+        const char *pa[DROID_PASTA_ARGS];
+        int pn = droid_pasta_argv(pa, DROID_PASTA_ARGS, "1073741824:1073741824", "/run/x/ns/user", "/run/x/ns/net");
+        CHECK(pn > 0 && pa[pn] == NULL && !strcmp(pa[0], "pasta"));
+        int nogw = 0, hostlo = 0, dnsfw = 0, ports = 0, ns = 0;
+        for (int i = 0; i < pn; i++) {
+            if (!strcmp(pa[i], "--no-map-gw")) nogw++;
+            if (i + 1 < pn && !strcmp(pa[i], "--map-host-loopback") && !strcmp(pa[i + 1], "none")) hostlo++;
+            if (i + 1 < pn && !strcmp(pa[i], "--dns-forward") && !strcmp(pa[i + 1], DROID_DNS_ADDR)) dnsfw++;
+            if (i + 1 < pn && (!strcmp(pa[i], "-t") || !strcmp(pa[i], "-u") || !strcmp(pa[i], "-T") || !strcmp(pa[i], "-U")))
+                ports += !strcmp(pa[i + 1], "none");
+            if (i + 1 < pn && !strcmp(pa[i], "--netns") && !strcmp(pa[i + 1], "/run/x/ns/net")) ns++;
+            CHECK(strcmp(pa[i], "--map-gw") && strcmp(pa[i], "--dns") && strcmp(pa[i], "-D") && strcmp(pa[i], "--map-guest-addr"));
+        }
+        CHECK(nogw == 1 && hostlo == 1 && dnsfw == 1 && ports == 4 && ns == 1);
+        CHECK(droid_pasta_argv(pa, 5, "a", "b", "c") < 0);
+        CHECK(droid_pasta_argv(pa, DROID_PASTA_ARGS, "", "b", "c") < 0);
+        CHECK(droid_pasta_argv(pa, DROID_PASTA_ARGS, "a", NULL, "c") < 0);
+    }
     if (fails) return 1;
     puts("droid-test: ok");
     return 0;

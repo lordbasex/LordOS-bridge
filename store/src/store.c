@@ -17,6 +17,7 @@
 #include "droid.h"
 #include "jsonw.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -101,8 +102,62 @@ static int address_ok(const char *s) {
     return 1;
 }
 
+/* A repo's state lives in repos/<id>/<pinned fingerprint>/ (entry.jar, index-v2.json, state, catalog-<lang>.lines):
+ * what was read under one key is never taken for the same id under another. repo-remove deletes repos/<id>/ whole;
+ * the anti-replay floor of each id under each key also stays in floors/<id>.<fp> (see floor_load), which it keeps. */
+static void repo_base(const char *id, char *out, size_t n) {
+    if (snprintf(out, n, "%s/repos/%s", O.root, id) >= (int)n) fail("path", "the state folder's path is too long");
+}
 static void repo_dir(const Repo *r, char *out, size_t n) {
-    if (snprintf(out, n, "%s/repos/%s", O.root, r->id) >= (int)n) fail("path", "the state folder's path is too long");
+    if (snprintf(out, n, "%s/repos/%s/%s", O.root, r->id, r->fp) >= (int)n) fail("path", "the state folder's path is too long");
+}
+
+/* removes name under at and everything in it, never following a link (a link is removed, not its target).
+ * 0, or -1 when something stayed. */
+static int rm_tree_at(int at, const char *name, int depth) {
+    if (depth > 8) return -1;
+    if (!unlinkat(at, name, 0)) return 0;
+    if (errno == ENOENT) return 0;
+    if (errno != EISDIR && errno != EPERM) return -1;
+    int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    DIR *d = fdopendir(fd);
+    if (!d) { close(fd); return -1; }
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (rm_tree_at(dirfd(d), e->d_name, depth + 1)) rc = -1;
+    }
+    closedir(d);
+    if (unlinkat(at, name, AT_REMOVEDIR) && errno != ENOENT) rc = -1;
+    return rc;
+}
+/* everything kept for a repo id (every key's state); keep_fp: the one key folder to leave, or NULL for all */
+static int repo_forget(const char *id, const char *keep_fp) {
+    char base[PATH_MAX];
+    repo_base(id, base, sizeof base);
+    if (!keep_fp) {
+        char reposd[PATH_MAX];
+        snprintf(reposd, sizeof reposd, "%s/repos", O.root);
+        int rd = open(reposd, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (rd < 0) return errno == ENOENT ? 0 : -1;
+        int rc = rm_tree_at(rd, id, 0);
+        close(rd);
+        return rc;
+    }
+    int fd = open(base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    DIR *d = fdopendir(fd);
+    if (!d) { close(fd); return -1; }
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !strcmp(e->d_name, keep_fp)) continue;
+        if (rm_tree_at(dirfd(d), e->d_name, 1)) rc = -1;      /* another key's folder, or the old flat layout */
+    }
+    closedir(d);
+    return rc;
 }
 
 static void mkdirs(const char *path) {
@@ -270,6 +325,9 @@ static int fetch_verified(const Repo *r, const char *path, const char *sha, long
 
 /* ---- the helper ---- */
 
+/* the last helper run's exit status, or -1 when it didn't run or exit (fork, exec, a signal) */
+static int helper_exit = -1;
+
 /* runs lordos-bridge-fdroid (next to this program) with the given fds; its stdout into a file; → 0 and the output
  * (malloc'd) or -1 with why (the helper's own words) */
 static int helper(char *const args[], int jar_fd, int idx_fd, char **out, size_t *outlen, char *why, size_t why_n) {
@@ -297,6 +355,7 @@ static int helper(char *const args[], int jar_fd, int idx_fd, char **out, size_t
     }
     int st;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    helper_exit = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     struct stat sb;
     if (!WIFEXITED(st) || WEXITSTATUS(st)) {
         char e[400] = "";
@@ -320,7 +379,158 @@ static int helper(char *const args[], int jar_fd, int idx_fd, char **out, size_t
 
 /* ---- refresh ---- */
 
+/* The anti-replay high-water mark of a repo id under one pinned key: <root>/floors/<id>.<fp>, one decimal timestamp.
+ * It lives outside repos/<id>/ so repo-remove and a re-add under the same key keep it; a re-add under another key
+ * starts at 0, since that key never signed anything we read. Never lowered. */
+static int floor_name(const char *id, const char *fp, char *out, size_t n) {
+    return snprintf(out, n, "%s.%s", id, fp) >= (int)n ? -1 : 0;
+}
+/* a strict "<digits>\n" (or without the newline) from a regular file under at, never through a link → ts, or 0 */
+static long long ts_file_at(int at, const char *name) {
+    int fd = openat(at, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return 0;
+    struct stat sb;
+    char b[32];
+    ssize_t got = -1;
+    if (!fstat(fd, &sb) && S_ISREG(sb.st_mode) && sb.st_size < (off_t)sizeof b) got = pread(fd, b, sizeof b - 1, 0);
+    close(fd);
+    if (got <= 0) return 0;
+    b[got] = 0;
+    if (b[got - 1] == '\n') b[--got] = 0;
+    if (!got || got > 19) return 0;
+    long long ts = 0;
+    for (ssize_t i = 0; i < got; i++) {
+        if (b[i] < '0' || b[i] > '9' || ts > (LLONG_MAX - (b[i] - '0')) / 10) return 0;
+        ts = ts * 10 + (b[i] - '0');
+    }
+    return ts;
+}
+static long long floor_load(const char *id, const char *fp) {
+    char d[PATH_MAX], name[128];
+    if (floor_name(id, fp, name, sizeof name)) return 0;
+    snprintf(d, sizeof d, "%s/floors", O.root);
+    int dfd = open(d, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) return 0;
+    long long ts = ts_file_at(dfd, name);
+    close(dfd);
+    return ts;
+}
+/* raises the mark to ts (never lowers it) → 0, or -1 when it couldn't be written */
+static int floor_raise(const char *id, const char *fp, long long ts) {
+    if (ts <= 0 || ts <= floor_load(id, fp)) return 0;
+    char d[PATH_MAX], name[128], tmp[160];
+    if (floor_name(id, fp, name, sizeof name)) return -1;
+    snprintf(d, sizeof d, "%s/floors", O.root);
+    snprintf(tmp, sizeof tmp, "%s.tmp", name);
+    mkdir(d, 0700);
+    int dfd = open(d, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) return -1;
+    unlinkat(dfd, tmp, 0);
+    int fd = openat(dfd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) { close(dfd); return -1; }
+    char b[32];
+    int n = snprintf(b, sizeof b, "%lld\n", ts);
+    int rc = write(fd, b, (size_t)n) == n ? 0 : -1;
+    if (fsync(fd)) rc = -1;
+    if (close(fd)) rc = -1;
+    if (!rc && renameat(dfd, tmp, dfd, name)) rc = -1;
+    if (rc) unlinkat(dfd, tmp, 0);
+    close(dfd);
+    return rc;
+}
+
 typedef struct { long long ts; char sha[65]; } RepoState;
+
+/* what an older store kept in the flat layout (repos/<id>/state and entry.jar), counted only when that entry.jar
+ * still verifies under the key pinned now (the sandboxed helper, --entry): → 0 and the larger of the old state's
+ * timestamp and the entry's, with the entry's index SHA-256; -1 when there is none or it isn't this key's (a link,
+ * not a regular file, over the size cap, unparseable, another key: all ignored, and the floor then starts from what
+ * floors/ holds); -2 (why set) when a flat entry.jar is there but the helper gave no verdict on it (missing, killed,
+ * out of resources): the caller then forgets nothing, so the floor is never lost to a helper that couldn't run */
+static int flat_state(const Repo *r, RepoState *s, char *why, size_t why_n) {
+    char base[PATH_MAX];
+    memset(s, 0, sizeof *s);
+    repo_base(r->id, base, sizeof base);
+    int bd = open(base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (bd < 0) return -1;
+    long long old = 0;
+    int sf = openat(bd, "state", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (sf >= 0) {
+        struct stat sb;
+        char line[256];
+        if (!fstat(sf, &sb) && S_ISREG(sb.st_mode) && sb.st_size < (off_t)sizeof line) {
+            ssize_t got = pread(sf, line, sizeof line - 1, 0);
+            if (got > 0) {
+                line[got] = 0;
+                char sha[65];
+                long long ts;
+                if (sscanf(line, "%lld %64s", &ts, sha) == 2 && ts > 0 && fd_hex64_ok(sha)) old = ts;
+            }
+        }
+        close(sf);
+    }
+    int jf = openat(bd, "entry.jar", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    close(bd);
+    if (jf < 0) return -1;
+    struct stat jb;
+    if (fstat(jf, &jb) || !S_ISREG(jb.st_mode) || jb.st_size > (1 << 20)) { close(jf); return -1; }
+    char *args[] = { "lordos-bridge-fdroid", "--entry", (char *)r->fp, NULL };
+    char *out = NULL;
+    size_t n = 0;
+    helper_exit = -1;
+    int rc = helper(args, jf, -1, &out, &n, why, why_n);
+    close(jf);
+    /* the helper's own refusals: 3 the input (over the cap), 5 the jar (signature, another key), 6 entry.json */
+    if (rc) return helper_exit == 3 || helper_exit == 5 || helper_exit == 6 ? -1 : -2;
+    FdLine *l = malloc(sizeof *l);
+    if (!l) { free(out); snprintf(why, why_n, "out of memory"); return -2; }
+    int ok = n >= 2 && out[n - 1] == '\n' && !fdline_parse(out, n - 1, l) && l->type == 'N' && !strcmp(l->f[0], r->fp);
+    if (!ok) snprintf(why, why_n, "the helper's entry answer is malformed");
+    if (ok) {
+        long long ets = atoll(l->f[1]);
+        s->ts = ets > old ? ets : old;
+        memcpy(s->sha, l->f[3], 65);
+    }
+    free(l);
+    free(out);
+    if (!ok) return -2;
+    return s->ts > 0 ? 0 : -1;
+}
+
+/* before anything kept for r->id is forgotten: the floor it held under the pinned key goes into floors/, from the
+ * flat layout (flat: already read by flat_state, or NULL to read it here) and from repos/<id>/<fp>/state → 0, or -1
+ * (why set) when the flat entry.jar couldn't be checked or floors/ couldn't be written: then nothing may be forgotten */
+static int floor_keep(const Repo *r, const RepoState *flat, char *why, size_t why_n) {
+    RepoState fs;
+    long long hi = 0;
+    if (flat) hi = flat->ts;
+    else {
+        int f = flat_state(r, &fs, why, why_n);
+        if (f == -2) return -1;
+        if (!f) hi = fs.ts;
+    }
+    char p[PATH_MAX];
+    if (snprintf(p, sizeof p, "%s/repos/%s/%s", O.root, r->id, r->fp) < (int)sizeof p) {
+        int dfd = open(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dfd >= 0) {
+            int sf = openat(dfd, "state", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+            close(dfd);
+            if (sf >= 0) {
+                struct stat sb;
+                char line[256];
+                if (!fstat(sf, &sb) && S_ISREG(sb.st_mode) && sb.st_size < (off_t)sizeof line) {
+                    ssize_t got = pread(sf, line, sizeof line - 1, 0);
+                    long long ts;
+                    if (got > 0) { line[got] = 0; if (sscanf(line, "%lld", &ts) == 1 && ts > hi) hi = ts; }
+                }
+                close(sf);
+            }
+        }
+    }
+    if (hi > 0 && floor_raise(r->id, r->fp, hi)) { snprintf(why, why_n, "can't record the anti-replay floor"); return -1; }
+    return 0;
+}
+
 
 static void state_load(const Repo *r, RepoState *s) {
     char p[PATH_MAX], line[256];
@@ -394,7 +604,20 @@ typedef struct { int changed; long long ts; char sha[65]; long long size; } Refr
 static int refresh_repo(const Repo *r, RefreshInfo *ri, char *why, size_t why_n) {
     char dir[PATH_MAX], jnew[PATH_MAX + 16], jcur[PATH_MAX + 16], inew[PATH_MAX + 24], icur[PATH_MAX + 24];
     repo_dir(r, dir, sizeof dir);
+    /* the old flat layout's floor is carried over when its entry.jar verifies under the key pinned now (and so is
+     * the pinned key's own); then state read under another key (or the old flat layout) goes */
+    RepoState fs;
+    char fwhy[300];
+    int fr = flat_state(r, &fs, fwhy, sizeof fwhy), flat = !fr;
+    if (fr == -2) { snprintf(why, why_n, "can't check the earlier version's entry.jar, kept for now: %s", fwhy); return -1; }
+    if (floor_keep(r, flat ? &fs : NULL, why, why_n)) return -1;
     mkdirs(dir);
+    if (flat) {
+        RepoState cur;
+        state_load(r, &cur);
+        if (fs.ts > cur.ts) state_save(r, &fs);
+    }
+    repo_forget(r->id, r->fp);
     snprintf(jnew, sizeof jnew, "%s/entry.jar.new", dir);
     snprintf(jcur, sizeof jcur, "%s/entry.jar", dir);
     snprintf(inew, sizeof inew, "%s/index-v2.json.new", dir);
@@ -421,8 +644,12 @@ static int refresh_repo(const Repo *r, RefreshInfo *ri, char *why, size_t why_n)
     free(out);
     RepoState st;
     state_load(r, &st);
-    /* no going back in time: an older signed entry than the one we have is a replay */
-    if (st.ts && ri->ts < st.ts) { unlink(jnew); snprintf(why, why_n, "the repository's entry is older than the one already read (replay?)"); return -1; }
+    /* no going back in time: an older signed entry than the newest this id read under this key is a replay (the
+     * floor in floors/ survives repo-remove, so a re-add under the same key doesn't start over) */
+    long long floor = floor_load(r->id, r->fp);
+    if (st.ts > floor) floor = st.ts;
+    if (floor && ri->ts < floor) { unlink(jnew); snprintf(why, why_n, "the repository's entry is older than the one already read (replay?)"); return -1; }
+    if (floor_raise(r->id, r->fp, ri->ts)) { unlink(jnew); snprintf(why, why_n, "can't record the anti-replay floor"); return -1; }
     char hex[65];
     long long got = 0;
     if (strcmp(st.sha, ri->sha) || sha256_file(icur, hex, &got) || strcmp(hex, ri->sha)) {
@@ -465,12 +692,40 @@ static struct { char name[129], icon[256], iconsha[65]; long long iconsize, ts, 
 
 static char *sdup(const char *s) { char *d = strdup(s); if (!d) fail("oom", "out of memory"); return d; }
 
+/* 1 when the catalog file's last line is an E line naming fp (build_catalog writes it last, after every other) */
+static int catalog_bound(const char *cp, const char *fp) {
+    int fd = open(cp, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    struct stat st;
+    char *buf = malloc(FD_LINE_MAX + 4);
+    FdLine *l = malloc(sizeof *l);
+    int ok = 0;
+    if (buf && l && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 2) {
+        off_t want = st.st_size < FD_LINE_MAX + 2 ? st.st_size : FD_LINE_MAX + 2;
+        ssize_t got = pread(fd, buf, (size_t)want, st.st_size - want);
+        if (got == want && buf[got - 1] == '\n') {
+            ssize_t b = got - 1;
+            while (b > 0 && buf[b - 1] != '\n') b--;
+            if ((b > 0 || want == st.st_size) && !fdline_parse(buf + b, (size_t)(got - 1 - b), l) && l->type == 'E' &&
+                !strcmp(l->f[0], fp))
+                ok = 1;
+        }
+    }
+    free(buf);
+    free(l);
+    close(fd);
+    return ok;
+}
+
 static void load_repo(int ri) {
     Repo *r = &R[ri];
     char dir[PATH_MAX], cp[PATH_MAX + 32], why[300];
     repo_dir(r, dir, sizeof dir);
     snprintf(cp, sizeof cp, "%s/catalog-%s.lines", dir, O.lang);
     if (access(cp, R_OK) && build_catalog(r, why, sizeof why)) return;   /* never fetched: the repo is just empty */
+    /* only a catalog whose final E line names the key pinned now; otherwise rebuild it from the cached, signed
+     * entry (the helper checks it against the pinned key again) or show the repo empty */
+    if (!catalog_bound(cp, r->fp) && (build_catalog(r, why, sizeof why) || !catalog_bound(cp, r->fp))) return;
     FILE *f = fopen(cp, "r");
     if (!f) return;
     FdLine *l = malloc(sizeof *l);
@@ -906,6 +1161,9 @@ int main(int argc, char **argv) {
         snprintf(r.fp, sizeof r.fp, "%s", fp);
         snprintf(r.name, sizeof r.name, "%s", nargs > 3 && strlen(args[3]) <= 128 && fd_utf8_text_ok(args[3], 0) && !strchr(args[3], '\t') ? args[3] : args[0]);
         r.enabled = 1;
+        /* leftovers of an earlier r.id: a floor read under this same key is kept in floors/, the rest goes */
+        if (floor_keep(&r, NULL, why, sizeof why)) fail("io", "%s: %s", r.id, why);
+        if (repo_forget(r.id, NULL)) fail("io", "can't clear what was kept for an earlier %s", r.id);
         R[nR++] = r;
         repos_save();
         printf("{\"ok\":true}\n");
@@ -925,8 +1183,14 @@ int main(int argc, char **argv) {
         Repo *r = repo_find(args[0]);
         if (!r) fail("no-repo", "no repository %s", args[0]);
         if (r->builtin) fail("builtin", "a built-in repository is turned off, not removed");
+        char gone[33];
+        snprintf(gone, sizeof gone, "%s", r->id);
+        /* its anti-replay floor under this key stays in floors/ (a re-add under the same key keeps it) */
+        if (floor_keep(r, NULL, why, sizeof why)) fail("io", "%s: %s", gone, why);
         *r = R[--nR];
         repos_save();
+        /* its entry, index, state and catalogs go: a later repo with this id starts with an empty catalog */
+        if (repo_forget(gone, NULL)) fail("io", "removed, but can't delete what was kept for %s", gone);
         printf("{\"ok\":true}\n");
         return 0;
     }

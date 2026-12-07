@@ -28,7 +28,7 @@ working), with the wall-clock time at our usual pace of several agents in parall
 ## A0 · Android spike (prototype)
 
 Deliverables: a page of screenshots and findings (docs/ANDROID.md, "Prototype"), a yes/no on each piece, and the
-exact list of LordOS hooks. Runs only on a throwaway PROXMOX_HOST test VM with LordOS test packages; stock Waydroid
+exact list of LordOS hooks. Runs only on a throwaway Proxmox test VM with LordOS test packages; stock Waydroid
 from its official repository is acceptable there only to measure. Only F-Droid is installed; GApps, libhoudini and
 libndk are not downloaded.
 
@@ -57,7 +57,7 @@ Deliverables:
 8. `lordos-bridge`: `doctor` reports binder, pasta and images; `detect app.apk` (ABIs, min SDK) feeds the Store's "will it
    run" label; `lordos-bridge android install <apk>` for the terminal.
 9. Tests: launcher plan tests, admin refusal tests, binder client fuzz, F-Droid index parser tests and fuzz, a headless
-   lord-server test with a fake `waydroid.*` client, e2e on a PROXMOX_HOST test VM with screenshots, a Claude Security
+   lord-server test with a fake `waydroid.*` client, e2e on a Proxmox test VM with screenshots, a Claude Security
    review per feature.
 
 LordOS hooks (each to be approved; details in docs/ANDROID.md §6):
@@ -126,7 +126,7 @@ From `proto/wm` (Android windows on lord-server, `docs/proto/wm-lordos-needs.md`
 | N7 | `waydroid.InputMethod` treated as a non-activating panel without a Dock entry; lord-droidd turns the soft keyboard off at first boot | compositor + agent |
 | N8 | LordOS input methods into Android: an IME commit channel through lord-droidd to a small Android IME, or our own composer with text-input-v3 | agent / image |
 | N9 | lord-droidd sets `persist.sys.keyboard_layout` from LordOS's layout (closed xkb → KeyCharacterMap map) | agent |
-| N10 | `lord-droid` creates `/dev/input` (system:system 0775) before Android starts | launcher (X6) |
+| N10 | `lord-droid` creates `/dev/input` (system:system 0775) before Android starts — **done** in `a1/audio-clipboard` (the four FIFOs are made and held open by the supervisor, docs/ANDROID.md §9.4) | launcher (X6) |
 | N11 | minimize LordOS → Android: lord-droidd moves the task back; frame pacing must account for one client serving all Android windows (measure) | compositor + agent |
 | N12 | one Android scale: the display the Android windows are on, shown per connector in Settings (SDK) | compositor + Settings |
 
@@ -141,14 +141,25 @@ ISensors) work end to end on the test VM; GNSS (IGnss) binds but no app location
 
 | # | Hook | Kind |
 |---|---|---|
-| X19 | admin.c `android-camera lend\|return` (uid from the session): runs `lord-droid camera <uid> lend\|return` with argv built in C; lend checks the loopback by QUERYCAP (driver + card "LordOS Android" + major 81), `DeviceAllow` for that node only, node created in the container's `/dev` as cameraserver:camera 0660; never a host node bound, never a permission change on a host node | root action |
-| X20 | a third v4l2loopback device **"LordOS Android"** (e.g. `video_nr=50,49,48`, `devices=3`) in `lordos-studio-camera`'s conffile or its own Store item; LordOS opens it only after checking driver, card and major like `loopback_open` | package / module config |
+| X19 | admin.c `android-camera lend\|return` (uid from the session): runs `lord-droid camera <uid> lend\|return` with argv built in C; lend checks the loopback by QUERYCAP (driver + card "LordOS Android <uid>" or the single shared "LordOS Android" + major 81), refuses one held by another person's container, `DeviceAllow` for that node only; the node is created from inside the container's mount namespace and handled only through a checked `O_PATH` fd; return resets the filter to the baseline and removes every node with that rdev from the container's `/dev`; never a host node bound, never a permission change on a host node ; a root-owned lease per loopback (`/run/lordos-android/camera-<maj>-<min>.lease`, 0600) decides who holds it, the lease and other units' `DeviceAllow` are the authority (another container's `/dev` is scanned only for the shared loopback, so another person can't deny you your own camera), every check fails closed, lend and return run under one exclusive flock; fds already open in Android can't be revoked through v4l2loopback (documented) | root action |
+| X20 | v4l2loopback devices **"LordOS Android <uid>"**, one per person (or one "LordOS Android" on a single-person computer), e.g. from `lordos-studio-camera`'s conffile or its own Store item; LordOS opens them only after checking driver, card and major like `loopback_open` ; the shared device is refused when the computer has more than one person | package / module config |
 | X21 | v4l2loopback's MJPEG `sizeimage` (w×h×4 → w×h×2): carry a one-line patch (own DKMS build on x86, the Pi build already from source) or upstream it, or patch the HAL in our own images (A5) | kernel module patch |
 | X22 | lord-media job "android camera": the real camera's fd from lord-server (after the `camera` permission for app `android`, the "no camera" restriction, `capgate_video_open`), the loopback's fd, MJPEG out with `write()`; ioctls V4L2 class only; writes only while v4l2loopback reports a reader (Studio's hub pattern) | helper job (existing helper, new job) |
 | X23 | Android as a **capture app**: the camera, sensors and location lend switches in Settings → Android are person-only and `'never'` for Hands (`CAPTURE_APPS` rules, `hands_capture_on_refused` for each switch, refused while an agent drives input); `--hands-qa` desktops never lend (capgate) | Hands / capture rules |
 | X24 | capture indicator: a camera row when Android's cameraserver holds the loopback (`camera_scan_holders` already names readers by cgroup: `lordos-android-<uid>` → "Android"), a location row while Android's GNSS runs with a place lent, a "Turn off" on both that returns the device | indicator |
 | X25 | **`lord-droidhal`**, a new sandboxed helper: hwbinder fd from admin.c (X4 extended to `hwbinder`), a socket to lord-server; seccomp allows only `BINDER_WRITE_READ`, `BINDER_VERSION`, `BINDER_SET_MAX_THREADS` (X8's filter), no paths, no network; parcels parsed as untrusted (parser tests + fuzz) | new helper |
 | X26 | lord-server sends readings to `lord-droidhal` only while lent: accelerometer from `hw/accel.c`, ambient light from a new sysfs read (`in_illuminance_*` of an IIO light sensor, same rules as accel.c: sysfs only, no library), the lent place from `geo_lookup` of the chosen city (coarse, never a GPS or network lookup) | lord-server feature |
+
+From `a1/audio-clipboard` (sound proxy, microphone switch, clipboard, input FIFOs; docs/ANDROID.md §9.4),
+**pending approval**:
+
+| # | Hook | Kind |
+|---|---|---|
+| X27 | pwguard and the privacy indicator name a pulse client verified to live in `lordos-android-<uid>.service` the app `lordos:android` ("Android"), so "no microphone" and the indicator's Stop apply to it | compositor / privacy |
+| X28 | admin.c `android-mic on\|off` (person-only) and the saved choice passed to `android-start`; the microphone is off by default | root action |
+| X29 | lord-server accepts `set_selection` from a `lordos.android` client only while it has the keyboard (no background clipboard writes) | compositor |
+| X30 | lord-server doesn't offer a sensitive selection (a password copied in LordOS) to `lordos.android` clients | compositor |
+| — | `lord-droid` relays Android's PulseAudio connections through a filtering proxy running as the person (allowlist, own identity, default source only, no shared memory); part of X6 | root program (X6) |
 
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
@@ -198,8 +209,8 @@ and a separate fail-closed signing step (sanitised target-files, sandboxed signe
 (Android 16)** first with Waydroid's `dev/lineage-23.2` tree, then our own port to 24.x; fall back to 23.2 if 24 needs a
 host-kernel feature Debian's 6.12 lacks. A monthly patch cadence is a standing cost.
 
-**Pending decisions:** a build host (PROXMOX_HOST has no room today: ~300–400 GB disk, 32 GB RAM, 16+ cores per base;
-options: a dedicated SSD + RAM on PROXMOX_HOST, or a separate build machine) and **where the signing keys live** (a
+**Pending decisions:** a build host (our Proxmox host has no room today: ~300–400 GB disk, 32 GB RAM, 16+ cores per base;
+options: a dedicated SSD + RAM on the Proxmox host, or a separate build machine) and **where the signing keys live** (a
 separate signing VM or machine, chosen by the maintainer). Nothing is built or signed until he decides.
 
 ## A6 · VM-grade isolation
@@ -231,3 +242,12 @@ runtimes), arguments checked in C, no shell.
 - **W3 · Proton**: umu-run + GE-Proton outside Steam; Steam's own Proton games need nothing from LordBridge.
 - **W4 · ARM64**: FEX / Box64 on the Raspberry Pi 5.
 - **W5 · macOS**: research only; Darling runs command-line Mach-O, not GUI apps.
+
+## Android lifecycle (approved by the maintainer 2026-12-07, stage 1)
+
+- **On demand:** Android starts only when the person opens an Android app (Dock, launcher, search) or installs one from the Store; with no Android app used, the subsystem never starts.
+- **First start feedback:** the app's Dock icon bounces and a "Starting Android…" notice shows until the first window appears.
+- **Idle:** when the last Android window closes, the container is frozen (cgroup freezer: memory kept, no CPU) so reopening is instant; after N minutes idle (default 10, configurable) it is stopped and its memory freed.
+- **Background exception:** per app "Keep Android running in the background" (for notifications); then Android stays running at low priority.
+- **Visibility:** a menu-bar item while Android runs (with "Stop Android"), and an "Android" row in Monitor with its usage.
+- **Stops** on logout; under memory pressure LordOS's memory protection limits Android before the desktop.

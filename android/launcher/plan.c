@@ -2,8 +2,13 @@
  * Tested by tests/droid_test.c. */
 #include "droid.h"
 #include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
 
 int droid_uid_ok(unsigned long uid) {
     return uid >= DROID_UID_MIN && uid <= DROID_UID_MAX;
@@ -98,7 +103,7 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         "waydroid.host.gid=%u\n"
         "waydroid.host_data_path=/data/media/0\n"
         "waydroid.xdg_runtime_dir=/run/xdg\n"
-        "waydroid.pulse_runtime_path=/run/xdg/pulse\n"
+        "waydroid.pulse_runtime_path=" DROID_PULSE_DIR "\n"
         "waydroid.wayland_display=wayland-0\n"
         "waydroid.stub_sensors_hal=%d\n"
         "waydroid.background_start=true\n"
@@ -112,7 +117,79 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
     return w < 0 || (size_t)w >= n ? -1 : w;
 }
 
-/* QUERYCAP's driver and card, as v4l2loopback reports them for LordOS's Android camera device (devices.c). */
-int droid_cam_caps_ok(const char *driver, const char *card) {
-    return driver && card && !strcmp(driver, "v4l2 loopback") && !strcmp(card, DROID_CAM_CARD);
+/* QUERYCAP's driver and card, as v4l2loopback reports them for LordOS's Android camera device (devices.c):
+ * 2 = "LordOS Android <uid>", this person's own; 1 = "LordOS Android", the one shared device of a single-person
+ * computer (devices.c refuses it while another person's Android holds it); 0 = anything else. */
+int droid_cam_caps_ok(const char *driver, const char *card, uid_t uid) {
+    if (!driver || !card || strcmp(driver, "v4l2 loopback")) return 0;
+    if (!strcmp(card, DROID_CAM_CARD)) return 1;
+    char own[48];
+    snprintf(own, sizeof own, "%s %u", DROID_CAM_CARD, (unsigned)uid);
+    return droid_uid_ok(uid) && !strcmp(card, own) ? 2 : 0;
+}
+
+/* The device filter of lordos-android-<uid>.service (DevicePolicy=closed): set at start, and again whenever a
+ * lent device is returned, so the filter never keeps a grant. The render node is added when --gpu. */
+const char *const *droid_device_allow(void) {
+    static const char *const list[] = {
+        "DeviceAllow=/dev/binder rwm", "DeviceAllow=/dev/hwbinder rwm", "DeviceAllow=/dev/vndbinder rwm",
+        "DeviceAllow=/dev/fuse rwm", "DeviceAllow=char-pts rw", "DeviceAllow=/dev/net/tun rw",
+        "DeviceAllow=/dev/loop-control rw", "DeviceAllow=block-loop r", NULL };
+    return list;
+}
+
+/* The camera lease's file name for a loopback (devices.c): camera-<major>-<minor>.lease */
+int droid_lease_name(char *buf, size_t n, dev_t rdev) {
+    int w = snprintf(buf, n, "camera-%u-%u.lease", major(rdev), minor(rdev));
+    return w < 0 || (size_t)w >= n ? -1 : 0;
+}
+/* "uid=<n>\n" with a person's uid; 0 and *uid, or -1 */
+int droid_lease_parse(const char *s, uid_t *uid) {
+    if (strncmp(s, "uid=", 4)) return -1;
+    char *end;
+    unsigned long u = strtoul(s + 4, &end, 10);
+    if (end == s + 4 || (*end && strcmp(end, "\n")) || !droid_uid_ok(u)) return -1;
+    *uid = (uid_t)u;
+    return 0;
+}
+/* Does systemd's DeviceAllow value (lines "<path> <rwm>") name hostp? Unparseable = yes (fail closed). */
+int droid_allow_names(const char *out, const char *hostp) {
+    size_t hl = strlen(hostp);
+    for (const char *l = out; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        if (len > hl && !strncmp(l, hostp, hl) && l[hl] == ' ') return 1;
+        if (len >= 512) return 1;
+        l += len + (e ? 1 : 0);
+    }
+    return 0;
+}
+
+const char *const droid_input_fifo[DROID_INPUT_FIFOS] = {
+    "wl_touch_events", "wl_keyboard_events", "wl_pointer_events", "wl_tablet_events",
+};
+int droid_dev_input(int devdir, uid_t owner, gid_t group) {
+    const char *const *fifos = droid_input_fifo;
+    if (mkdirat(devdir, "input", 0775) && errno != EEXIST) return -1;
+    int d = openat(devdir, "input", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (d < 0) return -1;
+    int r = fchown(d, owner, group) || fchmod(d, 0775);
+    for (int i = 0; !r && i < DROID_INPUT_FIFOS; i++)
+        r = mkfifoat(d, fifos[i], 0660) || fchownat(d, fifos[i], owner, group, AT_SYMLINK_NOFOLLOW) ||
+            fchmodat(d, fifos[i], 0660, 0);
+    close(d);
+    return r ? -1 : 0;
+}
+
+int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char *userns, const char *netns) {
+    /* --dhcp-dns: in pasta mode DHCP carries no DNS servers unless asked (Android reads them only from DHCP) */
+    const char *const a[] = { "pasta", "-f", "-q", "--runas", ids, "--config-net", "-I", "eth0", "--ipv4-only",
+                              "--no-map-gw", "--map-host-loopback", "none", "--dns-forward", DROID_DNS_ADDR,
+                              "--dhcp-dns", "-t", "none", "-u", "none", "-T", "none", "-U", "none",
+                              "--userns", userns, "--netns", netns };
+    size_t n = sizeof a / sizeof a[0];
+    if (!argv || !ids || !userns || !netns || !*ids || !*userns || !*netns || max < n + 1) return -1;
+    for (size_t i = 0; i < n; i++) argv[i] = a[i];
+    argv[n] = NULL;
+    return (int)n;
 }

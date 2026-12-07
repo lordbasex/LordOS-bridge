@@ -33,5 +33,10 @@ const char *lb_format_name(LbFormat f);
 const char *lb_arch_name(LbArch a);
 const char *lb_engine_for(const LbReport *r, LbArch host);
 LbArch lb_host_arch(void);
+/* A file name made safe for a terminal: printable UTF-8 is kept; control bytes (below 0x20, 0x7f), C1 controls,
+ * bidi overrides and isolates, invalid UTF-8 and the backslash itself are written as \xNN (as file(1) does), so a
+ * hostile name cannot move the cursor, forge a verdict line or send OSC sequences. Always NUL-terminates; a name
+ * that does not fit ends in "...". Returns out. */
+char *lb_safe_name(const char *in, char *out, size_t cap);
 
 #endif

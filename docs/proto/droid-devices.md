@@ -1,7 +1,7 @@
 # Android devices and privacy (stage A3 prototype)
 
-Agent "droid-devices", 2026-12-06. Test VM only: PROXMOX_HOST VM **151 `lbr-devices`** (a full clone of 148
-`lbr-droid`, 4 GB, 192.168.0.43, `ssh lbr-devices`). Nothing here runs on a person's computer, and nothing here is
+Agent "droid-devices", 2026-12-06. Test VM only: Proxmox VM **151 `lbr-devices`** (a full clone of 148
+`lbr-droid`, 4 GB, e.g. 192.168.0.43, `ssh lbr-devices`). Nothing here runs on a person's computer, and nothing here is
 written in LordOS yet: every LordOS hook below is a proposal for the maintainer's review.
 
 The rule for all three devices: **Android gets nothing by default.** Each device is lent by the person's decision,
@@ -26,15 +26,49 @@ real camera ──(lord-server: camera permission for "Android", capgate_video_o
 
 - The loopback is LordOS's own device (like LordOS Studio's `/dev/video50`): only lord-media writes it, and only while
   the camera is lent and an Android reader holds it (v4l2loopback's client usage, as `mstudio` already does).
-- **Lend** = `lord-droid camera <uid> lend`: finds the loopback by QUERYCAP (driver `v4l2 loopback`, card exactly
-  `LordOS Android`, major 81; never another camera), adds `DeviceAllow=/dev/videoN rw` to
-  `lordos-android-<uid>.service` at runtime, and creates the node in the container's `/dev` (the tmpfs lord-droid
-  made; checked to be tmpfs owned by Android's root). The HAL opens a new node on `IN_CREATE`, so a node chowned after
-  it appears is refused (measured: `deviceAdded open v4l2 device /dev/video48 failed: Permission denied`); the node is
-  made under a name the HAL ignores (`.lord-camera`), given to cameraserver:camera 0660, then hard-linked to `video0`
-  (the link is the `IN_CREATE` the HAL sees).
-- **Return** = the node is unlinked: the HAL drops the camera and cameraserver **evicts the app using it**
+- **Lend** = `lord-droid camera <uid> lend`:
+  - finds the person's loopback by QUERYCAP: driver `v4l2 loopback`, major 81, card exactly `LordOS Android <uid>`
+    (one device per person, so one person's frames can't reach another person's Android) or the shared
+    `LordOS Android`, which is refused as soon as the computer has more than one person. Never another camera.
+  - runs under an exclusive `flock` of `/run/lordos-android/camera.lock` (root 0600) for the whole check → filter →
+    node sequence, and the same for a return.
+  - who holds a loopback is decided by a **root-owned lease**, `/run/lordos-android/camera-<major>-<minor>.lease`
+    (`uid=<n>`, 0600, outside every container), never by what a container's `/dev` says. Lending is refused while
+    another person holds the lease and their Android runs; an unreadable or malformed lease counts as held; a lease
+    whose holder's Android no longer runs is stale (its `/dev` died with it) and is taken over. The lease is released
+    only after a return that reset the filter and left no node. The other authority is the other units' cgroup filter:
+    a unit whose `DeviceAllow` names the device holds it (a container can't open a device its filter doesn't allow,
+    whatever its `/dev` contains). Another container's `/dev` belongs to that person, so it is never allowed to deny
+    someone their **own** loopback: it is scanned only for the shared `LordOS Android` device, where a filter that
+    can't be read or a scan that is inconclusive (its depth or entry caps, a directory it can't open) counts as held.
+    Tested: another uid's container with 5000 entries and nesting past the cap in its `/dev` does not block lending
+    `LordOS Android <uid>`, and does block the shared device (`prototype/android/camera-dos-test.sh`).
+  - sets the unit's device filter to its baseline plus that one node (`systemctl set-property --runtime`, the list
+    emptied first with `DeviceAllow=`).
+  - creates the node **inside the container's mount namespace** (a child `setns`es into it, so every path and every
+    symlink resolves inside the container; Android's root owns that `/dev` and could swap names). The node is made
+    with its final mode in one `mknodat` (umask 0, `0660`) under a staging name the HAL ignores, then handled only
+    through an `O_PATH|O_NOFOLLOW` fd whose inode was checked (character device, exactly the loopback's rdev, on the
+    container's `/dev` tmpfs, one link): ownership with `fchownat(fd, "", AT_EMPTY_PATH)` to cameraserver:camera, the
+    final name `video0` with `linkat(fd, "", AT_EMPTY_PATH)`. That link is the `IN_CREATE` the HAL opens on; a node
+    chowned after it appears is refused by the HAL (measured), and a chown or chmod by name could have been
+    redirected by the container (security review of 03c459c: fixed).
+- **Return** = the device filter goes back to its baseline first (no new open can succeed), then every character
+  device with the loopback's rdev anywhere in the container's `/dev` tmpfs is unlinked (the container can hard-link
+  the node inside its `/dev`, never out of it). The HAL drops the camera and cameraserver **evicts the app using it**
   (measured: `Client for camera ID 100 evicted due to device status change from HAL`). lord-media stops writing.
+- **Fds already open are not revoked**: v4l2loopback has no way to revoke an open fd, and LordOS keeps
+  `/dev/v4l2loopback` unused (no deleting and re-adding the device). What closes the gap: the HAL closes its own fd
+  when the node goes (the eviction above), Android apps can't open the node themselves (cameraserver:camera 0660), and
+  LordOS stops writing, so a reader that kept an fd gets no new frame. Recreating the device is a module reload when
+  nobody uses it (the Studio package's rule), not done here.
+- Test: `prototype/android/camera-test.sh` (root, on the test VM): node owner and mode, the filter while lent and
+  after return (baseline kept), extra hard links removed on return, ten lend/return rounds while Android's root
+  keeps replacing `/dev/.lord-camera` and `/dev/video0` with symlinks to a host path (the host file is unchanged),
+  then Android lists and drops the camera; the lease (root 0600, released after return), another person's live
+  lease refusing the lend with no node made, an unreadable lease refusing it, a stale lease taken over, and the shared
+  device refused once a second person exists (a temporary user on the VM). All pass on VM 151. Not covered: two
+  people's containers really running at once (binder is global, so one Android per computer today).
 
 ### What ran on VM 151
 
@@ -69,7 +103,17 @@ how Waydroid's own GPL `waydroid-sensors` works, through libgbinder and sensorfw
 - **`lord-droidhal`** (here `android/hal/droidhal.c`, MIT, written from the HIDL interface, no Android library and no
   libgbinder, which Debian doesn't package): registers `ISensors/default` with Android's hwservicemanager over the
   hwbinder fd and answers sensorservice. Only `BINDER_WRITE_READ`, `BINDER_VERSION`, `BINDER_SET_MAX_THREADS`; every
-  incoming parcel is read with bounds checks.
+  incoming parcel is read with bounds checks (`tests/droidhal_test.c`, fuzz target `tests/droidhal_fuzz.c`).
+- Callers: `/dev/hwbinder` is 0666 in the container and Android runs without SELinux, so any app could call the
+  HAL. The ISensors and IGnss methods answer only Android's `system` uid (`--system-uid`, the euid the kernel
+  reports in droidhal's own user namespace); everyone else gets `EX_SECURITY`. The HIDL base methods
+  (`interfaceChain`, `ping`, ...) answer anyone, since hwservicemanager calls them while registering. The GNSS
+  callback has one owner, the process that set it, until its binder dies (a death notification frees it for the
+  restarted system_server); `setCallback`, `start` and `stop` from another process are refused. `poll` never holds
+  more than one looper thread and returns empty after a second when no sensor is active. Re-run on the test VM with
+  the gate (`--system-uid 1073742824`, 2026-12-07): both HALs registered, sensorservice activated the accelerometer
+  and `dumpsys sensorservice` lists it, system_server set the GNSS callback (and replaced it, same owner), no caller
+  refused.
 - Readings come **from lord-server**, never from sysfs or a device opened by the helper: lord-server already reads the
   IIO accelerometer for automatic rotation (`server/src/hw/accel.c`, mount matrix applied, the screen's frame); the
   ambient light sensor would be one more sysfs read there (`in_illuminance_raw`/`_input`). They are sent only while the
@@ -125,8 +169,8 @@ through gpsd, GeoClue) would be a separate decision and a new dependency; not pr
 
 | # | Hook | Kind |
 |---|---|---|
-| X19 | admin.c `android-camera lend\|return` (uid from the session): runs `lord-droid camera <uid> lend\|return` with argv built in C; lend checks the loopback by QUERYCAP (driver + card "LordOS Android" + major 81), `DeviceAllow` for that node only, node created in the container's `/dev` as cameraserver:camera 0660; never a host node bound, never a permission change on a host node | root action |
-| X20 | a third v4l2loopback device **"LordOS Android"** (e.g. `video_nr=50,49,48`, `devices=3`) in `lordos-studio-camera`'s conffile or its own Store item; LordOS opens it only after checking driver, card and major like `loopback_open` | package / module config |
+| X19 | admin.c `android-camera lend\|return` (uid from the session): runs `lord-droid camera <uid> lend\|return` with argv built in C; lend checks the loopback by QUERYCAP (driver + card "LordOS Android <uid>" or the single shared "LordOS Android" + major 81), refuses one held by another person's container, `DeviceAllow` for that node only; the node is created from inside the container's mount namespace and handled only through a checked `O_PATH` fd; return resets the filter to the baseline and removes every node with that rdev from the container's `/dev`; never a host node bound, never a permission change on a host node | root action |
+| X20 | v4l2loopback devices **"LordOS Android <uid>"**, one per person (or one "LordOS Android" on a single-person computer), e.g. from `lordos-studio-camera`'s conffile or its own Store item; LordOS opens them only after checking driver, card and major like `loopback_open` | package / module config |
 | X21 | v4l2loopback's MJPEG `sizeimage` (w×h×4 → w×h×2): carry a one-line patch (own DKMS build on x86, the Pi build already from source) or upstream it, or patch the HAL in our own images (A5) | kernel module patch |
 | X22 | lord-media job "android camera": the real camera's fd from lord-server (after the `camera` permission for app `android`, the "no camera" restriction, `capgate_video_open`), the loopback's fd, MJPEG out with `write()`; ioctls V4L2 class only; writes only while v4l2loopback reports a reader (Studio's hub pattern) | helper job (existing helper, new job) |
 | X23 | Android as a **capture app**: the camera, sensors and location lend switches in Settings → Android are person-only and `'never'` for Hands (`CAPTURE_APPS` rules, `hands_capture_on_refused` for each switch, refused while an agent drives input); `--hands-qa` desktops never lend (capgate) | Hands / capture rules |
@@ -139,7 +183,7 @@ through gpsd, GeoClue) would be a separate decision and a new dependency; not pr
 
 ## 5. Files
 
-- `android/launcher/devices.c`: camera lend/return; `droid_cam_caps_ok` in `plan.c` (tested in `tests/droid_test.c`).
+- `android/launcher/devices.c`: camera lend/return; `droid_cam_caps_ok` and the baseline device filter `droid_device_allow` in `plan.c` (tested in `tests/droid_test.c`); `prototype/android/camera-test.sh` on the VM.
 - `android/launcher/main.c`: `camera <uid> lend|return`, `--sensors`, `--location`; `container.c`: the manifest edit.
 - `android/hal/droidhal.c`: ISensors@1.0 + IGnss@1.0 over raw hwbinder (`build/droidhal`).
 - `prototype/android/camfeed.py`: the test pattern writer (MJPEG) for the loopback.
@@ -150,7 +194,9 @@ through gpsd, GeoClue) would be a separate decision and a new dependency; not pr
 sudo modprobe v4l2loopback devices=1 video_nr=48 card_label="LordOS Android" exclusive_caps=1 max_buffers=4   # patched DKMS (§1)
 sudo lord-droid start --multiwin --sensors --location 1000
 sudo touch /run/lbr-hal.in
-sleep 12; sudo systemd-run --unit=lbr-droidhal --collect sh -c 'tail -n +1 -f /run/lbr-hal.in | droidhal --gnss'
+# --system-uid: Android's system (AID 1000) as droidhal sees it; from the host, the container's base + 1000
+# (base_uid in `lord-droid status 1000`: 1073741824 for uid 1000, so 1073742824)
+sleep 12; sudo systemd-run --unit=lbr-droidhal --collect sh -c 'tail -n +1 -f /run/lbr-hal.in | droidhal --gnss --system-uid 1073742824'
 mkdir -p /tmp/camframes && gst-launch-1.0 -q videotestsrc pattern=ball num-buffers=60 ! video/x-raw,width=1280,height=720 ! timeoverlay ! jpegenc ! multifilesink location=/tmp/camframes/f%05d.jpg
 sudo systemd-run --unit=lbr-camfeed --collect python3 ~/lbr/prototype/android/camfeed.py /dev/video48 /tmp/camframes 15
 sudo lord-droid camera 1000 lend          # ... return

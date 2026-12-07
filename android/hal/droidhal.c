@@ -6,9 +6,11 @@
  * vendor image steps aside when waydroid.stub_sensors_hal=0 (lord-droid --sensors), and Android's sensorservice
  * finds this one through hwservicemanager.
  *
- *   droidhal [--hwbinder PATH] [--fd N] [--no-sensors] [--gnss]
+ *   droidhal --system-uid UID [--hwbinder PATH] [--fd N] [--no-sensors] [--gnss]
  *                                               (PATH default /dev/hwbinder; --fd: an fd already open, as LordOS's
- *                                                admin.c would hand it to the sandboxed agent)
+ *                                                admin.c would hand it to the sandboxed agent; UID: Android's `system`
+ *                                                (AID 1000) as this process sees it, the container's base + 1000 from
+ *                                                the host, 1000 from inside the container's user namespace)
  *   stdin: lines "accel X Y Z" (m/s², the screen's frame), "light LUX", "place LAT LON ACCURACY_M" (the place the
  *   person lent: a city centre from LordOS's offline list, never a GPS fix of the host) and "noplace" (location
  *   taken back: no more fixes). No accel line = a slow synthetic tilt.
@@ -20,6 +22,14 @@
  * rotation) over a socket, only while the person lends "motion sensors" to Android; this process never opens a
  * sysfs or device file of its own. The binder data it receives is untrusted: every read is bounds-checked against
  * the transaction's own buffer.
+ *
+ * Who may call: /dev/hwbinder is open to every Android process and the container runs without SELinux, so the
+ * IGnss and ISensors methods answer only Android's `system` uid (system_server, where sensorservice and the GNSS
+ * service live; the kernel gives the caller's euid in droidhal's own user namespace); anyone else gets EX_SECURITY.
+ * The IGnss callback has one owner (the process that set it) until its binder dies: setCallback, start and stop from
+ * another process are refused. ISensors poll never holds more than one looper thread, and returns empty after
+ * POLL_IDLE_MS when no sensor is active instead of blocking. The HIDL base methods (interfaceChain, ping, ...)
+ * answer anyone: hwservicemanager calls them while registering.
  *
  * Only the ioctls BINDER_WRITE_READ, BINDER_VERSION and BINDER_SET_MAX_THREADS are used (the X8 filter). */
 #include <errno.h>
@@ -59,6 +69,10 @@ enum { T_ACCEL = 1, T_LIGHT = 5, T_META = 0 };
 
 static int bfd = -1;
 static int dbg;
+static uint32_t sys_uid = (uint32_t)-1;     /* --system-uid: Android's `system` as the kernel names it to us */
+#define EX_SECURITY (-1)                    /* ::android::hardware::Status exception code */
+#define POLL_IDLE_MS 1000
+static int poll_idle_ms = POLL_IDLE_MS;     /* the tests set 0 */
 
 /* ---- HIDL structures (64-bit layout) ---- */
 typedef struct { uint64_t ptr; uint32_t size; uint8_t owns; uint8_t pad[3]; } HStr;     /* hidl_string, 16 */
@@ -206,10 +220,16 @@ static void reply_sensor_list(Parcel *p) {
 
 /* poll: blocks until an active sensor is due (or a flush), then returns its events */
 static __thread Event evbuf[8];
+static int poll_busy;               /* a looper thread is already waiting in poll */
 static void reply_poll(Parcel *p, int32_t max) {
-    int n = 0;
+    int n = 0, mine = 0;
     if (max > 8) max = 8;
     pthread_mutex_lock(&mu);
+    /* only one poll waits at a time (sensorservice has one poll thread): a second one answers at once, empty, so
+     * the other looper threads always stay free */
+    if (poll_busy) max = 0;
+    else mine = poll_busy = 1;
+    int64_t idle_until = now_ns() + (int64_t)poll_idle_ms * 1000000;
     /* poll(0): sensorservice's "is the HAL alive" poke at connect time; answer at once with nothing */
     for (; max > 0;) {
         int64_t t = now_ns(), wake = t + 1000000000;
@@ -243,6 +263,10 @@ static void reply_poll(Parcel *p, int32_t max) {
             if (active[i] && next_ns[i] < wake) wake = next_ns[i];
         }
         if (n) break;
+        if (!active[0] && !active[1]) {     /* nothing to wait for: empty after POLL_IDLE_MS, never forever */
+            if (t >= idle_until) break;
+            if (idle_until < wake) wake = idle_until;
+        }
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         int64_t d = wake - now_ns();
@@ -251,6 +275,7 @@ static void reply_poll(Parcel *p, int32_t max) {
         if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
         pthread_cond_timedwait(&cv, &mu, &ts);
     }
+    if (mine) poll_busy = 0;
     pthread_mutex_unlock(&mu);
     static __thread HVec vd, va;
     vd.ptr = (uint64_t)(uintptr_t)evbuf; vd.size = (uint32_t)n; vd.owns = 0;
@@ -292,6 +317,8 @@ typedef struct {
 _Static_assert(sizeof(GnssLocation) == 64, "GnssLocation");
 static struct flat_binder_object gnss_self;
 static uint32_t gnss_cb;            /* handle of the framework's IGnssCallback, 0 = none */
+static pid_t gnss_owner;            /* the process that set it (sender_pid); it alone may replace it, start, stop */
+static uint8_t gnss_death;          /* its address is the death-notification cookie of gnss_cb */
 static int gnss_on, have_place;
 static double place[3];             /* lat, lon, accuracy m */
 static pthread_mutex_t txmu = PTHREAD_MUTEX_INITIALIZER;
@@ -326,7 +353,29 @@ static void *gnss_thread(void *x) {   /* not a looper: it only sends (and reads 
     for (;;) { sleep(1); gnss_send_fix(); }
     return NULL;
 }
+/* drops our references to a callback handle and its death notification (BC_* to the kernel; nothing if 0) */
+static void gnss_release(uint32_t h, int clear_death) {
+    if (!h) return;
+    struct { uint32_t c; uint32_t h; binder_uintptr_t ck; } __attribute__((packed)) cd =
+        { BC_CLEAR_DEATH_NOTIFICATION, h, (binder_uintptr_t)(uintptr_t)&gnss_death };
+    if (clear_death) bwr(&cd, sizeof cd, NULL, 0, NULL);
+    struct { uint32_t c1, h1, c2, h2; } __attribute__((packed)) a = { BC_RELEASE, h, BC_DECREFS, h };
+    bwr(&a, sizeof a, NULL, 0, NULL);
+}
+/* BR_DEAD_BINDER: the owner's callback died (system_server restarted): no owner, GNSS stopped */
+static void gnss_dead(binder_uintptr_t cookie) {
+    if (cookie != (binder_uintptr_t)(uintptr_t)&gnss_death) return;
+    pthread_mutex_lock(&mu);
+    uint32_t h = gnss_cb;
+    gnss_cb = 0; gnss_owner = 0; gnss_on = 0;
+    pthread_mutex_unlock(&mu);
+    struct { uint32_t c; binder_uintptr_t ck; } __attribute__((packed)) d = { BC_DEAD_BINDER_DONE, cookie };
+    bwr(&d, sizeof d, NULL, 0, NULL);
+    gnss_release(h, 0);
+    fprintf(stderr, "droidhal: gnss callback died\n");
+}
 static void gnss_tx(uint32_t code, Rd *r, Parcel *p, const struct binder_transaction_data *t) {
+    pid_t from = (pid_t)t->sender_pid;
     switch (code) {
     case 1: {   /* setCallback(IGnssCallback) -> bool */
         int ok = r_token(r, IGNSS);
@@ -342,18 +391,31 @@ static void gnss_tx(uint32_t code, Rd *r, Parcel *p, const struct binder_transac
                 if (fo.hdr.type == BINDER_TYPE_HANDLE) h = fo.handle;
             }
         }
+        uint32_t old = 0;
+        int fresh = 0;
         if (h) {
-            struct { uint32_t c1, h1, c2, h2; } __attribute__((packed)) a = { BC_INCREFS, h, BC_ACQUIRE, h };
+            pthread_mutex_lock(&mu);
+            if (gnss_cb && gnss_owner != from) h = 0;      /* one owner: another process can't take the fixes */
+            else if (gnss_cb != h) { old = gnss_cb; gnss_cb = h; gnss_owner = from; fresh = 1; }
+            pthread_mutex_unlock(&mu);
+            if (!h) fprintf(stderr, "droidhal: gnss setCallback refused (pid %d is not the owner)\n", (int)from);
+        }
+        if (fresh) {
+            struct { uint32_t c1, h1, c2, h2, c3, h3; binder_uintptr_t ck; } __attribute__((packed)) a =
+                { BC_INCREFS, h, BC_ACQUIRE, h, BC_REQUEST_DEATH_NOTIFICATION, h, (binder_uintptr_t)(uintptr_t)&gnss_death };
             bwr(&a, sizeof a, NULL, 0, NULL);
-            pthread_mutex_lock(&mu); gnss_cb = h; pthread_mutex_unlock(&mu);
-            fprintf(stderr, "droidhal: gnss callback set (handle %u)\n", h);
+            gnss_release(old, 1);                           /* the owner replaced its own callback */
+            fprintf(stderr, "droidhal: gnss callback set (handle %u, pid %d)\n", h, (int)from);
         }
         w_status(p); p_i32(p, h ? 1 : 0); break;
     }
-    case 2: case 3: {   /* start / stop -> bool */
-        pthread_mutex_lock(&mu); gnss_on = code == 2; pthread_mutex_unlock(&mu);
-        fprintf(stderr, "droidhal: gnss %s\n", code == 2 ? "start" : "stop");
-        w_status(p); p_i32(p, 1); break;
+    case 2: case 3: {   /* start / stop -> bool: only the callback's owner (or anyone allowed while there is none) */
+        pthread_mutex_lock(&mu);
+        int ok = !gnss_cb || gnss_owner == from;
+        if (ok) gnss_on = code == 2;
+        pthread_mutex_unlock(&mu);
+        fprintf(stderr, "droidhal: gnss %s%s\n", code == 2 ? "start" : "stop", ok ? "" : " refused (not the owner)");
+        w_status(p); p_i32(p, ok); break;
     }
     case 4: case 7: w_status(p); break;                         /* cleanup, deleteAidingData */
     case 5: case 6: case 8: w_status(p); p_i32(p, 1); break;    /* injectTime, injectLocation, setPositionMode */
@@ -370,19 +432,22 @@ static void gnss_tx(uint32_t code, Rd *r, Parcel *p, const struct binder_transac
     }
 }
 
-static void handle_tx(struct binder_transaction_data *t) {
+static struct flat_binder_object sens_self;
+/* one incoming transaction -> its reply in p (the binder buffer is the caller's to free) */
+static void dispatch(const struct binder_transaction_data *t, Parcel *p) {
     Rd r = { (const uint8_t *)(uintptr_t)t->data.ptr.buffer, t->data_size, 0, 0 };
-    Parcel *p = calloc(1, sizeof *p);
-    int oneway = t->flags & TF_ONE_WAY;
     uint32_t code = t->code;
     int is_gnss = t->cookie == (binder_uintptr_t)(uintptr_t)&gnss_self;
-    if (!t->cookie) {   /* not one of ours */
-        free_buffer(t->data.ptr.buffer);
-        if (!oneway) { p_i32(p, -1); send_parcel(BC_REPLY_SG, 0, 0, p, 0); }
-        free(p);
+    int is_sens = t->cookie == (binder_uintptr_t)(uintptr_t)&sens_self;
+    if (!is_gnss && !is_sens) { p_i32(p, -1); return; }    /* not one of ours */
+    if (dbg) fprintf(stderr, "droidhal: %s tx code %#x size %llu euid %u\n", is_gnss ? "gnss" : "sensors", code, (unsigned long long)t->data_size, (unsigned)t->sender_euid);
+    /* the interfaces' own methods: Android's system uid only (any app can open /dev/hwbinder) */
+    if (code < 0x0f000000 && (sys_uid == (uint32_t)-1 || t->sender_euid != sys_uid)) {
+        static int said;
+        if (!said++) fprintf(stderr, "droidhal: refused %s call %u from uid %u (only Android's system)\n", is_gnss ? "gnss" : "sensors", code, (unsigned)t->sender_euid);
+        p_i32(p, EX_SECURITY);
         return;
     }
-    if (dbg) fprintf(stderr, "droidhal: %s tx code %#x size %llu\n", is_gnss ? "gnss" : "sensors", code, (unsigned long long)t->data_size);
     if (is_gnss && code < 0x0f000000) gnss_tx(code, &r, p, t);
     else switch (code) {
     case HIDL_CHAIN: reply_chain(p, is_gnss ? IGNSS : IFACE); break;
@@ -429,8 +494,14 @@ static void handle_tx(struct binder_transaction_data *t) {
     case S_CFGDIRECT: w_status(p); p_i32(p, RES_INVALID_OP); p_i32(p, -1); break;
     default: p_i32(p, -1 /* EX_* : unknown */); break;
     }
+}
+
+static void handle_tx(struct binder_transaction_data *t) {
+    Parcel *p = calloc(1, sizeof *p);
+    if (!p) exit(1);
+    dispatch(t, p);
     free_buffer(t->data.ptr.buffer);
-    if (!oneway) send_parcel(BC_REPLY_SG, 0, 0, p, 0);
+    if (!(t->flags & TF_ONE_WAY)) send_parcel(BC_REPLY_SG, 0, 0, p, 0);
     free(p);
 }
 
@@ -456,7 +527,13 @@ static int loop(int want_reply, struct Rd *reply_copy, uint8_t *keep, size_t kee
                 bwr(&d, sizeof d, NULL, 0, NULL);
                 break;
             }
-            case BR_RELEASE: case BR_DECREFS: case BR_DEAD_BINDER: case BR_CLEAR_DEATH_NOTIFICATION_DONE: break;
+            case BR_RELEASE: case BR_DECREFS: case BR_CLEAR_DEATH_NOTIFICATION_DONE: break;
+            case BR_DEAD_BINDER: {
+                binder_uintptr_t ck;
+                memcpy(&ck, arg, sizeof ck);
+                gnss_dead(ck);
+                break;
+            }
             case BR_TRANSACTION: case BR_TRANSACTION_SEC_CTX: {
                 struct binder_transaction_data t;
                 memcpy(&t, arg, sizeof t);
@@ -539,6 +616,7 @@ static int sm_add(struct flat_binder_object *obj, const char *what) {
     return st || !ok ? -1 : 0;
 }
 
+#ifndef DROIDHAL_TEST
 int main(int argc, char **argv) {
     const char *dev = "/dev/hwbinder";
     int want_sensors = 1, want_gnss = 0;
@@ -548,8 +626,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fd") && i + 1 < argc) bfd = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-sensors")) want_sensors = 0;
         else if (!strcmp(argv[i], "--gnss")) want_gnss = 1;
-        else { fprintf(stderr, "usage: droidhal [--hwbinder PATH | --fd N] [--no-sensors] [--gnss]\n"); return 2; }
+        else if (!strcmp(argv[i], "--system-uid") && i + 1 < argc) {
+            char *e;
+            unsigned long u = strtoul(argv[++i], &e, 10);
+            if (*e || !argv[i][0] || u >= 0xffffffffUL) { fprintf(stderr, "droidhal: bad --system-uid\n"); return 2; }
+            sys_uid = (uint32_t)u;
+        }
+        else { fprintf(stderr, "usage: droidhal --system-uid UID [--hwbinder PATH | --fd N] [--no-sensors] [--gnss]\n"); return 2; }
     }
+    if (sys_uid == (uint32_t)-1) { fprintf(stderr, "droidhal: --system-uid is required (Android's system uid as seen here)\n"); return 2; }
     if (bfd < 0) bfd = open(dev, O_RDWR | O_CLOEXEC);
     if (bfd < 0) { perror(dev); return 1; }
     struct binder_version v;
@@ -566,7 +651,6 @@ int main(int argc, char **argv) {
     pthread_create(&th, NULL, feeder, NULL);
     uint32_t enter = BC_ENTER_LOOPER;
     bwr(&enter, sizeof enter, NULL, 0, NULL);
-    static struct flat_binder_object sens_self;
     if (want_sensors && sm_add(&sens_self, IFACE)) return 1;
     if (want_gnss) {
         if (sm_add(&gnss_self, IGNSS)) return 1;
@@ -575,3 +659,4 @@ int main(int argc, char **argv) {
     loop(0, NULL, NULL, 0);
     return 0;
 }
+#endif

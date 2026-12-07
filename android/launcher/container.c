@@ -17,6 +17,7 @@
  *                                        mode: SIGTERM shuts Android down)
  *   reads /dev/kmsg (a FIFO) into the journal; watches for Android's launcher; SIGTERM -> C, then SIGKILL. */
 #include "droid.h"
+#include "pulse.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -381,6 +382,15 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
             node(dev, p, S_IFCHR | 0666, render_rdev, c->base)) return -1;
     }
     if (symlinkat("pts/ptmx", dev, "ptmx") || mkdirat(dev, "pts", 0755)) return -1;
+    /* the hwcomposer's input FIFOs: without /dev/input it logs "Failed to open pipe to InputFlinger" and Android gets
+     * no pointer, keyboard or touch. They are made here, before init, and the supervisor keeps each open read-write
+     * (input_hold): init's keychord scan opens every /dev/input entry read-only, which on a FIFO with no writer
+     * blocks init itself (measured: Android hangs in KeychordInit). With a writer there, the open returns, the
+     * evdev ioctl fails and init closes it. */
+    if (droid_dev_input(dev, c->base + DROID_AID_SYSTEM, c->base + DROID_AID_SYSTEM)) {
+        logf_("/dev/input: %s", strerror(errno));
+        return -1;
+    }
 
     /* /run: the Wayland socket lord-server listens on for Android (wp_security_context), at /run/xdg/wayland-0 */
     int run = tmpfs_mount(c->base, "4m");
@@ -388,6 +398,15 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     if (mkdirat(run, "xdg", 0700) || fchownat(run, "xdg", c->base + DROID_HOST_AID, c->base + DROID_HOST_AID, 0))
         return -1;
     int t = openat(run, "xdg/wayland-0", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    if (t < 0) return -1;
+    close(t);
+    /* /run/pulse: the sound proxy's socket (pulse.h), for Android's `system` and the `audio` group (the audio
+     * HAL) only */
+    if (mkdirat(run, "pulse", 0750) ||
+        fchownat(run, "pulse", c->base + DROID_AID_SYSTEM, c->base + DROID_AID_AUDIO, 0) ||
+        fchmodat(run, "pulse", 0750, 0))
+        return -1;
+    t = openat(run, "pulse/native", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
     if (t < 0) return -1;
     close(t);
 
@@ -405,7 +424,9 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     int prop = bind_tree(p);
     snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
     int wl = c->test_display[0] ? test_display_tree(c) : access(p, F_OK) == 0 ? bind_tree(p) : -2;
-    if (data < 0 || prop < 0 || wl == -1) return -1;
+    snprintf(p, sizeof p, "%s/pulse/native", c->run);
+    int snd = access(p, F_OK) == 0 ? bind_tree(p) : -2;
+    if (data < 0 || prop < 0 || wl == -1 || snd == -1) return -1;
 
     snprintf(p, sizeof p, "%s/ueventd.rc", c->run);
     int uev = bind_tree(p);
@@ -426,7 +447,8 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         attach(run, c->root, "/run") || attach(data, c->root, "/data") ||
         attach(prop, c->root, "/vendor/waydroid.prop") || attach(uev, c->root, "/system/etc/ueventd.rc") ||
         (bpf >= 0 && attach(bpf, c->root, "/system/etc/init/bpfloader.rc")) || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")) ||
-        (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")))
+        (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")) ||
+        (snd >= 0 && attach(snd, c->root, DROID_PULSE_DIR "/native")))
         return -1;
     return 0;
 }
@@ -546,6 +568,122 @@ static int start_wayland(const DroidCfg *c, int *close_wr) {
     return 0;
 }
 
+/* Sound: a socket in run/pulse (root 0700; the socket 0666, reachable only through the container's bind mount at
+ * /run/pulse/native) served by the filtering proxy (pulse.h), a child running as the person that relays to the
+ * person's own pipewire-pulse. run/mic holds '1' while the microphone is allowed; the proxy keeps an fd to it
+ * (opened here, as root) and re-reads it every second. Returns the proxy's pid, or -1 (Android then has no
+ * sound). */
+/* The person's pulse socket, opened as the person (O_PATH, last component not followed) and checked to be a socket
+ * the person owns, handed back over a socketpair: root never resolves a path in the person's runtime directory, which
+ * the person controls (a swapped symlink would otherwise have root bind any file). -1 on failure. */
+static int person_socket(const DroidCfg *c, const char *path) {
+    int sp[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp)) return -1;
+    pid_t k = fork();
+    if (k == 0) {
+        close(sp[0]);
+        if (setgroups(0, NULL) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid)) _exit(1);
+        int fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != c->uid) _exit(2);
+        char b = 's';
+        union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
+        struct iovec io = { &b, 1 };
+        struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = u.buf, .msg_controllen = sizeof u.buf };
+        struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+        h->cmsg_level = SOL_SOCKET;
+        h->cmsg_type = SCM_RIGHTS;
+        h->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(h), &fd, sizeof fd);
+        _exit(sendmsg(sp[1], &m, 0) == 1 ? 0 : 3);
+    }
+    close(sp[1]);
+    int fd = -1, st = 0;
+    if (k > 0) {
+        char b;
+        union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
+        struct iovec io = { &b, 1 };
+        struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = u.buf, .msg_controllen = sizeof u.buf };
+        if (recvmsg(sp[0], &m, MSG_CMSG_CLOEXEC) == 1) {
+            struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+            if (h && h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS && h->cmsg_len == CMSG_LEN(sizeof(int)))
+                memcpy(&fd, CMSG_DATA(h), sizeof fd);
+        }
+        waitpid(k, &st, 0);
+    }
+    close(sp[0]);
+    if (fd >= 0 && (!WIFEXITED(st) || WEXITSTATUS(st))) { close(fd); fd = -1; }
+    if (fd < 0) logf_("sound: %s is not the person's own socket", path);
+    return fd;
+}
+
+static pid_t start_pulse(const DroidCfg *c) {
+    char path[300], server[200];
+    snprintf(path, sizeof path, "%s/mic", c->run);
+    int mf = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (mf < 0 || write(mf, c->mic ? "1" : "0", 1) != 1) { logf_("%s: %s", path, strerror(errno)); if (mf >= 0) close(mf); return -1; }
+    snprintf(path, sizeof path, "%s/pulse", c->run);
+    if ((mkdir(path, 0700) && errno != EEXIST) || chmod(path, 0700)) { close(mf); return -1; }
+    snprintf(path, sizeof path, "%s/pulse/native", c->run);
+    snprintf(server, sizeof server, "%s/pulse/native", c->runtime);
+    unlink(path);
+    int l = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    if (l < 0 || strlen(path) >= sizeof a.sun_path) { close(mf); return -1; }
+    memcpy(a.sun_path, path, strlen(path) + 1);
+    if (bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 16) || chmod(path, 0666)) {
+        logf_("sound socket: %s", strerror(errno));
+        close(l); close(mf);
+        return -1;
+    }
+    pid_t p = fork();
+    if (p == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        int rd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);      /* nothing else of ours is kept */
+        DIR *d = rd >= 0 ? fdopendir(rd) : NULL;
+        struct dirent *e;
+        while (d && (e = readdir(d))) {
+            int fd = atoi(e->d_name);
+            if (fd > 2 && fd != l && fd != mf && fd != rd) close(fd);
+        }
+        if (d) closedir(d);
+        char mp[300];
+        snprintf(mp, sizeof mp, "%s/mic", c->run);
+        int mro = open(mp, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);   /* read-only for the person's process */
+        close(mf);
+        if (mro < 0) _exit(1);
+        /* The relay can connect(), so it must have nothing else to connect to: its own mount namespace whose root is a
+         * tmpfs holding only the person's pulse socket (bound at /native), and its own network namespace (no abstract
+         * sockets of the host). A parser bug can then reach pipewire-pulse and nothing else of the person's. */
+        char jail[300];
+        snprintf(jail, sizeof jail, "%s/sndroot", c->run);
+        if ((mkdir(jail, 0700) && errno != EEXIST) || unshare(CLONE_NEWNS | CLONE_NEWNET) ||
+            mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) ||
+            mount("tmpfs", jail, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0755,size=16k"))
+            _exit(4);
+        char jn[320];
+        snprintf(jn, sizeof jn, "%s/native", jail);
+        int t = open(jn, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+        if (t < 0) _exit(4);
+        close(t);
+        int sock = person_socket(c, server);
+        char sp[64];
+        snprintf(sp, sizeof sp, "/proc/self/fd/%d", sock);
+        if (sock < 0 || mount(sp, jn, NULL, MS_BIND, NULL) || chdir(jail) || chroot(".") || chdir("/")) _exit(4);
+        close(sock);
+        if (setgroups(0, NULL) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid))
+            _exit(1);
+        prctl(PR_SET_DUMPABLE, 0);
+        if (droid_pulse_seccomp()) _exit(2);
+        _exit(droid_pulse_proxy(l, "/native", mro) ? 3 : 0);
+    }
+    close(l);
+    close(mf);
+    if (p < 0) return -1;
+    logf_("sound: %s -> %s (filtering proxy, pid %d; microphone %s)", path, server, (int)p, c->mic ? "allowed" : "off");
+    return p;
+}
+
 /* pasta runs as `base` (the owner of the container's user namespace, nothing else on the host) in its own
  * cgroup named like LordOS's other network components, so the firewall sees one row "lordos:android". It reaches
  * the namespaces through bind mounts of their nsfs files in run/ns (root 0755, files 0444). */
@@ -606,9 +744,9 @@ static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
         cgroup_put("lordos-net-android.scope", 0);
         int nul = open("/dev/null", O_RDONLY);
         if (nul >= 0) dup2(nul, 0);
-        /* --dhcp-dns: in pasta mode DHCP carries no DNS servers unless asked (Android reads them only from DHCP) */
-        execl("/usr/bin/pasta", "pasta", "-f", "-q", "--runas", ids, "--config-net", "-I", "eth0", "--ipv4-only",
-              "--dhcp-dns", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--userns", u, "--netns", n, (char *)NULL);
+        const char *argv[DROID_PASTA_ARGS];             /* out only, gateway never the host's loopback (plan.c) */
+        if (droid_pasta_argv(argv, DROID_PASTA_ARGS, ids, u, n) < 0) _exit(127);
+        execv("/usr/bin/pasta", (char *const *)argv);
         _exit(127);
     }
     return p;
@@ -643,13 +781,15 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "we");
     if (!f) return;
-    fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\n", (int)pid, t0, launcher, cg_svc);
+    fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\nrender=%s\n", (int)pid, t0, launcher, cg_svc,
+            droid_render_name_ok(c->render) ? c->render : "");
     fclose(f);
     rename(tmp, p);
 }
 
 int droid_run(DroidCfg *c) {
-    pid_t C = -1, pasta = -1;
+    pid_t C = -1, pasta = -1, snd = -1;
+    int input_hold[DROID_INPUT_FIFOS] = { -1, -1, -1, -1 };
     int go[2] = { -1, -1 }, ready[2] = { -1, -1 }, close_wr = -1, kmsg = -1, userns = -1, mntns = -1;
     char p[400], map[64];
     signal(SIGPIPE, SIG_IGN);
@@ -675,6 +815,7 @@ int droid_run(DroidCfg *c) {
     close(pf);
 
     start_wayland(c, &close_wr);
+    snd = start_pulse(c);
     if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
     if (pipe2(go, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) FAIL("pipe");
 
@@ -716,6 +857,11 @@ int droid_run(DroidCfg *c) {
     close(userns); close(mntns);
     userns = mntns = -1;
 
+    for (int i = 0; i < DROID_INPUT_FIFOS; i++) {
+        snprintf(p, sizeof p, "/proc/%d/root%s/dev/input/%s", (int)C, c->root, droid_input_fifo[i]);
+        input_hold[i] = open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (input_hold[i] < 0) FAIL("%s: %s", p, strerror(errno));
+    }
     snprintf(p, sizeof p, "/proc/%d/root%s/dev/kmsg", (int)C, c->root);
     kmsg = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (kmsg < 0) logf_("kmsg fifo: %s", strerror(errno));
@@ -765,6 +911,7 @@ int droid_run(DroidCfg *c) {
             break;
         }
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
+        if (w == snd && snd > 0) { logf_("sound proxy exited (%d)", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws)); snd = -1; }
         double t = now_s();
         if (launcher < 0 && t >= next_scan && pidns) {
             next_scan = t + 0.5;
@@ -790,6 +937,9 @@ int droid_run(DroidCfg *c) {
         if (term_at && t - term_at > 15) { kill(C, SIGKILL); term_at = t + 1e9; }
     }
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
+    if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
+    snprintf(p, sizeof p, "%s/pulse/native", c->run);
+    unlink(p);
     ns_unbind(c);
     logf_("peak memory %ld MiB", cgroup_read("android", "memory.peak") / 1048576);
     snprintf(p, sizeof p, "%s/state", c->run);
@@ -797,11 +947,14 @@ int droid_run(DroidCfg *c) {
     snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
     unlink(p);
     if (close_wr >= 0) close(close_wr);
+    for (int i = 0; i < DROID_INPUT_FIFOS; i++) if (input_hold[i] >= 0) close(input_hold[i]);
     return 0;
 fail:
     if (C > 0) { kill(C, SIGKILL); waitpid(C, NULL, 0); }
+    if (snd > 0) { kill(snd, SIGKILL); waitpid(snd, NULL, 0); }
     ns_unbind(c);
     if (pasta > 0) { kill(pasta, SIGKILL); waitpid(pasta, NULL, 0); }
     if (close_wr >= 0) close(close_wr);
+    for (int i = 0; i < DROID_INPUT_FIFOS; i++) if (input_hold[i] >= 0) close(input_hold[i]);
     return 1;
 }

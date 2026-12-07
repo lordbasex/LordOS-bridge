@@ -1,6 +1,6 @@
 # Android windows on LordOS: what the prototype saw, and what LordOS must change
 
-Agent "wm", 2026-12-06. Test VM only: PROXMOX_HOST VM 148 `lbr-droid` (shared with agent "droid"), LordOS 0.8.10~ws231,
+Agent "wm", 2026-12-06. Test VM only: Proxmox VM 148 `lbr-droid` (shared with agent "droid"), LordOS 0.8.10~ws231,
 headless lord-server 1280x800, Android from Waydroid's VANILLA lineage-20.0 images started by our `lord-droid`
 (`--multiwin`), software rendering (SwiftShader, no render node in the VM). F-Droid apps only: F-Droid 2000053,
 Markor 164 and Material Files 40, each checked against F-Droid's index-v2 SHA-256. Screenshots are in

@@ -194,13 +194,13 @@ ccache 30–50 GB), **32 GB RAM** recommended (16 GB + 32 GB swap and `JOBS=8` w
 and **16+ cores**. Debian 13 or Ubuntu LTS guest, `repo`, `git-lfs`, `openjdk`, the usual AOSP host packages,
 `librsvg2-bin`, `imagemagick`, `zip`.
 
-PROXMOX_HOST on 2026-12-06 (checked, nothing changed): 16 cores, load average 30; **31 GB RAM with 27 GB used, 3 GB
+Our Proxmox host (`PROXMOX_HOST`) on 2026-12-06 (checked, nothing changed): 16 cores, load average 30; **31 GB RAM with 27 GB used, 3 GB
 free and 5 of 7 GB swap used** by the running test VMs (128, 131, 135, 136, 146, 148, 149, 150 and 106, which is not
 ours); `local-lvm` thin pool 794 GB with **303 GB physically free** and the pool already overcommitted by the VMs'
 virtual sizes; root filesystem 93 % full. A 300+ GB build VM would push the thin pool to ~100 %, and a full pool
 corrupts every VM on it; and there is no RAM for a 16–32 GB VM. **The build cannot run there now.** Options:
 
-1. Add to PROXMOX_HOST a dedicated SSD (≥ 1 TB, its own storage, not `local-lvm`) and +32 GB RAM (64 GB total), then a
+1. Add to the Proxmox host a dedicated SSD (≥ 1 TB, its own storage, not `local-lvm`) and +32 GB RAM (64 GB total), then a
    build VM: 16 vCPU, 32 GB RAM, 500 GB disk on the new SSD.
 2. A separate build machine (bare metal or cloud): 16–32 cores, 64 GB RAM, 500 GB SSD. The signing keys then live
    on that machine only (§6); the maintainer decides which machine holds them.
@@ -308,12 +308,27 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (17 cases: a malicious `misc_info`, a
-    planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, and image tampering).
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (31 cases: a malicious `misc_info`, a
+    planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
+    step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
+    dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
+    extractor (link destinations and sources refused)).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
     `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
-    `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool` and `debugfs` run with no
-    keys, no trusted hashes and no passphrase. The password file is deleted as soon as signing ends.
+    `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
+    with no keys, no trusted hashes and no passphrase; each gets its own fresh scratch dir as its only writable
+    place. `avbtool extract_public_key` runs in its own sandbox with only that APEX payload key (read-only) and a
+    fresh scratch dir. The password file is deleted as soon as signing ends.
+  - **Nothing a sandbox can write is run, trusted or written through afterwards** (`signing/sandbox.sh`). The
+    trusted otatools are extracted outside every writable place and bound read-only into every sandbox; the
+    signing shell's own `PATH` stays the system directories (`/usr/bin:/bin:/usr/sbin:/sbin`) and the otatools
+    are on `PATH` only inside the sandboxes.
+    The shell takes a step's output only as a regular file (never a link), writes only into paths that don't
+    exist yet, and extracts zips with `signing/extract_zip.py` (no links created or followed, a link destination
+    refused). The signed target-files is moved out of the signing step's dir before any no-key step runs; the
+    signature checks, the reference tree for the image comparison and the signed target-files that is installed
+    all come from that copy, which those steps see read-only at most (`add_img_to_target_files -a`, which rewrites
+    its zip, gets a copy in its scratch dir). Our certificate digests live in a directory no sandbox sees.
   - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
     images are rebuilt from the verified signed copy. Each `system.img`/`vendor.img` must be ext4 (an erofs check
     is not written yet, so erofs fails closed) and must carry no AVB footer (no AVB is configured). It is then

@@ -41,6 +41,7 @@ typedef struct {
     int native_route;           /* the image routes by itself (lordos-android): no supervisor route fixup */
     int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
     int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
+    int mic;                    /* the microphone allowed at start (lord-droid mic-on/mic-off change it later) */
     unsigned long mem_max_mb;   /* service MemoryMax */
 } DroidCfg;
 
@@ -51,6 +52,15 @@ int droid_idmap_line(char *buf, size_t n, uid_t base);
 int droid_props(char *buf, size_t n, const DroidCfg *c);
 int droid_name_ok(const char *s, size_t max);     /* user and display names: [A-Za-z0-9._-], no leading dot */
 int droid_cfg_paths(DroidCfg *c);                  /* fills run/root/data/images from uid; 0 or -1 */
+/* /dev/input in the container's /dev (dirfd): the FIFOs Waydroid's hwcomposer writes Wayland input into and
+ * Android's InputFlinger reads (droid_input_fifo), owned by Android's `system`, directory 0775, FIFOs 0660.
+ * 0 or -1. */
+#define DROID_INPUT_FIFOS 4
+extern const char *const droid_input_fifo[DROID_INPUT_FIFOS];
+int droid_dev_input(int devdir, uid_t owner, gid_t group);
+#define DROID_AID_SYSTEM  1000u
+#define DROID_AID_AUDIO   1005u
+#define DROID_PULSE_DIR   "/run/pulse"        /* inside the container: the sound proxy's socket is native in it */
 
 /* Render nodes (docs/ANDROID.md §9.3). Only DRM render nodes, never a primary node (card*, KMS/modesetting) or
  * anything else: name "renderD<128..255>" and device 226:<the same number>. */
@@ -60,6 +70,15 @@ int droid_render_dev_ok(const char *name, unsigned major, unsigned minor);   /* 
 const char *droid_vulkan_for_driver(const char *kdriver);   /* amdgpu -> radeon, i915/xe -> intel, else NULL */
 int droid_gralloc_ok(const char *g);               /* the gralloc HALs Waydroid's vendor image ships for Mesa */
 
+/* pasta's command line (docs/ANDROID.md §6). Out only: no port forwarded in, and the gateway address is never the
+ * host's loopback (--no-map-gw, --map-host-loopback none), so an Android app can't reach a service listening on the
+ * host's 127.0.0.1. DNS: queries to DROID_DNS_ADDR (announced by DHCP) go to the host's first nameserver, loopback
+ * resolvers included; that one port is the only way into the host's loopback. argv gets at most DROID_PASTA_ARGS
+ * entries, NULL-terminated, pointing into ids/userns/netns. Returns the count, or -1. */
+#define DROID_DNS_ADDR    "169.254.0.53"
+#define DROID_PASTA_ARGS  40
+int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char *userns, const char *netns);
+
 /* seccomp.c */
 int droid_seccomp_install(void);
 
@@ -67,13 +86,18 @@ int droid_seccomp_install(void);
 int droid_wlctx(const char *display_path, int listen_fd, int close_fd, const char *instance);
 
 /* devices.c: lending a device to Android by the person's decision (stage A3) */
-#define DROID_CAM_CARD          "LordOS Android"   /* v4l2loopback card LordOS writes Android's camera into */
+#define DROID_CAM_CARD          "LordOS Android"   /* v4l2loopback card LordOS writes Android's camera into:
+                                                     * "LordOS Android <uid>" per person, or this one shared */
 #define DROID_CAM_NODE          "video0"           /* its name in the container's /dev */
 #define DROID_CAM_TMP           ".lord-camera"     /* staging name the camera HAL ignores */
 #define DROID_AID_CAMERASERVER  1047u
 #define DROID_AID_CAMERA        1006u
-int droid_cam_caps_ok(const char *driver, const char *card);
-int droid_cam_find(dev_t *rdev, char *path, size_t n);
+int droid_cam_caps_ok(const char *driver, const char *card, uid_t uid);   /* 2 the person's, 1 shared, 0 no */
+int droid_cam_find(uid_t uid, dev_t *rdev, char *path, size_t n);
+const char *const *droid_device_allow(void);
+int droid_lease_name(char *buf, size_t n, dev_t rdev);
+int droid_lease_parse(const char *s, uid_t *uid);
+int droid_allow_names(const char *systemctl_value, const char *hostp);    /* the unit's baseline DeviceAllow= list, NULL-terminated */
 int droid_camera(const DroidCfg *c, pid_t pid, int on);
 
 /* container.c */

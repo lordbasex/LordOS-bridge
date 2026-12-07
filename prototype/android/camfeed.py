@@ -31,7 +31,7 @@ fd = os.open(dev, os.O_RDWR)
 cap = bytearray(104)
 fcntl.ioctl(fd, VIDIOC_QUERYCAP, cap)
 drv, card = cap[0:16].split(b'\0')[0], cap[16:48].split(b'\0')[0]
-if drv != b'v4l2 loopback' or card != b'LordOS Android':
+if drv != b'v4l2 loopback' or not (card == b'LordOS Android' or card.startswith(b'LordOS Android ')):
     sys.exit('not the LordOS Android loopback: %r %r' % (drv, card))
 size = max(len(f) for f in frames) * 2
 # struct v4l2_format: u32 type, then (after padding to 8) v4l2_pix_format; total 208 bytes
