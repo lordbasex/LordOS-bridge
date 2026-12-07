@@ -1,0 +1,152 @@
+/* droidwm_test.c — unit tests and a small random fuzz for android/wm/droidwm.c */
+#include "../android/wm/droidwm.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+
+static void t_pkg(void) {
+    CHECK(dw_pkg_ok("org.fdroid.fdroid"));
+    CHECK(dw_pkg_ok("a.b"));
+    CHECK(dw_pkg_ok("com.Example_1.app"));
+    CHECK(!dw_pkg_ok("single"));
+    CHECK(!dw_pkg_ok(".a.b"));
+    CHECK(!dw_pkg_ok("a..b"));
+    CHECK(!dw_pkg_ok("a.b."));
+    CHECK(!dw_pkg_ok("a.1b"));
+    CHECK(!dw_pkg_ok("a.b c"));
+    CHECK(!dw_pkg_ok("a.b/../x"));
+    CHECK(!dw_pkg_ok("a.b;rm"));
+    CHECK(!dw_pkg_ok(""));
+    CHECK(!dw_pkg_ok(NULL));
+    char big[300];
+    memset(big, 'a', sizeof big - 1);
+    big[1] = '.';
+    big[sizeof big - 1] = 0;
+    CHECK(!dw_pkg_ok(big));
+}
+
+static void t_label(void) {
+    char o[DW_LABEL_MAX + 1];
+    CHECK(!strcmp(dw_label_clean("  F-Droid  ", "org.fdroid.fdroid", o, sizeof o), "F-Droid"));
+    CHECK(!strcmp(dw_label_clean("a\nb\tc", "x.y", o, sizeof o), "abc"));
+    CHECK(!strcmp(dw_label_clean("", "org.fdroid.fdroid", o, sizeof o), "fdroid"));
+    CHECK(!strcmp(dw_label_clean("\xff\xfe", "x.y", o, sizeof o), "y"));
+    CHECK(!strcmp(dw_label_clean("evil\xe2\x80\xaegnp.exe", "x.y", o, sizeof o), "evilgnp.exe"));   /* RLO dropped */
+    CHECK(!strcmp(dw_label_clean("Café ✓", "x.y", o, sizeof o), "Café ✓"));
+    char lng[600];
+    for (int i = 0; i < 200; i++) memcpy(lng + 3 * i, "\xe2\x9c\x93", 3);
+    lng[600 - 1] = 0;
+    dw_label_clean(lng, "x.y", o, sizeof o);
+    CHECK(strlen(o) <= DW_LABEL_MAX && strlen(o) % 3 == 0);
+}
+
+static const char LIST[] =
+    "Name: F-Droid\npackageName: org.fdroid.fdroid\ncategories:\n\tandroid.intent.category.LAUNCHER\n"
+    "Name: Settings\npackageName: com.android.settings\ncategories:\n\tandroid.intent.category.LAUNCHER\n"
+    "Name: Evil\npackageName: ../../etc/x\ncategories:\n\tandroid.intent.category.LAUNCHER\n"
+    "Name: Service\npackageName: org.example.svc\ncategories:\n"
+    "Name: Line\\break\r\npackageName: org.example.slash\r\ncategories:\n\tandroid.intent.category.LAUNCHER\n";
+
+static void t_list(void) {
+    DwApp a[8];
+    int bad = 0, n = dw_applist_parse(LIST, sizeof LIST - 1, a, 8, &bad);
+    CHECK(n == 4);
+    CHECK(bad == 1);
+    CHECK(!strcmp(a[0].pkg, "org.fdroid.fdroid") && !strcmp(a[0].label, "F-Droid") && a[0].launcher);
+    CHECK(!strcmp(a[2].pkg, "org.example.svc") && !a[2].launcher);
+    CHECK(!strcmp(a[3].pkg, "org.example.slash"));
+    CHECK(dw_pkg_hidden(a[1].pkg) && !dw_pkg_hidden(a[0].pkg));
+    n = dw_applist_parse(LIST, sizeof LIST - 1, a, 1, &bad);
+    CHECK(n == 1);
+
+    char out[4096];
+    int l = dw_desktop_render(&a[3], "/usr/bin/waydroid", "/home/p/.local/share/lordos/android/icons/x.png", 0, out, sizeof out);
+    CHECK(l > 0 && (size_t)l == strlen(out));
+    CHECK(strstr(out, "Name=Line\\\\break\n"));
+    CHECK(strstr(out, "Exec=/usr/bin/waydroid app launch org.example.slash\n"));
+    CHECK(strstr(out, "StartupWMClass=waydroid.org.example.slash\n"));
+    CHECK(!strstr(out, "NoDisplay"));
+    CHECK(dw_desktop_render(&a[3], "/usr/bin/waydroid", "rel/icon.png", 0, out, sizeof out) < 0);
+    CHECK(dw_desktop_render(&a[3], "/usr/bin/way droid", "", 0, out, sizeof out) < 0);
+    CHECK(dw_desktop_render(&a[3], "/usr/bin/waydroid", "/a/../b.png", 0, out, sizeof out) < 0);
+    CHECK(dw_desktop_render(&a[3], "/usr/bin/waydroid", "", 1, out, 80) < 0);
+    l = dw_desktop_render(&a[3], "/usr/bin/waydroid", "", 1, out, sizeof out);
+    CHECK(l > 0 && strstr(out, "NoDisplay=true\n") && !strstr(out, "Icon="));
+    CHECK(dw_desktop_render_main("/usr/bin/waydroid", "", out, sizeof out) > 0 && strstr(out, "show-full-ui"));
+}
+
+static size_t mkpng(unsigned char *b, uint32_t w, uint32_t h, int type, int depth) {
+    static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+    size_t o = 0;
+    memcpy(b, sig, 8); o = 8;
+    unsigned char ihdr[25] = { 0, 0, 0, 13, 'I', 'H', 'D', 'R', (unsigned char)(w >> 24), (unsigned char)(w >> 16), (unsigned char)(w >> 8), (unsigned char)w,
+                               (unsigned char)(h >> 24), (unsigned char)(h >> 16), (unsigned char)(h >> 8), (unsigned char)h, (unsigned char)depth, (unsigned char)type, 0, 0, 0, 0, 0, 0, 0 };
+    memcpy(b + o, ihdr, 25); o += 25;
+    unsigned char idat[14] = { 0, 0, 0, 2, 'I', 'D', 'A', 'T', 1, 2, 0, 0, 0, 0 };
+    memcpy(b + o, idat, 14); o += 14;
+    unsigned char iend[12] = { 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82 };
+    memcpy(b + o, iend, 12); o += 12;
+    return o;
+}
+
+static void t_png(void) {
+    unsigned char b[128];
+    uint32_t w, h;
+    size_t n = mkpng(b, 192, 192, 6, 8);
+    CHECK(!dw_png_check(b, n, &w, &h) && w == 192 && h == 192);
+    CHECK(dw_png_check(b, n - 12, &w, &h));                 /* no IEND */
+    n = mkpng(b, 4096, 4096, 6, 8);
+    CHECK(dw_png_check(b, n, &w, &h));
+    n = mkpng(b, 0, 10, 6, 8);
+    CHECK(dw_png_check(b, n, &w, &h));
+    n = mkpng(b, 64, 64, 6, 4);
+    CHECK(dw_png_check(b, n, &w, &h));
+    n = mkpng(b, 500, 10, 6, 8);
+    CHECK(dw_png_check(b, n, &w, &h));                      /* aspect */
+    n = mkpng(b, 64, 64, 3, 8);
+    b[8 + 25] = 0x7f;                                       /* IDAT length far past the end */
+    CHECK(dw_png_check(b, n, &w, &h));
+    CHECK(dw_png_check(b, 5, &w, &h));
+}
+
+static void fuzz(void) {
+    srand(1);
+    static char buf[4096];
+    DwApp a[16];
+    char out[8192];
+    for (int it = 0; it < 200000; it++) {
+        size_t n = (size_t)(rand() % (int)sizeof buf);
+        for (size_t i = 0; i < n; i++) {
+            int r = rand() % 16;
+            buf[i] = r == 0 ? '\n' : r == 1 ? '\t' : r < 4 ? "Name: packageName: categories:."[rand() % 31] : (char)rand();
+        }
+        int bad, k = dw_applist_parse(buf, n, a, 16, &bad);
+        for (int i = 0; i < k; i++) {
+            if (!dw_pkg_ok(a[i].pkg)) { fprintf(stderr, "FAIL fuzz pkg\n"); fails++; }
+            int l = dw_desktop_render(&a[i], "/usr/bin/waydroid", "", 0, out, sizeof out);
+            if (l > 0) {
+                /* exactly the expected number of lines: no injected keys */
+                int lines = 0;
+                for (int j = 0; j < l; j++) lines += out[j] == '\n';
+                if (lines != 15) { fprintf(stderr, "FAIL fuzz lines %d\n", lines); fails++; }
+            }
+        }
+        uint32_t w, h;
+        dw_png_check((unsigned char *)buf, n, &w, &h);
+    }
+}
+
+int main(void) {
+    t_pkg();
+    t_label();
+    t_list();
+    t_png();
+    fuzz();
+    if (fails) { fprintf(stderr, "%d failures\n", fails); return 1; }
+    puts("droidwm: all tests passed");
+    return 0;
+}
