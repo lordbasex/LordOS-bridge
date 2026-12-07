@@ -410,10 +410,11 @@ fdroid_apk() {
 # file's mode, owner and extended attributes (SELinux label, file capabilities). debugfs edits the ext4 image as a
 # file: no root, no loop device. Then: IMAGES=$DIST/hotswap-$BASE-TEST build-host.sh test-boot. TEST images only;
 # the full build stays the confirmation.
-#   build-host.sh swap system/bin/netd vendor/lib64/foo.so ...     (paths as under $OUT)
+#   build-host.sh swap system/bin/netd vendor/lib64/foo.so ...     (paths as under $OUT; PATH=FILE for another source;
+#   a new file takes its attributes from another file of its directory)
 swap_() {
     local OUT dfs=$TOP/out/host/linux-x86/bin/debugfs_static src=$DIST/latest-$BASE-TEST hs=$DIST/hotswap-$BASE-TEST
-    local p f img inimg st mode uid gid ea cmds tmp
+    local p f img inimg st mode uid gid ea cmds tmp srcattr
     [ $# -gt 0 ] || die "swap: name the files, as paths under the product out dir (system/bin/netd ...)"
     OUT=$(sed -n 's/^OUT=//p' "$STATE/out.env")
     [ -x "$dfs" ] || die "no $dfs (build debugfs_static first)"
@@ -425,7 +426,8 @@ swap_() {
     fi
     tmp=$(mktemp -d)
     for p in "$@"; do
-        f=$OUT/$p
+        f=$OUT/$p; srcattr=
+        case $p in *=*) f=${p#*=}; p=${p%%=*} ;; esac     # PATH=FILE: put a given file at PATH (still under system/ or vendor/)
         [ -f "$f" ] || die "swap: $f is not a file"
         case $p in
             system/*) img=system; inimg=/$p ;;
@@ -434,18 +436,29 @@ swap_() {
         esac
         img=$hs/lordos-android-TEST-$img.img
         st=$("$dfs" -R "stat $inimg" "$img" 2>/dev/null) || true
-        echo "$st" | grep -q '^Inode:' || die "swap: $inimg is not in $(basename "$img") (only existing files are swapped)"
+        local rmcmd="rm $inimg"
+        if ! echo "$st" | grep -q '^Inode:'; then
+            # a new file: it takes mode, owner and labels from another file of its directory (same kind of file)
+            local sib
+            sib=$("$dfs" -R "ls -p $(dirname "$inimg")" "$img" 2>/dev/null | awk -F/ '$3 ~ /^100/ {print $6; exit}')
+            [ -n "$sib" ] || die "swap: $inimg is new and $(dirname "$inimg") has no file to take its attributes from"
+            st=$("$dfs" -R "stat $(dirname "$inimg")/$sib" "$img" 2>/dev/null)
+            "$dfs" -R "ea_list $(dirname "$inimg")/$sib" "$img" >/dev/null 2>&1 || true
+            rmcmd=""
+            echo "swap: $inimg is new; attributes from $(dirname "$inimg")/$sib"
+            local srcattr="$(dirname "$inimg")/$sib"
+        fi
         mode=$(echo "$st" | sed -n 's/.*Mode: *\([0-7]*\).*/\1/p' | head -1)
         uid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1/p')
         gid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\2/p')
         cmds=$tmp/cmds; : > "$cmds"
-        echo "rm $inimg" >> "$cmds"
+        [ -n "$rmcmd" ] && echo "$rmcmd" >> "$cmds"
         echo "write $f $inimg" >> "$cmds"
         echo "sif $inimg mode 0100$mode" >> "$cmds"
         echo "sif $inimg uid $uid" >> "$cmds"
         echo "sif $inimg gid $gid" >> "$cmds"
         for ea in $(echo "$st" | sed -n 's/^  \([a-z.]*\) (.*/\1/p'); do
-            "$dfs" -R "ea_get -f $tmp/$ea $inimg $ea" "$img" >/dev/null 2>&1 || die "swap: cannot read $ea of $inimg"
+            "$dfs" -R "ea_get -f $tmp/$ea ${srcattr:-$inimg} $ea" "$img" >/dev/null 2>&1 || die "swap: cannot read $ea of ${srcattr:-$inimg}"
             echo "ea_set -f $tmp/$ea $inimg $ea" >> "$cmds"
         done
         "$dfs" -w -f "$cmds" "$img" >/dev/null 2>"$tmp/err" || die "swap: debugfs failed on $inimg: $(cat "$tmp/err")"
