@@ -32,7 +32,8 @@ exact list of LordOS hooks. Runs only on a throwaway PROXMOX_HOST test VM with L
 from its official repository is acceptable there only to measure. Only F-Droid is installed; GApps, libhoudini and
 libndk are not downloaded.
 
-Part 2 (still open): boot Waydroid's images in an **unprivileged** user-namespace container (`lxc.idmap` to a subuid
+Part 2 (**done 2026-12-06, yes**: `lord-droid` boots the images to the home screen in a user-namespace container,
+docs/ANDROID.md §9.2; open item: Android's BPF-based network stack): boot Waydroid's images in an **unprivileged** user-namespace container (`lxc.idmap` to a subuid
 range, only binder and render nodes bind-mounted, no `chmod 777`, network through `pasta`). If it fails, A1 switches
 to approach A6 (VM) or stops.
 
@@ -101,6 +102,16 @@ proposals, each for review:
 | X7 | `lord.android.store.*` (catalog, description, screenshots, stores, repos, refresh, asset, take) in a new `js_android.c`; `addRepo`/`removeRepo` person-only, refused while Hands injects | (X7) | store |
 | X12 | `fsops_protected` += `~/.local/share/lordos/android/store/` (pinned repository keys, verified caches) | (X12) | store |
 | X16 | **MVP only**: lord-server runs `/usr/bin/waydroid app install <its own cache path>` / `app remove <package>` with a fixed argv (the `waydroid` backend), a new closed "lord-server runs a program" exception like Flatpak E1; replaced by `lord-droidd` over its socket | JS→program | store |
+
+From `proto/droid` (`lord-droid` boots the images unprivileged, docs/ANDROID.md §9.2), **pending approval**:
+
+| # | Hook | Kind |
+|---|---|---|
+| X1+ | `modprobe ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy` (fixed list, joins X1) | root action |
+| X6+ | `lord-droid run` as root does only: loop devices and idmapped read-only image mounts, a private `/dev`, `/var/lib/lordos/android/<uid>/data`, uid/gid maps, cgroup delegation, nsfs bind mounts for pasta, one route rule in the container's netns | root program (X6) |
+| X17 | the launcher binds **edited copies of two Android init files** over the image's: `ueventd.rc` (netlink buffer 128K instead of 16 MiB) and `bpfloader.rc` (no reboot when BPF can't load) | image modification |
+| X18 | Android 13's BPF network stack (netd maps, per-app traffic stats, per-app blocking): (a) a closed root action loading the image's BPF objects into a bpffs bound into the container (untrusted ELF parsed by our loader, the kernel verifier as boundary), (b) BPF tokens with a patched image, or (c) keep the route-rule workaround (apps get network; no per-app stats or blocking inside Android). Prototype uses (c) | decision |
+| — | seccomp returns ENOSYS for `userfaultfd`; SYSLOG, SYS_MODULE, SYS_TIME kept in the container's bounding set (inside the user namespace only) | container policy (X6) |
 
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the

@@ -1,0 +1,78 @@
+/* plan.c — the parts of lord-droid that are pure logic: which uids, which paths, which Android properties.
+ * Tested by tests/droid_test.c. */
+#include "droid.h"
+#include <stdio.h>
+#include <string.h>
+
+int droid_uid_ok(unsigned long uid) {
+    return uid >= DROID_UID_MIN && uid <= DROID_UID_MAX;
+}
+
+/* One range per person, never overlapping: person 1000 gets 0x40000000.., 1001 the next 1 Mi uids, … */
+uid_t droid_map_base(uid_t person) {
+    if (!droid_uid_ok(person)) return (uid_t)-1;
+    return (uid_t)(DROID_MAP_FIRST + (person - DROID_UID_MIN) * DROID_MAP_COUNT);
+}
+
+int droid_idmap_line(char *buf, size_t n, uid_t base) {
+    if (base == (uid_t)-1) return -1;
+    int w = snprintf(buf, n, "0 %u %u\n", (unsigned)base, DROID_MAP_COUNT);
+    return w < 0 || (size_t)w >= n ? -1 : w;
+}
+
+int droid_name_ok(const char *s, size_t max) {
+    if (!s || !s[0] || s[0] == '.' || s[0] == '-') return 0;
+    size_t i = 0;
+    for (; s[i]; i++) {
+        char ch = s[i];
+        if (i + 1 >= max) return 0;
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' ||
+              ch == '_' || ch == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+int droid_cfg_paths(DroidCfg *c) {
+    if (!droid_uid_ok(c->uid)) return -1;
+    c->base = droid_map_base(c->uid);
+    if (!c->images[0] && snprintf(c->images, sizeof c->images, "%s", DROID_IMAGES) >= (int)sizeof c->images) return -1;
+    if (snprintf(c->data, sizeof c->data, "%s/%u/data", DROID_VARDIR, (unsigned)c->uid) >= (int)sizeof c->data) return -1;
+    if (snprintf(c->run, sizeof c->run, "%s/%u", DROID_RUNDIR, (unsigned)c->uid) >= (int)sizeof c->run) return -1;
+    if (snprintf(c->root, sizeof c->root, "%s/root", c->run) >= (int)sizeof c->root) return -1;
+    if (snprintf(c->runtime, sizeof c->runtime, "/run/user/%u", (unsigned)c->uid) >= (int)sizeof c->runtime) return -1;
+    if (!c->wayland[0]) strcpy(c->wayland, "wayland-0");
+    return droid_name_ok(c->wayland, sizeof c->wayland) ? 0 : -1;
+}
+
+/* /vendor/waydroid.prop, the file Waydroid's images read at boot (Waydroid writes the same keys from
+ * tools/helpers/lxc.py). Software rendering unless the render node is handed in. */
+int droid_props(char *buf, size_t n, const DroidCfg *c) {
+    int w = snprintf(buf, n,
+        "# written by lord-droid\n"
+        "sys.use_memfd=true\n"                      /* Debian's kernel has no ashmem: memfd instead */
+        "ro.hardware.gralloc=%s\n"
+        "ro.hardware.egl=%s\n"
+        "%s"
+        "ro.opengles.version=196609\n"
+        "ro.vndk.lite=true\n"
+        "waydroid.updater.disabled=true\n"
+        "waydroid.tools_version=1.5.4\n"
+        "waydroid.host.user=lordos\n"
+        "waydroid.host.uid=%u\n"
+        "waydroid.host.gid=%u\n"
+        "waydroid.host_data_path=/data/media/0\n"
+        "waydroid.xdg_runtime_dir=/run/xdg\n"
+        "waydroid.pulse_runtime_path=/run/xdg/pulse\n"
+        "waydroid.wayland_display=wayland-0\n"
+        "waydroid.stub_sensors_hal=1\n"
+        "waydroid.background_start=true\n"
+        "persist.waydroid.multi_windows=%s\n"
+        "ro.product.waydroid.brand=LordOS\n"
+        "ro.product.waydroid.manufacturer=LordOS\n"
+        "ro.product.waydroid.model=LordOS Android\n",
+        c->gpu ? "gbm" : "default", c->gpu ? "mesa" : "swiftshader",
+        c->gpu ? "gralloc.gbm.device=/dev/dri/renderD128\n" : "debug.stagefright.ccodec=0\n",
+        DROID_HOST_AID, DROID_HOST_AID, c->multiwin ? "true" : "false");
+    return w < 0 || (size_t)w >= n ? -1 : w;
+}
