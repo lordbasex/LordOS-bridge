@@ -124,7 +124,10 @@ build() {
     set +u; source build/envsetup.sh >/dev/null; set -u
     # Signing happens only in sign.sh; BoardConfig.mk refuses a user build that does not say so.
     export LORDOS_ANDROID_SIGNING=target-files
-    lunch lordos_android_x86_64-user
+    local aosp_target_release=""
+    [ -f vendor/lineage/vars/aosp_target_release ] && source vendor/lineage/vars/aosp_target_release
+    # Android 14+ lunch takes <product>-<release>-<variant> (LineageOS 20 still takes <product>-<variant>)
+    lunch lordos_android_x86_64${aosp_target_release:+-$aosp_target_release}-user
     local t0 out
     t0=$(date +%s)
     m -j"$JOBS" target-files-package otatools-package

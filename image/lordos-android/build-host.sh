@@ -96,8 +96,10 @@ scoped() {
     return $rc
 }
 guard() {
-    local unit=$1.scope frozen=0 load avail
-    while sleep 30; do
+    local unit=$1.scope frozen=0 load avail sp=
+    # The sleep must die with the guard: it holds the step's log pipe open otherwise.
+    trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; exit 0' TERM
+    while sleep 30 & sp=$!; wait "$sp"; do
         systemctl --user is-active -q "$unit" 2>/dev/null || { [ $frozen -eq 0 ] && continue; }
         load=$(cut -d' ' -f1 /proc/loadavg)
         avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
@@ -162,7 +164,9 @@ build_() {
         set -eo pipefail
         cd '$TOP'
         source build/envsetup.sh >/dev/null
-        lunch $PRODUCT-$VARIANT
+        # Android 14+ lunch takes <product>-<release>-<variant>; LineageOS names its release config here.
+        source vendor/lineage/vars/aosp_target_release
+        lunch $PRODUCT-\$aosp_target_release-$VARIANT
         m -j$JOBS systemimage vendorimage simg2img
         echo \"OUT=\$OUT\" > '$STATE/out.env'
     "
