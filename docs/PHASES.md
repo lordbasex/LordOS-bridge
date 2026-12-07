@@ -140,6 +140,11 @@ A multi-month research project, estimated with measurements after A1 ships. Deta
 
 ## A3 · Devices and privacy
 
+Prototype 2026-12-06 (docs/proto/droid-devices.md): the camera lent as a node of LordOS's own "LordOS Android"
+v4l2loopback in Android's private `/dev` (listed, opened, evicted on return; preview needs a GPU gralloc), host-side
+`ISensors@1.0` and `IGnss@1.0` HALs over hwbinder (`android/hal/droidhal.c`: sensors live in sensorservice; GNSS bound
+by the framework, a fix to an app not yet verified). Proposed hooks X19–X26.
+
 Camera through a proxy with LordOS's `camera` permission (never the device node in the container), mic indicator,
 location from LordOS's own provider, sensors, per-app network rules mapped to firewall rows, per-app permission mirror
 in Settings → Privacy, "Open with" an Android app through a lent copy of the file.

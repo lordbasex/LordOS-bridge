@@ -236,6 +236,26 @@ static const char *edit_bpfloader(const char *l, size_t n) {
     return NULL;
 }
 
+/* LordOS's location bridge (A3) serves android.hardware.gnss@1.0::IGnss/default from the host over hwbinder;
+ * Android's HIDL clients look a HAL up only when the device manifest declares it, and Waydroid's vendor image
+ * declares no GNSS. One <hal> entry is added before </manifest>; nothing else changes. */
+static const char *edit_manifest(const char *l, size_t n) {
+    (void)n;
+    if (starts(l, "</manifest>"))
+        return "    <hal format=\"hidl\">\n"
+               "        <name>android.hardware.gnss</name>\n"
+               "        <transport>hwbinder</transport>\n"
+               "        <version>1.0</version>\n"
+               "        <interface>\n"
+               "            <name>IGnss</name>\n"
+               "            <instance>default</instance>\n"
+               "        </interface>\n"
+               "        <fqname>@1.0::IGnss/default</fqname>\n"
+               "    </hal>\n"
+               "</manifest>\n";
+    return NULL;
+}
+
 static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     char img[300], p[300];
     snprintf(img, sizeof img, "%s/system.img", c->images);
@@ -298,11 +318,18 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     snprintf(p, sizeof p, "%s/bpfloader.rc", c->run);
     int bpf = bind_tree(p);
     if (uev < 0 || bpf < 0) return -1;
+    int man = -2;
+    if (c->location) {
+        if (patch_rc(ven, "etc/vintf/manifest.xml", c->run, "manifest.xml", edit_manifest)) return -1;
+        snprintf(p, sizeof p, "%s/manifest.xml", c->run);
+        if ((man = bind_tree(p)) < 0) return -1;
+    }
     if (setns(mntns, CLONE_NEWNS)) { logf_("setns mnt: %s", strerror(errno)); return -1; }
     if (attach(sys, c->root, "") || attach(ven, c->root, "/vendor") || attach(dev, c->root, "/dev") ||
         attach(run, c->root, "/run") || attach(data, c->root, "/data") ||
         attach(prop, c->root, "/vendor/waydroid.prop") || attach(uev, c->root, "/system/etc/ueventd.rc") ||
-        attach(bpf, c->root, "/system/etc/init/bpfloader.rc") || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")))
+        attach(bpf, c->root, "/system/etc/init/bpfloader.rc") || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")) ||
+        (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")))
         return -1;
     return 0;
 }

@@ -7,6 +7,8 @@
  *   lord-droid shell  <uid> [cmd ...]       a root shell inside Android's namespaces (test VMs only)
  *   lord-droid props  <uid>                 print the waydroid.prop it would write
  *   lord-droid run    <uid> [...]           what `start` runs inside lordos-android-<uid>.service
+ *   lord-droid camera <uid> lend|return     put LordOS's "LordOS Android" loopback camera in Android's /dev, or
+ *                                           take it away (A3; future admin.c android-camera)
  *
  * Everything except `props` needs root. In LordOS this becomes admin.c's `android-start` / `android-stop`
  * (the uid comes from the caller's session, never from an argument). */
@@ -21,7 +23,7 @@
 #include <unistd.h>
 
 static int usage(void) {
-    fputs("usage: lord-droid start|stop|status|logs|shell|props|run [--gpu] [--multiwin] [--no-net] [--mem MiB] <uid>\n",
+    fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera [--gpu] [--multiwin] [--no-net] [--sensors] [--location] [--mem MiB] <uid>\n",
           stderr);
     return 2;
 }
@@ -71,6 +73,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--gpu")) c.gpu = 1;
         else if (!strcmp(argv[i], "--multiwin")) c.multiwin = 1;
         else if (!strcmp(argv[i], "--no-net")) c.net = 0;
+        else if (!strcmp(argv[i], "--sensors")) c.sensors = 1;
+        else if (!strcmp(argv[i], "--location")) c.location = 1;
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) {
             c.mem_max_mb = strtoul(argv[++i], NULL, 10);
             if (c.mem_max_mb < 1024 || c.mem_max_mb > 65536) return usage();
@@ -132,6 +136,8 @@ int main(int argc, char **argv) {
         if (c.gpu) av[k++] = "--gpu";
         if (c.multiwin) av[k++] = "--multiwin";
         if (!c.net) av[k++] = "--no-net";
+        if (c.sensors) av[k++] = "--sensors";
+        if (c.location) av[k++] = "--location";
         av[k++] = uidb;
         av[k] = NULL;
         return run_wait(av) ? 1 : 0;
@@ -159,6 +165,11 @@ int main(int argc, char **argv) {
         printf("memory_current_mib=%ld\nmemory_peak_mib=%ld\npids=%ld\n", read_num(cg, "memory.current") / 1048576,
                read_num(cg, "memory.peak") / 1048576, read_num(cg, "pids.current"));
         return 0;
+    }
+    if (!strcmp(cmd, "camera")) {
+        if (i + 2 != argc || (strcmp(argv[i + 1], "lend") && strcmp(argv[i + 1], "return"))) return usage();
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
+        return droid_camera(&c, (pid_t)pid, !strcmp(argv[i + 1], "lend")) ? 1 : 0;
     }
     if (!strcmp(cmd, "shell")) {
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }

@@ -55,6 +55,17 @@ int main(void) {
     CHECK(strstr(b, "ro.hardware.egl=swiftshader\n"));
     CHECK(strstr(b, "waydroid.host.uid=1000\n"));
     CHECK(strstr(b, "persist.waydroid.multi_windows=false\n"));
+    CHECK(strstr(b, "waydroid.stub_sensors_hal=1\n"));        /* no sensors bridge: Android's stub HAL */
+    c.sensors = 1;
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "waydroid.stub_sensors_hal=0\n"));
+    c.sensors = 0;
+    /* only LordOS's own loopback is ever lent as Android's camera */
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android"));
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Studio"));
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "OBS Virtual Camera"));
+    CHECK(!droid_cam_caps_ok("uvcvideo", "LordOS Android"));
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Android "));
+    CHECK(!droid_cam_caps_ok(NULL, "LordOS Android"));
     c.gpu = 1; c.multiwin = 1;
     CHECK(droid_props(b, sizeof b, &c) > 0);
     CHECK(strstr(b, "ro.hardware.gralloc=gbm\n") && strstr(b, "multi_windows=true\n"));

@@ -65,7 +65,7 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         "waydroid.xdg_runtime_dir=/run/xdg\n"
         "waydroid.pulse_runtime_path=/run/xdg/pulse\n"
         "waydroid.wayland_display=wayland-0\n"
-        "waydroid.stub_sensors_hal=1\n"
+        "waydroid.stub_sensors_hal=%d\n"
         "waydroid.background_start=true\n"
         "persist.waydroid.multi_windows=%s\n"
         "ro.product.waydroid.brand=LordOS\n"
@@ -73,6 +73,11 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         "ro.product.waydroid.model=LordOS Android\n",
         c->gpu ? "gbm" : "default", c->gpu ? "mesa" : "swiftshader",
         c->gpu ? "gralloc.gbm.device=/dev/dri/renderD128\n" : "debug.stagefright.ccodec=0\n",
-        DROID_HOST_AID, DROID_HOST_AID, c->multiwin ? "true" : "false");
+        DROID_HOST_AID, DROID_HOST_AID, c->sensors ? 0 : 1, c->multiwin ? "true" : "false");
     return w < 0 || (size_t)w >= n ? -1 : w;
+}
+
+/* QUERYCAP's driver and card, as v4l2loopback reports them for LordOS's Android camera device (devices.c). */
+int droid_cam_caps_ok(const char *driver, const char *card) {
+    return driver && card && !strcmp(driver, "v4l2 loopback") && !strcmp(card, DROID_CAM_CARD);
 }
