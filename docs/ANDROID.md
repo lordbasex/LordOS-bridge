@@ -143,8 +143,8 @@ A research project after the MVP, measured before it is estimated.
 - `system.img` and `vendor.img` loop-mounted read-only; Android `/data` in `/var/lib/lordos-bridge/android/<uid>/` (owned by
   the mapped uids).
 - Scope `lordos-android-<uid>.scope` (root-owned): memory and pids limits; the freezer suspends Android when idle.
-- Devices by bind mount plus the cgroup device filter: `binder`, `hwbinder`, `vndbinder`, the render node, `/dev/fuse`
-  if needed. Never cameras, uinput, uevents, or a permission change on a host node.
+- Devices as new inodes in a private `/dev` plus the cgroup device filter: `binder`, `hwbinder`, `vndbinder`, one
+  render node the person can open (`renderD*` only, never `card*`; §9.3), `/dev/fuse`. Never cameras, uinput, uevents, or a permission change on a host node.
 - Capabilities bounded (never `sys_module`, `sys_rawio`, `sys_boot`); seccomp from Waydroid's list, tightened.
 - Network through `pasta` started in the Android scope: the firewall sees one row `lordos:android`.
 - One shared folder: `~/Android` bind-mounted to `/sdcard/LordOS`; nothing else of the home folder.
@@ -306,3 +306,96 @@ Privileged steps the prototype needs (each becomes a closed `admin.c` action, do
    uid), the uid/gid maps, cgroup delegation, the nsfs bind mounts for pasta, the route rule in the container's
    netns. Nothing else on the host changes.
 4. Images root-owned in `/var/lib/lordos/android/images` (X2).
+
+### 9.3 GPU acceleration: the render node (stage A1, 2026-12-06)
+
+**Status: prepared, not measured yet.** The maintainer approved (2026-12-06) one test on his own computer
+(Intel UHD 630 on `renderD128`, i915; AMD RX 580 on `renderD129`, amdgpu), offscreen only. Every step of it needs
+root (loading `binder_linux`, `lord-droid start`), so it waits for him to run the commands below; numbers go in
+the table at the end of this section.
+
+**What Waydroid's vendor image brings** (MAINLINE `lineage-20.0-20261022`, read with `debugfs` from the image file):
+Mesa's Gallium driver in one library (`lib64/libgallium_dri.so`, with `libLLVM22.so`, `libdrm_amdgpu`,
+`libdrm_intel`, `libdrm_radeon`), `lib64/egl/libEGL_mesa.so` + `libGLESv{1_CM,2}_mesa.so` (and ANGLE),
+`hw/gralloc.minigbm_gbm_mesa.so` + `android.hardware.graphics.mapper@4.0-impl.minigbm_gbm_mesa.so`, the older
+`hw/gralloc.gbm.so`, `hw/vulkan.{radeon,intel,intel_hasvk,lvp,virtio}.so`, and `hw/hwcomposer.waydroid.so`. So radeonsi
+(RX 580) and iris (UHD 630) are both in the image; nothing has to be added to it.
+
+**How lord-droid passes the GPU** (`android/launcher/`, unit tests in `tests/droid_test.c`):
+
+- `lord-droid start --gpu renderD<n> <uid>`: the person names one node; there is no "all GPUs" and no default.
+  Without `--gpu`, software rendering (`gralloc=default`, `egl=swiftshader`), as before.
+- **Only render nodes, never `card*`.** The name must be `renderD128`..`renderD255` (exactly three digits, so no
+  `renderD0128`, no paths). As root the launcher opens `/dev/dri` with `O_PATH|O_DIRECTORY|O_NOFOLLOW`, the node with
+  `O_PATH|O_NOFOLLOW` (it never opens the GPU itself), and checks on that descriptor: a character device, major 226,
+  minor equal to the name's number (a `card1` renamed or linked as `renderD129` fails: its minor is 1), and the
+  kernel's own name for that device number in `/sys/dev/char/226:<n>/uevent` must be `DEVNAME=dri/renderD<n>`.
+  A render node gives GPU command submission and buffer allocation only: no modesetting, no DRM master, no access to
+  the screen; the kernel isolates each open file's GPU memory.
+- **The person's own access decides.** A child that drops to the person (their groups, `setresgid`/`setresuid`)
+  reopens that same inode through `/proc/self/fd/<n>` with `O_RDWR`, then closes it; if the kernel refuses (mode,
+  `render` group, logind's ACL), Android gets no GPU and does not start. Android never gets a GPU its person could
+  not use.
+- **No change on the host node.** The container's private `/dev` tmpfs gets a new inode `dri/renderD<n>` (0666,
+  owned by the container's root) with that device number, as for binder. The host's `/dev/dri/renderD<n>` keeps
+  `root:render 0660`; Waydroid's `chmod 777` is never done.
+- **The device filter allows that one node.** The transient unit gets `DeviceAllow=/dev/dri/renderD<n> rwm` (systemd
+  resolves it to `c 226:<n>`) under `DevicePolicy=closed`; every other DRM node, `card*` included, stays refused by
+  the cgroup even if something inside made a node for it.
+- **Per session.** The node exists only in the container's `/dev`, which disappears when Android stops; nothing is
+  remembered on the host. In LordOS (admin.c `android-start`, X3) lord-server will open the chosen render node as the
+  person and pass the descriptor with `SCM_RIGHTS`; the root side then does the same `fstat`/sysfs checks on the
+  received descriptor instead of the name and the reopen-as-the-person step (holding it proves the access). The node
+  to offer is the one lord-server itself renders on, or one the person picks in Settings → Android; never chosen by
+  Android or by an app.
+- Properties (`/vendor/waydroid.prop`): `ro.hardware.gralloc=minigbm_gbm_mesa` (Waydroid's current choice; `--gralloc
+  gbm` selects the older HAL for comparison), `ro.hardware.egl=mesa`, `gralloc.gbm.device=/dev/dri/renderD<n>`, and
+  `ro.hardware.vulkan` from the node's kernel driver: `amdgpu` → `radeon` (RADV), `i915`/`xe` → `intel` (ANV, Gen 9 and
+  later; Gen 7/8 would need `intel_hasvk`), nothing for other drivers.
+
+**The offscreen test** (`prototype/android/gpu-test.sh`, `prototype/android/fetch-weston.sh`): lord-server is not
+involved. `lord-droid start --display <socket>` (test only) binds a Wayland socket that the person owns (checked on
+the root side: a socket, owned by the person, `o+w`) at the container's `/run/xdg/wayland-0` instead of handing a
+`wp_security_context` socket to lord-server. The compositor is Debian's weston 14, unpacked into a directory (not
+installed), run as the person, headless, GL renderer on **llvmpipe**, inside `unshare -Urm` with an empty tmpfs on
+`/dev/dri`: verified on the maintainer's computer that it opens no DRM node (only `/dev/udmabuf`, which llvmpipe uses
+for its buffers) and still offers `zwp_linux_dmabuf_v1` v3, which Waydroid's hwcomposer needs for gralloc buffers
+(weston's pixman renderer does not offer it). A nested headless lord-server was tried first and rejected for this
+test: even with `LORD_GPU=0` and another `$HOME` it opens both render nodes, reads the person's
+`~/.config/lordos/settings.json` and connects to `lord-netperm` and the system bus.
+
+For each mode (`sw`, `renderD129`, `renderD128`) the script boots Android with `--nice 10` (the unit's `Nice=`),
+waits for `sys.boot_completed`, records `dumpsys SurfaceFlinger`'s `GLES:` line (the RenderEngine's GL vendor and
+renderer), counts SurfaceFlinger's open `/dev/dri` descriptors, scrolls Settings 30 times with `input swipe` and keeps
+`dumpsys gfxinfo com.android.settings` (frames, janky frames, 50th/90th/99th percentile frame time, GPU percentiles).
+It refuses to start or go on while the load average is 16 or more. At the end it stops Android, kills weston, removes
+`/var/lib/lordos/android` (if it was not there before), `/run/lordos-android/<uid>`, and unloads exactly the modules
+it loaded.
+
+Root steps for the maintainer (nothing else needs root; images and weston are already prepared as the person in
+`/var/tmp/lord-droid-gpu/`, the images SHA-256-checked against Waydroid's OTA list):
+
+```sh
+cd <worktree>                                   # a1/gpu, after `make build/lord-droid`
+sudo prototype/android/gpu-test.sh "$PWD/build/lord-droid" /var/tmp/lord-droid-gpu/images \
+     /var/tmp/lord-droid-gpu/weston /var/tmp/lord-droid-gpu/out sw renderD129 renderD128
+```
+
+What that one command does as root, all undone at the end: `modprobe binder_linux devices=binder,hwbinder,vndbinder`
+and `modprobe ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy` (only the missing ones; `modprobe -r` of
+the same ones afterwards); root-owned copies of the two images in `/var/lib/lordos/android/images`; three boots of
+the transient unit `lordos-android-1000.service` (§9.2: loop devices, idmapped mounts, private `/dev`, pasta); and
+`runuser` to start weston as the person. It does not take DRM master, does not open `card*`, does not touch
+lord-server, the session, `~/Machines`, the network configuration or sound. Android's network goes through pasta as
+in §9.2 (outbound only, no port forwards).
+
+| mode | boot_completed | SurfaceFlinger `GLES:` | SF `/dev/dri` fds | Settings scroll: frames / janky / p50 / p90 / p99 |
+|---|---|---|---|---|
+| `sw` (SwiftShader) | pending | pending | pending | pending |
+| `renderD129` (RX 580, radeonsi) | pending | pending | pending | pending |
+| `renderD128` (UHD 630, iris) | pending | pending | pending | pending |
+
+Open questions the run answers: whether minigbm's buffers on amdgpu/i915 are importable by the llvmpipe compositor
+(if they are not, Android still renders on the GPU and the `GLES:` line and gfxinfo still answer, but the hwcomposer
+may log failed imports; the product does not have this problem because lord-server imports dmabufs on the GPU), and
+whether `Nice=10` with `LimitNICE=40` is enough to keep Android's priorities from hurting the desktop.

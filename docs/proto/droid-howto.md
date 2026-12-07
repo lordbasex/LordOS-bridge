@@ -51,7 +51,9 @@ ssh lbr-droid 'cd lbr && make build/lord-droid && sudo install -m 0755 build/lor
   in `/var/log/lordos/users/prueba/compositor.log`). `--multiwin` sets `persist.waydroid.multi_windows=true`: each Android task
   becomes its own `xdg_toplevel` with app id `waydroid.<package>`.
 - Software rendering (`ro.hardware.gralloc=default`, `ro.hardware.egl=swiftshader`): this VM has no render node.
-  `--gpu` binds `/dev/dri/renderD128` and switches to gbm/mesa (untested here).
+  `--gpu renderD<n>` gives Android that one render node (never `card*`; checked on the root side, the person must be
+  able to open it) and switches to minigbm_gbm_mesa/mesa; docs/ANDROID.md §9.3. The GPU test runs offscreen with
+  `--display <socket>` (a headless weston the person runs) and `prototype/android/gpu-test.sh`.
 - No audio (no PulseAudio/PipeWire socket is passed in yet), no input methods beyond what lord-server sends over
   Wayland, no clipboard bridge (Waydroid's host-side Python services are not used).
 

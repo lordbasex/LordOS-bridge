@@ -49,7 +49,9 @@ person's Google credentials.
 - **Android** runs in a user-namespace container started by LordOS's `lord-droid` launcher: root inside is an
   unprivileged uid outside (a dedicated subuid range per person); a root-owned scope `lordos-android-<uid>.scope` with
   memory and pids limits; seccomp; a bounded capability set (never `sys_module`, `sys_rawio`, `sys_boot`); device
-  access only by bind mount plus a cgroup device filter (the three binder nodes and the render node). No cameras, no
+  access only through new inodes in the container's private `/dev` plus a cgroup device filter (the three binder
+  nodes and, with GPU acceleration, one DRM render node the person can open themselves: `renderD*` only, never
+  `card*`, checked by device number and sysfs on the root side; docs/ANDROID.md §9.3). No cameras, no
   uinput, no uevents, never a permission change on a host node. Network through `pasta`, so the LordOS firewall sees
   one row "Android" with Allow / Ask / Block. One shared folder (`~/Android`), nothing else of the home folder.
 - **Windows programs** run as the person, in their own scope `lordos-bridge-<app>.scope` (their own firewall row), with
