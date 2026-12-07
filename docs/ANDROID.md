@@ -74,6 +74,9 @@ Dock entry).
   zone and shadow. An adaptive icon's full-bleed layers fill the squircle (Android's own mask is not used); a legacy
   bitmap sits inside the safe zone on a plate. The badge is drawn like LordOS's other corner marks
   (`withTerminalMark`, `webProfileIcon`): bottom end corner, about 0.42 of the size, mirrored in right-to-left.
+- **Approved mockup**: [android-ux-5-icons.png](mockups/android-ux-5-icons.png): the app's own icon in LordOS's
+  squircle (0.225) with the native top gloss and shadow, the green "A" badge at 0.42, mixed with native icons in the
+  launcher and the Dock.
 - **Untrusted data**: APKs and their resources are untrusted. Icons are never parsed or rendered in `lord-server`.
   The preferred path needs no new host parser: Android's own PackageManager, inside the container (already the
   untrusted, sandboxed side), resolves the icon and an image-side agent draws the composed layers to a PNG of a fixed
