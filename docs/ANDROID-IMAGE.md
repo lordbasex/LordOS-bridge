@@ -1,0 +1,303 @@
+# lordos-android: LordOS's own Android image
+
+Status: **recipe written (build, pinned sources, fail-closed signing), not built yet** (2026-12-06). The build host does not have the resources (§5).
+Decision (maintainer, 2026-12-06): instead of a root action that loads Android's BPF programs (docs/ANDROID.md §9.2,
+"Open: BPF" option a), LordOS builds its own Android image, patched to run in lord-droid's unprivileged user-namespace
+container. `lordos-android` is the technical name (product, build target, image files, branch, directory). Recipe:
+[`image/lordos-android/`](../image/lordos-android/).
+
+## 1. What changes compared with Waydroid's images
+
+| | Waydroid VANILLA (today, §9.2 of ANDROID.md) | lordos-android |
+|---|---|---|
+| Base | LineageOS 20 (Android 13), security patch level frozen at 2026-02-01 | latest LineageOS that runs in the container (§2) |
+| ueventd | edited `ueventd.rc` bound over the image at start | patched in the image (128K netlink buffer) |
+| bpfloader | edited `bpfloader.rc` bound over the image, `setprop bpf.progs_loaded 1` | no reboot on failure, BPF token or no-BPF mode (§3) |
+| Routing | the supervisor adds `ip rule pref 9000` + a default route every 10 s | netd sets up its own routes (§3.3) |
+| Packages | phone, SMS, Bluetooth stubs, gallery, music, browser, launcher… | only what a desktop container needs (§4) |
+| Signing | Waydroid's / LineageOS test keys | our own keys, kept only on the build VM (§6) |
+| Branding | LineageOS / Waydroid | LordOS crown boot animation, LordOS wallpaper and accent, "LordOS" model (§7) |
+
+## 2. Which Android: evaluation and recommendation
+
+Checked on 2026-12-06 against LineageOS's and Waydroid's public repositories and source.android.com.
+
+| Base | Android | Security patches | Waydroid container tree | Kernel 6.12 (Debian 13) |
+|---|---|---|---|---|
+| LineageOS 20 | 13 | **ended** (last bump 2026-02-01, last commit 2026-02-02) | `lineage-20`, stable (what we run today) | works (measured) |
+| LineageOS 21 | 14 | **ended** (branch idle since 2025-03) | none | — |
+| LineageOS 22.2 | 15 | yes (2026-11-01 bump) | none | supported (`android16-6.12` is listed for 15/16/17) |
+| LineageOS 23.2 | 16 | yes | `dev/lineage-23.2`, active (commits up to 2026-11-30) | supported |
+| LineageOS 24.x | 17 (June 2026) | yes (current) | **none** (no upstream branch, no community fork found) | supported: Android 17 lists `android16-6.12` among its kernels (`android13-5.10`/`android12-5.10` drop at 17 QPR1) |
+
+What matters for the container, per version:
+
+- **Kernel.** The container uses the host's kernel, so Android sees Debian's 6.12, not a GKI kernel. Android 17
+  still supports 6.12-based kernels. What a GKI kernel adds and Debian's does not (vendor hooks, some binder and
+  memory-management extras) is already missing today on 13 and Waydroid copes; new Android 17 users of GKI-only
+  features are the first thing to check on the first boot (`logcat`, `dmesg` from the supervisor).
+- **Binder.** Debian loads `binder_linux` without binderfs; Android 16+ uses binder freeze notifications, which are
+  in mainline 6.12. Waydroid's `dev/lineage-23.2` already runs on non-binderfs hosts.
+- **BPF.** Since Android 14 the BPF loader is `netbpfload` inside the Tethering (Connectivity) APEX, and netd,
+  ConnectivityService and the per-app firewall depend on its maps even more than on 13. Our fix (§3.2) moves from
+  `system/bpf` to `packages/modules/Connectivity`; the idea is the same.
+- **APEX / updatable modules.** No Google Play system updates in our image: every APEX is built by us, signed with
+  our keys and updated with the image (§8). That also lets us patch the Connectivity APEX.
+- **16 KB pages.** Only an ARM concern; x86_64 kernels and images stay 4 KB. Apps built 16 KB-aligned run fine on 4 KB.
+- **App compatibility.** Play-distributed apps target recent SDKs and drop old Android over time; a 13 base already
+  loses some. 17 gives the longest life.
+
+**Recommendation: LineageOS 24 (Android 17) as the product base, reached in two builds.**
+
+1. First build `BASE=lineage-23.2` with Waydroid's `dev/lineage-23.2` tree plus our patches. It isolates our container
+   patches (§3) from a version port, and it is already a supported, patched Android 16.
+2. Then port Waydroid's 23.2 device/vendor tree to `lineage-24.x` ourselves (a fork in a LordOS GitHub repository,
+   pinned in `manifests/waydroid.lock` like Waydroid's own; creating it needs the maintainer's OK), and switch the product to 24.
+   One major-version jump of a container device tree is mostly build flags, sepolicy and HAL interface versions.
+3. Fall back to 23.2 (16) if 24 hits a host-kernel feature Debian's 6.12 lacks; 22.2 (15) has no advantage over 23.2
+   (both patched, 23.2 has Waydroid's tree), so it is not a target.
+
+Effort, at agent pace, **once a build host exists** (§5): first sync ~1–3 h (bandwidth); a full
+`systemimage vendorimage` build ~2–4 h on 16 cores/64 GB (~4–6 h on 32 GB with fewer jobs), incremental 10–40 min.
+23.2 + our patches to a boot in the container: ~1 day of wall-clock (3–5 build cycles). The 24 port: ~1.5–3 more
+days (porting, 4–8 build cycles). LineageOS 20 is kept only as the patch-validation base the recipe already supports
+(`patches/lineage-20/`), because it is the one that boots today; it is not to be shipped (no security patches).
+
+## 3. Container patches
+
+### 3.1 ueventd
+`uevent_socket_rcvbuf_size 16M` needs `SO_RCVBUFFORCE` past `net.core.rmem_max`, i.e. CAP_NET_ADMIN in the host's
+namespace. Patched to 128K (`patches/lineage-20/system/core/0001-ueventd-container-rcvbuf.patch`). Same line in
+16/17 (`system/core/rootdir/ueventd.rc`).
+
+### 3.2 BPF loader
+Patch `bpfloader.rc` (13) / the `netbpfload` service (14+): drop `reboot_on_failure`, drop the write to the host-wide
+`unprivileged_bpf_disabled` sysctl (`patches/lineage-20/system/bpf/0001-bpfloader-rc-container.patch`). Then, in the
+loader (C++, written on the build VM against the real tree):
+
+1. **BPF token (preferred).** Kernel 6.9+ (Debian's 6.12 has it) lets a privileged process create a bpffs whose
+   superblock belongs to the container's user namespace with `delegate_cmds`, `delegate_maps`, `delegate_progs` and
+   `delegate_attachs` set; inside the container, `BPF_TOKEN_CREATE` on that bpffs gives a token that `BPF_MAP_CREATE`
+   and `BPF_PROG_LOAD` accept. The loader opens `/sys/fs/bpf`, creates the token and passes `token_fd` /
+   `BPF_F_TOKEN_FD`. Cgroup programs attach to the container's own delegated cgroup subtree only. Host side, this
+   needs **one new privileged step** in `lord-droid run` (create the bpffs with a fixed, minimal delegation list for
+   the program types Android's network stack uses: cgroup_skb, cgroup_sock, cgroup_sock_addr, sched_cls,
+   socket_filter; tracing types are not delegated). That is a new exception (admin.c / X3) and needs the maintainer's review. Risk to weigh: the BPF
+   verifier becomes reachable from the container's root (historically a source of kernel bugs), limited by the
+   delegation masks.
+2. **No-BPF mode (fallback, no host change).** If `BPF_TOKEN_CREATE` fails, the loader sets
+   `lordos.bpf.mode=none` and `bpf.progs_loaded=1` and exits 0. netd / Connectivity then skip their BPF maps
+   (`TrafficController`, `BpfHandler`, clat BPF offload) behind that property, and use the iptables paths that the
+   container's own network namespace allows (CAP_NET_ADMIN over its netns is ours):
+   - **per-app blocking**: `xt_owner` (`-m owner --uid-owner`) chains in the container's netns (the pre-BPF
+     `fw_standby`/`fw_dozable`/`fw_powersave` design),
+   - **per-app accounting**: per-uid counters (one rule per uid in a `lordos_acct` chain, read by netd's stats
+     provider) instead of the `stats_map`.
+   Both work only inside the container's netns and never touch the host's tables.
+
+### 3.3 Native routing (no supervisor route workaround)
+On 13, netd's `networkAddInterface` returns EINVAL for eth0, so no per-network table is filled and the supervisor
+adds `ip rule pref 9000` + a default route by hand. The path is `NetworkController::addInterfaceToNetwork` →
+`PhysicalNetwork::addInterface` → `RouteController::addInterfaceToPhysicalNetwork` → `modifyPhysicalNetwork`
+(`ip rule` with fwmark/uid ranges + `iptables -t mangle` incoming-mark rule) → clsact qdisc (non-fatal). The EINVAL
+has not been pinned to one call yet; the first boot of our build runs with netd's verbose logging to find it
+(candidates: the mangle rule when a table is missing, an `ip rule` attribute the netns refuses, or a BPF map write
+on the same path in Connectivity). The fix goes in netd / Connectivity, and the supervisor's route loop is then
+removed from `android/launcher/`. Goal check (§9): `ip rule` and `ip route show table eth0` inside the container
+show netd's own rules, `ping` and F-Droid's index work, and the supervisor log shows no route re-apply.
+
+### 3.4 init, capabilities, seccomp
+First-stage init stays skipped (the launcher prepares the tree and starts `second_stage`, documented AOSP behaviour).
+In the image: drop `write` commands to host-wide `/proc/sys` paths from the rc files (they fail harmlessly now, but
+each is noise in the log), keep `SYS_MODULE`/`SYS_TIME`/`SYSLOG` requests unchanged (the launcher's bounding set keeps
+them inert), and teach ART to treat `userfaultfd` ENOSYS as "no uffd GC" (already the case; the launcher's seccomp
+answer stays ENOSYS).
+
+## 4. What is removed, and why
+
+Removed by `LordOSSlim` (`device/lordos/lordos_android_x86_64/Android.mk`, `LOCAL_OVERRIDES_PACKAGES`). To re-add one,
+delete its name there and rebuild. Module names are LineageOS 20's; they are re-checked against `module-info.json`
+on each base move.
+
+| Removed | Why | Re-add when |
+|---|---|---|
+| Dialer, Contacts, Messaging, Stk, CellBroadcastReceiver(Module), CarrierConfig, EmergencyInfo, SimAppDialog, CarrierDefaultApp, CallLogBackup | no modem, SIM or phone number in a desktop container; `config_voice_capable`/`config_sms_capable` false, `ro.radio.noril=1` | never for calls; Contacts if apps need a contacts UI (the ContactsProvider stays) |
+| Bluetooth, BluetoothMidiService | LordOS handles Bluetooth on the host; Android has no adapter (Waydroid already removes them) | a future host BT bridge |
+| NfcNci, Tag | no NFC hardware | never |
+| Gallery2/Glimpse, Eleven/Music, Recorder, Jelly, Etar/Calendar, Aperture/Camera2, AudioFX | LordOS has its own photos, music, browser, calendar, camera and audio apps; the providers (Media, Calendar) stay | an app that needs the stock intent handler and has no alternative |
+| Updater | the image is updated by LordOS as a package (§8), not over the air | never |
+| Trebuchet, Launcher3(QuickStep) | LordOS's Dock and launcher show Android apps; replaced by `LordOSHome`, an empty HOME activity Android needs to finish booting | never (LordOSHome stays) |
+| LiveWallpapersPicker, LiveWallpapers, MagicSmokeWallpapers, ThemePicker, WallpaperPicker2, Backgrounds | the wallpaper is LordOS's own, fixed | never |
+| PrintSpooler, PrintRecommendationService, BuiltInPrintService | printing goes through LordOS; Android's print stack is idle code | an app that must print from Android (first check that PrintManager tolerates its absence on the first boot) |
+| LatinIME | LordOS provides input (hardware keyboard and the LordOS IME); the MVP already had to disable it | if an Android app needs an on-screen IME before the LordOS IME bridge exists |
+| LineageCustomizer, Profiles, Seedvault, SpareParts, Terminal | setup wizard, profiles, backup and debug tools not used in a container | never (backup is LordOS's) |
+
+Kept: framework, SystemUI (needed for windows and notifications), Settings, PackageInstaller and
+PermissionController, WebView, DocumentsUI and the external storage provider, MediaProvider, Calendar/Contacts
+providers, LineageParts (LineageSettingsProvider depends on it; LiveDisplay and Trust have no HAL here and do
+nothing), the audio, graphics (gralloc/mesa/swiftshader) and Wayland HALs we bridge, the camera and sensor HAL stubs
+(feature XMLs stay until our bridge exists, then they are replaced). **Fonts and locales are kept**: apps render text
+in any language, and the CJK fonts are the main size cost but removing them breaks content, not chrome.
+
+Measurements to fill on the first build (target: smaller and faster than Waydroid VANILLA):
+
+| | Waydroid VANILLA (LineageOS 20) | lordos-android |
+|---|---|---|
+| Download (system + vendor) | 847 + 190 MB | — |
+| On disk | 1.83 + 0.56 GB | — |
+| Boot to `sys.boot_completed`, warm | ~53–57 s (55 s quoted) | — |
+| Memory 60 s after boot (cgroup) | 1277 MiB | — |
+
+## 5. Build host
+
+AOSP/LineageOS needs, per base: **~300–400 GB** of disk (sources ~120–180 GB with `--depth=1`, output ~100–150 GB,
+ccache 30–50 GB), **32 GB RAM** recommended (16 GB + 32 GB swap and `JOBS=8` works but is slow; 64 GB is comfortable),
+and **16+ cores**. Debian 13 or Ubuntu LTS guest, `repo`, `git-lfs`, `openjdk`, the usual AOSP host packages,
+`librsvg2-bin`, `imagemagick`, `zip`.
+
+PROXMOX_HOST on 2026-12-06 (checked, nothing changed): 16 cores, load average 30; **31 GB RAM with 27 GB used, 3 GB
+free and 5 of 7 GB swap used** by the running test VMs (128, 131, 135, 136, 146, 148, 149, 150 and 106, which is not
+ours); `local-lvm` thin pool 794 GB with **303 GB physically free** and the pool already overcommitted by the VMs'
+virtual sizes; root filesystem 93 % full. A 300+ GB build VM would push the thin pool to ~100 %, and a full pool
+corrupts every VM on it; and there is no RAM for a 16–32 GB VM. **The build cannot run there now.** Options:
+
+1. Add to PROXMOX_HOST a dedicated SSD (≥ 1 TB, its own storage, not `local-lvm`) and +32 GB RAM (64 GB total), then a
+   build VM: 16 vCPU, 32 GB RAM, 500 GB disk on the new SSD.
+2. A separate build machine (bare metal or cloud): 16–32 cores, 64 GB RAM, 500 GB SSD. The signing keys then live
+   on that machine only (§6); the maintainer decides which machine holds them.
+3. Not recommended: stopping most test VMs and building on `local-lvm`; the thin pool stays the problem.
+
+## 6. Signing keys and the signing step
+
+Signing **fails closed** and the keys never sit where fetched code runs unprotected:
+
+- **Two users on the build host.** The build user (`build.sh`) runs the whole fetched Android tree (its build
+  scripts, Waydroid's `apply-waydroid-patches`, prebuilt tools) and **never has the keys**: `build.sh` refuses to run
+  if `LORDOS_ANDROID_KEYS` is set or a key directory is readable to it. It produces an unsigned
+  `target-files` zip plus `otatools.zip`. The signing user (`lordos-sign`, keys in `/home/lordos-sign/keys`, 0700,
+  ideally on an encrypted volume mounted only while signing) runs `sign.sh`. A separate signing VM is stronger
+  still and is the recommendation once the release process is set; the same scripts work there.
+- **Keys** (`keys/make-keys.sh`, openssl only, no code from the Android tree): RSA-4096 APK keys `releasekey`,
+  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, private parts encrypted PKCS#8
+  (AES-256) under one passphrase typed at the prompt; and for **every APEX the build lists** in
+  `META/apexkeys.txt`, a container key (same form) and an AVB payload key (`.pem`; avbtool needs it unencrypted, so
+  it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the
+  maintainer's machine or another host; the SHA-256 fingerprints are printed and go into this document after the
+  first build. Backups (encrypted, offline) are the maintainer's call; losing the platform key forces a `/data` wipe.
+- **`sign.sh <dist dir> <base>`** (signing user only) treats everything from the build side as data, never as code:
+  - **Tools:** `sign_target_files_apks`, `avbtool` and `img_from_target_files` come from the signing side's own
+    `otatools.zip` (`/home/lordos-sign/otatools/<base>/otatools.zip`), built from the same reviewed, committed
+    pinned manifest on the signing VM, or by a tools user with no key access. It must match the sha256 the signing
+    user recorded out of band in `/home/lordos-sign/trusted/otatools-<base>.sha256` (owned by the signing user,
+    0700 directory). A tools zip inside the build's dist directory is refused. The build's own `otatools.zip` is
+    never run. The passphrase file sits in a private tmpfs directory, is read only by these trusted tools, and is
+    deleted as soon as signing ends.
+  - **No TOCTOU:** the unsigned target-files and the tools are copied into a private work directory (mode 0700, in
+    the signing user's home) first. Signing, verification and image creation use only those copies, and the
+    build's dist directory is only read. Zips are extracted by a small Python extractor that refuses `..` and
+    absolute paths and writes symlink entries as plain files.
+  - **The target-files are configuration too.** The releasetools read `META/misc_info.txt` (tool paths such as
+    `avb_avbtool` and `ext_mkuserimg`, plus extra tool arguments), device extensions (`META/releasetools.py`,
+    `tool_extensions`) and a per-APEX `sign_tool` in `META/apexkeys.txt`. Any of these would run build-side code
+    as the signing user. `signing/sanitize_target_files.py` therefore rebuilds the private copy before any tool
+    reads it:
+    - partition trees are kept as data, and no entry may sit beneath a symlink entry;
+    - `IMAGES/`, `OTA/`, every `.py` file and anything named releasetools are dropped;
+    - `META/` keeps only an allowlist of data files;
+    - `misc_info.txt` is rewritten from `signing/misc_info.allow`. An unknown key aborts the run. Values are
+      type-checked, paths must be relative with no `..`, and `*_args` may only use `--prop`,
+      `--hash_algorithm`, `--rollback_index`, `--os_version`, `--os_patch_level` and `--header_version`.
+      `avb_enable` must be false (the signing side has no AVB keys yet), the tool keys are forced to the trusted
+      otatools names, and `tool_extensions` is removed;
+    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names.
+
+    The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (17 cases: a malicious `misc_info`, a
+    planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, and image tampering).
+  - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
+    `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
+    `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool` and `debugfs` run with no
+    keys, no trusted hashes and no passphrase. The password file is deleted as soon as signing ends.
+  - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
+    images are rebuilt from the verified signed copy. Each `system.img`/`vendor.img` must be ext4 (an erofs check
+    is not written yet, so erofs fails closed) and must carry no AVB footer (no AVB is configured). It is then
+    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the verified
+    `SYSTEM/`/`VENDOR/` tree (`signing/compare_image_tree.py`). Only `lost+found` may exist in the image alone.
+    With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
+  - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is
+    missing; if the passphrase does not open them; or if, after `sign_target_files_apks -o -d <keys>
+    --extra_apks/--extra_apex_payload_key <each APEX>`, any APK, APEX or CAPEX has a signer certificate that is not
+    ours (allowlist of our certificates plus `signing/presigned-allow.txt`, empty on purpose), any APEX payload
+    public key differs from ours, `ro.build.tags` is not `release-keys`, `test-keys` appears in a build.prop, or an
+    OTA certificate is not ours.
+  - **Outputs** go only into a new directory `/home/lordos-sign/out/<base>-<time>/` (created with `mkdir`, so it
+    fails if the directory already exists; parent 0700 and the signing user's). Files are written with `install`:
+    `lordos-android-system.img`, `lordos-android-vendor.img`, the signed target-files, `SHA256SUMS` and `INPUTS`
+    (the hashes of the unsigned input and of the tools). Publishing reads from there.
+- **`BoardConfig.mk`** refuses (`$(error …)`) a `user` build that does not declare
+  `LORDOS_ANDROID_SIGNING=target-files` (the normal path, signed later by `sign.sh`) or `inline` with every base key
+  present in `LORDOS_ANDROID_KEYS`. There is no silent fallback to the AOSP test keys. `userdebug`/`eng` builds may
+  use test keys and are never published.
+- **Remaining trust assumptions** (accepted, written down):
+  1. The pinned manifest is the root of trust. Whoever reviews and commits `manifests/<base>.pinned.xml` vouches
+     for the sources. Both the image and the signing side's `otatools` are built from them, so a malicious
+     upstream commit inside the pin reaches both.
+  2. The build user decides what goes into the image. `sign.sh` checks who signed what, not what the code does. A
+     compromised build user can produce a harmful image that verifies and gets our signature; only review and
+     a reproducible rebuild (a second, independent build of the same pin compared file by file, planned) catch
+     that.
+  3. The trusted `otatools` hash is only as good as how it was recorded: from a build on the signing VM or by a
+     user with no access to the build user's files, never copied from the build's dist directory.
+  4. `apksigner` (Debian's package, sandboxed) and `openssl` parse untrusted APKs and certificates during
+     verification. `sign_target_files_apks` parses the sanitized but still build-made APKs and APEXes while it
+     holds the keys (sandboxed: keys read-only, no network, no other file of the signing home).
+  7. The `misc_info` allowlist and the argument flags are a judgement of which settings are pure data. Each
+     addition is reviewed against how the releasetools use that key.
+  5. The APEX payload keys are unencrypted `.pem` files (avbtool needs them that way). They rely on the 0700
+     directory and the encrypted volume.
+  6. The passphrase is typed by a person at each signing run. The signing host's root can read it and the keys.
+
+## 7. Branding and the Android trademark
+
+- Boot animation: `bootanimation/make-bootanimation.sh` renders LordOS's crown (`assets/brand/crown.svg`, original
+  LordOS art) on the LordOS dark background, fade-in + glow loop. No Android robot, no Google or LineageOS marks.
+- Settings → About: `PRODUCT_BRAND`/`MANUFACTURER`/`MODEL` = "LordOS". The LineageOS version line and the licences
+  screen stay (attribution).
+- Wallpaper: LordOS's "Royal Flow" signature wallpaper as the framework default (generated at build time, not
+  committed). Accent: LordOS's default accent `#0A84FF`, set by the first-boot agent through
+  `theme_customization_overlay_packages` so Material You does not derive it from the wallpaper.
+- Trademark (Google's brand guidelines): "Android" is Google's trademark. `lordos-android` stays a technical name
+  (package, image files, product id) and is not shown as a product name. User-facing text says "Apps de Android en
+  LordOS" / "Android apps on LordOS" (the guidelines allow "for Android"/"runs Android apps" style descriptive use;
+  the word is not combined into a product name, and is marked "Android is a trademark of Google LLC" on the site).
+  We must not claim "Android compatible" or "certified" (that requires passing Google's compatibility program),
+  must not use Google Play, Google or the Android robot logos in our UI or art (the robot is CC-BY, but the
+  maintainer chose original art only), and must not imply Google's endorsement.
+
+## 8. Updates and monthly security merges
+
+- Every month after the Android Security Bulletin (first Monday), LineageOS bumps its security string on the active
+  branch (seen on 22.2/23.2/24: "Bump Security String to 2026-11-01", with the CVE table). Our build VM then:
+  `build.sh bootstrap` (the only step that follows branches) → review the diff of the new
+  `manifests/<base>.pinned.xml` (every project at a commit SHA) and commit it → `build.sh sync` (refuses an
+  uncommitted pin or a project without a SHA) → `build.sh patch` (our patches must apply cleanly; a failure is fixed the same day)
+  → `build.sh build` (unsigned target-files) → `sign.sh <dist> <base>` as the signing user (§6) → boot test in the container (§9) → publish `lordos-android-system.img`/`-vendor.img` in the
+  LordOS APT repository as a package (`lordos-android-image`, signed with the APT key as every other package, by the
+  maintainer). lord-droid swaps images on the next Android start; `/data` stays.
+- Supply chain: Waydroid's manifest generator script is **not** run. `build.sh bootstrap` downloads only its three
+  manifest fragments from an immutable commit of `waydroid/android_vendor_waydroid`, each checked against the
+  sha256 in `manifests/waydroid.lock` (pinned 2026-12-06: lineage-20 at `4dced17d`, dev/lineage-23.2 at `d671dd12`);
+  a mismatch aborts. The fragments still name branches, so bootstrap ends by writing the fully pinned manifest,
+  which a person reviews and commits; every build syncs only that file. Moving a pin is a reviewed commit.
+- Waydroid's tree: follow its branch for our base by moving the pin; for 24 our fork rebases on Waydroid's changes
+  when they appear.
+- Major Android versions: evaluate when LineageOS ships the next base; move after it boots in the container.
+- WebView: Chromium-based WebView is part of the image and updated only with it; a WebView CVE outside the monthly
+  cycle gets an out-of-band image.
+
+## 9. Verification (to run once built)
+
+On VM 148 `lbr-droid`, honouring `/tmp/lbr-droid.lock`: replace the images under lord-droid with ours, start, and
+check `sys.boot_completed`, home focused, `ip rule`/`ip route` from netd (no supervisor route), `ping` and F-Droid's
+index from inside, per-app blocking (`cmd connectivity` / netd firewall chain for one uid) and per-uid counters, the
+boot animation, About, wallpaper and accent; then measure §4's table with `prototype/android/measure.sh`.

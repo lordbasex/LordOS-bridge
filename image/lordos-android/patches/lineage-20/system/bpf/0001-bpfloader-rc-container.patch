@@ -1,0 +1,28 @@
+--- a/bpfloader/bpfloader.rc
++++ b/bpfloader/bpfloader.rc
+@@ -17,13 +17,15 @@
+ on load_bpf_programs
+     # Linux 5.16-rc1 has changed the default to 2 (disabled but changeable),
+     # but we need 0
+-    write /proc/sys/kernel/unprivileged_bpf_disabled 0
++    # lordos-android: a container cannot change this host-wide sysctl (and must not).
+     # Enable the eBPF JIT -- but do note that on 64-bit kernels it is likely
+     # already force enabled by the kernel config option BPF_JIT_ALWAYS_ON
+     write /proc/sys/net/core/bpf_jit_enable 1
+     # Enable JIT kallsyms export for privileged users only
+     write /proc/sys/net/core/bpf_jit_kallsyms 1
+     exec_start bpfloader
++    # lordos-android: bpfloader exits 0 when bpf(2) is refused in the container (patched
++    # BpfLoader.cpp sets lordos.bpf.mode=none); netd then runs in its no-BPF mode.
+ 
+ service bpfloader /system/bin/bpfloader
+     capabilities CHOWN SYS_ADMIN NET_ADMIN
+@@ -81,6 +83,7 @@
+     #    'cannot prove return value is 0 or 1' or 'unsupported / unknown operation / helper',
+     #    'invalid bpf_context access', etc.
+     #
+-    reboot_on_failure reboot,bpfloader-failed
++    # lordos-android: no reboot_on_failure; a reboot loop is worse than a network stack
++    # without per-app accounting, and the container cannot reboot the host anyway.
+     # we're not really updatable, but want to be able to load bpf programs shipped in apexes
+     updatable

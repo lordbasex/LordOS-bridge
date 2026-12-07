@@ -1,0 +1,188 @@
+#!/bin/bash
+# Signs a lordos-android build and verifies it. Run ONLY as the signing user (docs/ANDROID-IMAGE.md §6), never as
+# the build user. Fails closed: a missing key, an untrusted tool, a test key or a certificate that is not ours
+# stops it before any image is written.
+#
+#   sign.sh <dist dir from build.sh> <base>
+#
+# Trust rules:
+# - Nothing executable comes from the build side. The tools (sign_target_files_apks, avbtool,
+#   img_from_target_files) come from the SIGNING side's own otatools.zip ($OTATOOLS), built from the reviewed,
+#   committed pinned manifest on the signing VM (or by a tools user that has no key access), and checked against a
+#   sha256 the signing user recorded out of band in $TRUST/otatools-<base>.sha256 (0600, 0700 directory).
+# - The build side's dist dir is only read: inputs are copied into a private tmpfs work dir and everything is
+#   signed, verified and imaged from those copies.
+# - The build's target-files are also configuration for the releasetools (META/misc_info.txt tool paths and
+#   arguments, META/releasetools.py, tool_extensions, apexkeys sign_tool). signing/sanitize_target_files.py
+#   rewrites that copy from a signing-side allowlist and drops device code and IMAGES/ before any tool sees it.
+# - Images are rebuilt by the trusted tools inside a bubblewrap sandbox that cannot see the keys, the trusted
+#   hashes or the passphrase, then extracted and compared file by file with the verified tree.
+# - Results go only into a new directory owned by the signing user ($OUTROOT/<name>), never into the dist dir.
+set -euo pipefail
+umask 077
+HERE=$(cd "$(dirname "$0")" && pwd)
+DIR=${1:?usage: sign.sh <dist dir> <base>}
+BASE=${2:?usage: sign.sh <dist dir> <base>}
+SIGNHOME=${SIGNHOME:-/home/lordos-sign}
+KEYS=${KEYS:-$SIGNHOME/keys}
+TRUST=${TRUST:-$SIGNHOME/trusted}
+OTATOOLS=${OTATOOLS:-$SIGNHOME/otatools/$BASE/otatools.zip}
+OUTROOT=${OUTROOT:-$SIGNHOME/out}
+BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth"
+die() { echo "sign.sh: $*" >&2; exit 1; }
+for t in apksigner bwrap debugfs python3; do command -v $t >/dev/null || die "missing $t (Debian: apksigner, bubblewrap, e2fsprogs, python3)"; done
+case $BASE in *[!A-Za-z0-9._-]*) die "bad base name" ;; esac
+
+me=$(id -un)
+private_dir() { [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %U:%a "$1")" = "$me:700" ] || die "$1 must be a real directory of $me, mode 0700"; }
+private_dir "$KEYS"; private_dir "$TRUST"; private_dir "$OUTROOT"
+[ -f "$TRUST/otatools-$BASE.sha256" ] && [ ! -L "$TRUST/otatools-$BASE.sha256" ] || die "no trusted otatools hash for $BASE"
+[ "$(stat -c %U "$TRUST/otatools-$BASE.sha256")" = "$me" ] || die "trusted hash file not owned by $me"
+case $(cd "$(dirname "$OTATOOLS")" && pwd -P)/ in "$(cd "$DIR" && pwd -P)"/*) die "otatools must not come from the build dist dir" ;; esac
+
+# Work dir in the signing user's own home (images are GBs, too big for tmpfs); passphrase file in tmpfs.
+WORK=$(mktemp -d "$SIGNHOME/work.XXXXXX")
+PWDIR=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
+trap 'rm -rf "$WORK" "$PWDIR"' EXIT
+
+# Copy inputs first; from here on only the copies are used (no TOCTOU with the build user).
+cp --no-dereference -- "$DIR/unsigned-target_files.zip" "$WORK/unsigned.zip"
+[ -f "$WORK/unsigned.zip" ] && [ ! -L "$WORK/unsigned.zip" ] || die "unsigned target-files is not a regular file"
+cp --no-dereference -- "$OTATOOLS" "$WORK/otatools.zip"
+[ -f "$WORK/otatools.zip" ] && [ ! -L "$WORK/otatools.zip" ] || die "otatools is not a regular file"
+want=$(awk '{print $1; exit}' "$TRUST/otatools-$BASE.sha256")
+have=$(sha256sum "$WORK/otatools.zip" | cut -d' ' -f1)
+[ -n "$want" ] && [ "$want" = "$have" ] || die "otatools.zip does not match the trusted hash"
+UNSIGNED_SHA=$(sha256sum "$WORK/unsigned.zip" | cut -d' ' -f1)
+echo "input unsigned target-files sha256 $UNSIGNED_SHA (content is checked after signing, not trusted)"
+# Configuration and device code from the build never reach the releasetools: allowlisted META only, misc_info
+# rewritten with the tool keys forced to trusted names, no releasetools.py, no sign_tool, no IMAGES/.
+python3 -I "$HERE/signing/sanitize_target_files.py" "$HERE/signing/misc_info.allow" "$WORK/unsigned.zip" "$WORK/clean.zip"
+rm -f "$WORK/unsigned.zip"
+
+# Extract zips without creating symlinks or leaving the target directory (entries become regular files).
+extract() {
+    python3 -I - "$1" "$2" <<'PY'
+import os, shutil, sys, zipfile
+src, dest = sys.argv[1], os.path.realpath(sys.argv[2])
+os.makedirs(dest, exist_ok=True)
+with zipfile.ZipFile(src) as z:
+    for i in z.infolist():
+        p = os.path.realpath(os.path.join(dest, i.filename))
+        if not (p == dest or p.startswith(dest + os.sep)):
+            sys.exit("unsafe path in zip: " + i.filename)
+        if i.is_dir():
+            os.makedirs(p, exist_ok=True); continue
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with z.open(i) as r, open(p, "xb") as w:
+            shutil.copyfileobj(r, w, 1 << 20)
+PY
+}
+
+# Runs a trusted otatools step without the keys: the signing home is hidden except the work dir, /dev/shm (the
+# passphrase dir) is empty, no network, clean environment.
+sandboxed() {
+    bwrap --ro-bind / / --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --bind "$WORK" "$WORK" \
+        --dev /dev --proc /proc --unshare-all --die-with-parent --new-session --clearenv \
+        --setenv PATH "$WORK/otatools/bin:/usr/bin:/bin" --setenv HOME "$WORK" --setenv TMPDIR "$WORK/tmp" \
+        --chdir "$WORK" -- "$@"
+}
+
+# 1. Every key we need must exist: the APK keys and one container + payload key per APEX in the build.
+missing=()
+for k in $BASE_KEYS; do
+    [ -f "$KEYS/$k.pk8" ] && [ -f "$KEYS/$k.x509.pem" ] || missing+=("$k")
+done
+mapfile -t APEXES < <(unzip -p "$WORK/clean.zip" META/apexkeys.txt | sed -n 's/^name="\([^"]*\)".*/\1/p')
+[ ${#APEXES[@]} -gt 0 ] || die "no APEX list in META/apexkeys.txt"
+for a in "${APEXES[@]}"; do
+    case $a in *[!A-Za-z0-9._-]*) die "odd APEX name: $a" ;; esac
+    n=${a%.apex}; n=${n%.capex}
+    for f in "$n.pk8" "$n.x509.pem" "$n.pem"; do [ -f "$KEYS/apex/$f" ] || missing+=("apex/$f"); done
+done
+[ ${#missing[@]} -eq 0 ] || die "missing keys (keys/make-keys.sh base|apex): ${missing[*]}"
+
+extract "$WORK/otatools.zip" "$WORK/otatools"
+mkdir -p "$WORK/tmp"
+chmod -R u+x "$WORK/otatools/bin"
+export PATH=$WORK/otatools/bin:/usr/bin:/bin
+
+# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools.
+read -rsp "lordos-android key passphrase: " PASS; echo
+{
+    for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/$k"; done
+    for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apex/$n"; done
+} > "$PWDIR/pw"
+unset PASS
+
+args=(-o -d "$KEYS")
+for a in "${APEXES[@]}"; do
+    n=${a%.apex}; n=${n%.capex}
+    args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
+done
+# Signing itself needs the keys and the passphrase: sandboxed too, with only those read-only, no network.
+bwrap --ro-bind / / --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --bind "$WORK" "$WORK" \
+    --ro-bind "$KEYS" "$KEYS" --ro-bind "$PWDIR" "$PWDIR" --dev /dev --proc /proc --unshare-all --die-with-parent --new-session \
+    --clearenv --setenv PATH "$WORK/otatools/bin:/usr/bin:/bin" --setenv HOME "$WORK" --setenv TMPDIR "$WORK/tmp" \
+    --setenv ANDROID_PW_FILE "$PWDIR/pw" --chdir "$WORK" -- \
+    sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
+rm -f "$PWDIR/pw"
+
+# 3. Verify the signed copy: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed).
+ours=$WORK/ours
+for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
+    openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
+done > "$ours"
+grep -v '^#' "$HERE/signing/presigned-allow.txt" | awk 'NF{print $1}' >> "$ours"
+extract "$WORK/signed.zip" "$WORK/tf"
+bad=0 count=0
+while IFS= read -r -d '' f; do
+    count=$((count + 1))
+    digest=$(sandboxed apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+    if [ -z "$digest" ] || ! grep -qx "$digest" "$ours"; then
+        echo "NOT OURS: ${f#$WORK/tf/} (${digest:-unsigned})" >&2; bad=1
+    fi
+done < <(find "$WORK/tf" -type f \( -name '*.apk' -o -name '*.apex' -o -name '*.capex' \) -print0)
+[ "$count" -gt 0 ] || die "no APK found in the signed target-files"
+for a in "${APEXES[@]}"; do
+    n=${a%.apex}; n=${n%.capex}
+    f=$(find "$WORK/tf" -type f -name "$a" -print -quit)
+    [ -n "$f" ] || continue          # listed but not installed in this image
+    if [ "${a##*.}" = capex ]; then unzip -p "$f" original_apex > "$WORK/a.apex"; f=$WORK/a.apex; fi
+    avbtool extract_public_key --key "$KEYS/apex/$n.pem" --output "$WORK/want"
+    unzip -p "$f" apex_pubkey > "$WORK/have"
+    cmp -s "$WORK/want" "$WORK/have" || { echo "APEX payload key not ours: $a" >&2; bad=1; }
+done
+grep -qx 'ro.build.tags=release-keys' "$WORK/tf/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
+if grep -qs 'test-keys' "$WORK/tf/SYSTEM/build.prop" "$WORK/tf/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
+extract "$WORK/tf/SYSTEM/etc/security/otacerts.zip" "$WORK/ota"
+for c in "$WORK"/ota/*; do
+    d=$(openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1)
+    grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c##*/}" >&2; bad=1; }
+done
+[ "$bad" -eq 0 ] || die "verification failed; no image written"
+echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
+
+# 4. Images only from the verified copy, rebuilt by the trusted tools in the sandbox (no keys, no passphrase).
+sandboxed add_img_to_target_files -a "$WORK/signed.zip"
+sandboxed img_from_target_files "$WORK/signed.zip" "$WORK/img.zip"
+extract "$WORK/img.zip" "$WORK/img"
+for i in system vendor; do
+    [ -f "$WORK/img/$i.img" ] || die "no $i.img"
+    # No AVB on the signing side yet (misc_info refuses avb_enable): an image with an AVB footer is not ours.
+    if sandboxed avbtool info_image --image "$WORK/img/$i.img" >/dev/null 2>&1; then die "$i.img carries an AVB footer"; fi
+    mkdir -p "$WORK/check-$i"
+    magic=$(od -An -tx1 -j1080 -N2 "$WORK/img/$i.img" | tr -d ' ')
+    [ "$magic" = 53ef ] || die "$i.img is not ext4 (erofs check not written yet; fail closed)"
+    sandboxed debugfs -R "rdump / $WORK/check-$i" "$WORK/img/$i.img" 2>&1 | grep -v 'changing ownership' || true
+    tree=$WORK/tf/${i^^}
+    python3 -I "$HERE/signing/compare_image_tree.py" "$WORK/check-$i" "$tree" || die "$i.img does not match the verified tree"
+done
+OUT=$OUTROOT/$BASE-$(date +%Y%m%d-%H%M%S)
+mkdir -m 700 -- "$OUT"            # fails if it exists: never write into something we did not just create
+install -m 0644 -T "$WORK/img/system.img" "$OUT/lordos-android-system.img"
+install -m 0644 -T "$WORK/img/vendor.img" "$OUT/lordos-android-vendor.img"
+install -m 0600 -T "$WORK/signed.zip" "$OUT/signed-target_files.zip"
+printf 'unsigned-target_files %s\notatools %s\n' "$UNSIGNED_SHA" "$have" > "$OUT/INPUTS"
+(cd "$OUT" && sha256sum lordos-android-*.img > SHA256SUMS && cat SHA256SUMS)
+echo "signed images in $OUT"

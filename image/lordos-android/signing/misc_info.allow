@@ -1,0 +1,49 @@
+# Keys sign.sh accepts in the build's META/misc_info.txt (regex on the key, then the value kind).
+# Unknown keys abort the signing run: the first real build will name the ones still missing; each is added here
+# in a reviewed commit with the narrowest kind that fits. Tool keys (avb_avbtool, ext_mkuserimg) are never read
+# from the build; sanitize_target_files.py forces them to the trusted otatools names. tool_extensions is dropped.
+# Kinds: BOOL INT FS WORD LIST FLAG PATH (relative, no ..) ARGS (only the flags sanitize_target_files.py allows)
+# MUSTBEFALSE (a feature the signing side does not support yet: absent/false only).
+recovery_api_version            INT
+fstab_version                   INT
+blocksize                       INT
+boot_size                       INT
+[a-z_]+_size                    INT
+[a-z_]+_reserved_size           INT
+[a-z_]+_fs_type                 FS
+[a-z_]+_extfs_inode_count       INT
+[a-z_]+_extfs_rsv_pct           INT
+[a-z_]+_journal_size            INT
+[a-z_]+_disable_sparse          BOOL
+[a-z_]+_squashfs_[a-z_]+        WORD
+[a-z_]+_erofs_[a-z_]+           WORD
+erofs_[a-z_]+                   WORD
+ext4_share_dup_blocks           BOOL
+extfs_sparse_flag               FLAG
+erofs_sparse_flag               FLAG
+squashfs_sparse_flag            FLAG
+f2fs_sparse_flag                FLAG
+selinux_fc                      PATH
+[a-z_]+_selinux_fc              PATH
+root_dir                        PATH
+root_fs_config                  PATH
+default_system_dev_certificate  PATH
+building_[a-z_]+_image          BOOL
+has_[a-z_]+                     BOOL
+board_uses_vendorimage          BOOL
+no_recovery                     BOOL
+no_boot                         BOOL
+use_dynamic_partitions          BOOL
+use_dynamic_partition_size      BOOL
+dynamic_partition_list          LIST
+super_[a-z_]+                   LIST
+userdata_img_with_data          BOOL
+build_type                      WORD
+[a-z_]+_build_prop_file         PATH
+avb_enable                      MUSTBEFALSE
+avb_building_vbmeta_image       MUSTBEFALSE
+avb_[a-z_]+_hashtree_enable     MUSTBEFALSE
+avb_[a-z_]+_add_hashtree_footer_args  ARGS
+avb_[a-z_]+_add_hash_footer_args      ARGS
+mkbootimg_args                  ARGS
+mkbootimg_version_args          ARGS

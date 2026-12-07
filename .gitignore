@@ -14,3 +14,8 @@
 /prototype/captures/
 # store/tests fixtures: APK stand-ins and the generated test repository are recorded on purpose
 !store/tests/fixtures/**/*.apk
+# lordos-android image builds: sources, outputs and signing keys stay on the build VM
+/image/lordos-android/keys/*
+!/image/lordos-android/keys/make-keys.sh
+/image/lordos-android/bootanimation/out/
+/image/lordos-android/device/lordos/lordos_android_x86_64/overlay/**/default_wallpaper.*
