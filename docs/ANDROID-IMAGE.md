@@ -187,9 +187,11 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
 ./build-host.sh status        # steps, durations, disk, running scopes, load
 ```
 
-- **Limits.** Every heavy step runs in a transient systemd user scope (`CPUQuota=1200%`, `MemoryHigh=56G`,
-  `MemoryMax=64G`, `IOWeight=20`, nice 19, ionice idle) with `-j12`, pinned with `taskset` to CPUs 0-5,10-15.
-  On the i9-10900, CPU n and n+10 share a core, so cores 6-9 stay entirely free for the person. A quota alone
+- **Limits.** The maintainer's budget (2026-12-07) is up to 80 % of the machine for the build and 20 % for the
+  OS. Every heavy step runs in a transient systemd user scope (`CPUQuota=1600%`, `MemoryHigh=92G`,
+  `MemoryMax=100G` of 125 GB, `IOWeight=20`, nice 19, ionice idle) with `-j16`, pinned with `taskset` to CPUs
+  0-7,10-17. On the i9-10900, CPU n and n+10 share a core, so cores 8-9 (CPUs 8, 9, 18, 19) stay entirely free
+  for the person. The first runs on 2026-12-06 used 12 CPUs (0-5,10-15), 1200 %, `-j12` and 56G/64G. A quota alone
   is not enough: soong (Go) and the JVM start one thread per host CPU, and the throttled threads pile up. A guard
   freezes the scope (`systemctl --user freeze`) when the CPU pressure of everything except the build stays above
   20 % for 60 s, and thaws it under 10 %. That pressure is the highest PSI `cpu some avg60` among `system.slice`

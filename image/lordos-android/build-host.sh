@@ -22,9 +22,9 @@
 # Environment (defaults in brackets):
 #   BUILD_ROOT [/srv/lordos-android-build]   BASE [lineage-23.2]   VARIANT [userdebug]
 #   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
-#   JOBS [12] SYNC_JOBS [8]                       parallel build / network jobs
-#   CPUSET [0-5,10-15]                            CPUs the heavy steps are pinned to (taskset)
-#   CPU_QUOTA [1200%] MEM_HIGH [56G] MEM_MAX [64G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
+#   JOBS [16] SYNC_JOBS [8]                       parallel build / network jobs
+#   CPUSET [0-7,10-17]                            CPUs the heavy steps are pinned to (taskset)
+#   CPU_QUOTA [1600%] MEM_HIGH [92G] MEM_MAX [100G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
 #   GUARD_METRIC [psi-others] PSI_MAX [20] PSI_RESUME [10] MIN_AVAIL_GB [24]   guard: freeze the scope while the
 #                                                    CPU pressure (PSI cpu some avg60, %) of everything but the build
 #                                                    stays above PSI_MAX for 60 s or available RAM is under
@@ -43,17 +43,20 @@ STATE=$BUILD_ROOT/state/$BASE
 LORDOS=${LORDOS:-$(cd "$REPO_TOP/../LordOS" 2>/dev/null && pwd || echo /srv/lordos-android/LordOS)}
 VARIANT=${VARIANT:-userdebug}
 PRODUCT=lordos_android_x86_64
-JOBS=${JOBS:-12}
+JOBS=${JOBS:-16}
 SYNC_JOBS=${SYNC_JOBS:-8}
-CPU_QUOTA=${CPU_QUOTA:-1200%}
-MEM_HIGH=${MEM_HIGH:-56G}
-MEM_MAX=${MEM_MAX:-64G}
+CPU_QUOTA=${CPU_QUOTA:-1600%}
+MEM_HIGH=${MEM_HIGH:-92G}
+MEM_MAX=${MEM_MAX:-100G}
 IO_WEIGHT=${IO_WEIGHT:-20}
 # The build's threads are pinned to these CPUs (taskset). Pinning, not only CPUQuota, is what keeps the load
 # average honest: under a quota alone, Go (soong) and the JVM start a thread per host CPU, the throttled threads
-# stay runnable and the 1-min load reached 73 with 12 CPUs' worth of work. Default: cores 0-5 with both
-# hyperthreads (i9-10900: CPU n and n+10 share a core), leaving 4 whole cores to the person.
-CPUSET=${CPUSET:-0-5,10-15}
+# stay runnable and the 1-min load reached 73 with 12 CPUs' worth of work. Default: cores 0-7 with both
+# hyperthreads (i9-10900: CPU n and n+10 share a core), leaving cores 8-9 (CPUs 8,9,18,19) to the person.
+# Budget (maintainer, 2026-12-07): the build may use up to 80 % of the machine, 20 % stays for the OS: 16 of 20
+# CPUs, CPUQuota 1600 %, -j16, MemoryHigh 92G / MemoryMax 100G of 125 GB, the guard's RAM stop at 24 GB.
+# (2026-12-06 it was 12 CPUs 0-5,10-15, 1200 %, -j12, 56G/64G.)
+CPUSET=${CPUSET:-0-7,10-17}
 MAX_LOAD=${MAX_LOAD:-16}
 RESUME_LOAD=${RESUME_LOAD:-12}
 MIN_AVAIL_GB=${MIN_AVAIL_GB:-24}
@@ -264,6 +267,7 @@ record() {
         echo "build fingerprint: $(grep -h '^ro.system.build.fingerprint=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
         echo "security patch: $(grep -h '^ro.build.version.security_patch=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
         echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"
+        echo "limits budget: up to 80 % of the machine for the build, 20 % for the OS (maintainer, 2026-12-07; before: 12 CPUs, 1200 %, -j12, 56G/64G)"
         echo "limits: CPUs $CPUSET, CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard $GUARD_METRIC (psi>$PSI_MAX% / load>$MAX_LOAD) or avail<${MIN_AVAIL_GB}G"
         echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
         echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
