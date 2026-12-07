@@ -55,13 +55,15 @@ int droid_seccomp_install(void);
 int droid_wlctx(const char *display_path, int listen_fd, int close_fd, const char *instance);
 
 /* devices.c: lending a device to Android by the person's decision (stage A3) */
-#define DROID_CAM_CARD          "LordOS Android"   /* v4l2loopback card LordOS writes Android's camera into */
+#define DROID_CAM_CARD          "LordOS Android"   /* v4l2loopback card LordOS writes Android's camera into:
+                                                     * "LordOS Android <uid>" per person, or this one shared */
 #define DROID_CAM_NODE          "video0"           /* its name in the container's /dev */
 #define DROID_CAM_TMP           ".lord-camera"     /* staging name the camera HAL ignores */
 #define DROID_AID_CAMERASERVER  1047u
 #define DROID_AID_CAMERA        1006u
-int droid_cam_caps_ok(const char *driver, const char *card);
-int droid_cam_find(dev_t *rdev, char *path, size_t n);
+int droid_cam_caps_ok(const char *driver, const char *card, uid_t uid);   /* 2 the person's, 1 shared, 0 no */
+int droid_cam_find(uid_t uid, dev_t *rdev, char *path, size_t n);
+const char *const *droid_device_allow(void);    /* the unit's baseline DeviceAllow= list, NULL-terminated */
 int droid_camera(const DroidCfg *c, pid_t pid, int on);
 
 /* container.c */

@@ -77,7 +77,23 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
     return w < 0 || (size_t)w >= n ? -1 : w;
 }
 
-/* QUERYCAP's driver and card, as v4l2loopback reports them for LordOS's Android camera device (devices.c). */
-int droid_cam_caps_ok(const char *driver, const char *card) {
-    return driver && card && !strcmp(driver, "v4l2 loopback") && !strcmp(card, DROID_CAM_CARD);
+/* QUERYCAP's driver and card, as v4l2loopback reports them for LordOS's Android camera device (devices.c):
+ * 2 = "LordOS Android <uid>", this person's own; 1 = "LordOS Android", the one shared device of a single-person
+ * computer (devices.c refuses it while another person's Android holds it); 0 = anything else. */
+int droid_cam_caps_ok(const char *driver, const char *card, uid_t uid) {
+    if (!driver || !card || strcmp(driver, "v4l2 loopback")) return 0;
+    if (!strcmp(card, DROID_CAM_CARD)) return 1;
+    char own[48];
+    snprintf(own, sizeof own, "%s %u", DROID_CAM_CARD, (unsigned)uid);
+    return droid_uid_ok(uid) && !strcmp(card, own) ? 2 : 0;
+}
+
+/* The device filter of lordos-android-<uid>.service (DevicePolicy=closed): set at start, and again whenever a
+ * lent device is returned, so the filter never keeps a grant. The render node is added when --gpu. */
+const char *const *droid_device_allow(void) {
+    static const char *const list[] = {
+        "DeviceAllow=/dev/binder rwm", "DeviceAllow=/dev/hwbinder rwm", "DeviceAllow=/dev/vndbinder rwm",
+        "DeviceAllow=/dev/fuse rwm", "DeviceAllow=char-pts rw", "DeviceAllow=/dev/net/tun rw",
+        "DeviceAllow=/dev/loop-control rw", "DeviceAllow=block-loop r", NULL };
+    return list;
 }

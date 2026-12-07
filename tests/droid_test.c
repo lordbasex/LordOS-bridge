@@ -60,12 +60,18 @@ int main(void) {
     CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "waydroid.stub_sensors_hal=0\n"));
     c.sensors = 0;
     /* only LordOS's own loopback is ever lent as Android's camera */
-    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android"));
-    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Studio"));
-    CHECK(!droid_cam_caps_ok("v4l2 loopback", "OBS Virtual Camera"));
-    CHECK(!droid_cam_caps_ok("uvcvideo", "LordOS Android"));
-    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Android "));
-    CHECK(!droid_cam_caps_ok(NULL, "LordOS Android"));
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android", 1000) == 1);
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 1000", 1000) == 2);
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 1001", 1000) == 0);  /* another person's */
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 10000", 1000) == 0);
+    CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 0", 0) == 0);
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Studio", 1000));
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "OBS Virtual Camera", 1000));
+    CHECK(!droid_cam_caps_ok("uvcvideo", "LordOS Android", 1000));
+    CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Android ", 1000));
+    CHECK(!droid_cam_caps_ok(NULL, "LordOS Android", 1000));
+    /* the baseline filter never names a camera */
+    for (const char *const *d = droid_device_allow(); *d; d++) CHECK(!strstr(*d, "video"));
     c.gpu = 1; c.multiwin = 1;
     CHECK(droid_props(b, sizeof b, &c) > 0);
     CHECK(strstr(b, "ro.hardware.gralloc=gbm\n") && strstr(b, "multi_windows=true\n"));

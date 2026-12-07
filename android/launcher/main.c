@@ -36,7 +36,7 @@ static int run_wait(char *const argv[]) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
-static int read_state(const DroidCfg *c, int *pid, double *launcher, char *cg, size_t cgn) {
+static int read_state(DroidCfg *c, int *pid, double *launcher, char *cg, size_t cgn) {
     char p[300], line[512];
     snprintf(p, sizeof p, "%s/state", c->run);
     FILE *f = fopen(p, "re");
@@ -47,6 +47,7 @@ static int read_state(const DroidCfg *c, int *pid, double *launcher, char *cg, s
         if (!strncmp(line, "pid=", 4)) *pid = atoi(line + 4);
         else if (!strncmp(line, "launcher_s=", 11)) *launcher = atof(line + 11);
         else if (!strncmp(line, "cgroup=", 7)) snprintf(cg, cgn, "%s", line + 7);
+        else if (!strncmp(line, "gpu=", 4)) c->gpu = atoi(line + 4) == 1;
     }
     fclose(f);
     return *pid > 0 ? 0 : -1;
@@ -124,11 +125,9 @@ int main(int argc, char **argv) {
             /* hard limits Android's init raises to: it can't raise them itself in a user namespace */
             "LimitMEMLOCK=1G", "LimitRTPRIO=10", "LimitNICE=40",
             "DevicePolicy=closed",
-            "DeviceAllow=/dev/binder rwm", "DeviceAllow=/dev/hwbinder rwm", "DeviceAllow=/dev/vndbinder rwm",
-            "DeviceAllow=/dev/fuse rwm", "DeviceAllow=char-pts rw", "DeviceAllow=/dev/net/tun rw",
-            "DeviceAllow=/dev/loop-control rw", "DeviceAllow=block-loop r",
             NULL };
         for (int j = 0; props[j]; j++) { av[k++] = "-p"; av[k++] = props[j]; }
+        for (const char *const *d = droid_device_allow(); *d; d++) { av[k++] = "-p"; av[k++] = (char *)*d; }
         av[k++] = "-p"; av[k++] = mem;
         if (c.gpu) { av[k++] = "-p"; av[k++] = "DeviceAllow=/dev/dri/renderD128 rwm"; }
         av[k++] = self;

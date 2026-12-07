@@ -544,7 +544,8 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "we");
     if (!f) return;
-    fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\n", (int)pid, t0, launcher, cg_svc);
+    fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\ngpu=%d\n", (int)pid, t0, launcher, cg_svc,
+            c->gpu ? 1 : 0);
     fclose(f);
     rename(tmp, p);
 }
