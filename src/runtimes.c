@@ -27,8 +27,8 @@ int lb_engine_ok(const char *e) {
 int lb_dirs(char *data, size_t dn, char *conf, size_t cn) {
     const char *home = getenv("HOME"), *xd = getenv("XDG_DATA_HOME"), *xc = getenv("XDG_CONFIG_HOME");
     if (!home || home[0] != '/') return -1;
-    int a = xd && xd[0] == '/' ? snprintf(data, dn, "%s/lordbridge", xd) : snprintf(data, dn, "%s/.local/share/lordbridge", home);
-    int b = xc && xc[0] == '/' ? snprintf(conf, cn, "%s/lordbridge", xc) : snprintf(conf, cn, "%s/.config/lordbridge", home);
+    int a = xd && xd[0] == '/' ? snprintf(data, dn, "%s/lordos-bridge", xd) : snprintf(data, dn, "%s/.local/share/lordos-bridge", home);
+    int b = xc && xc[0] == '/' ? snprintf(conf, cn, "%s/lordos-bridge", xc) : snprintf(conf, cn, "%s/.config/lordos-bridge", home);
     return a < 0 || (size_t)a >= dn || b < 0 || (size_t)b >= cn ? -1 : 0;
 }
 

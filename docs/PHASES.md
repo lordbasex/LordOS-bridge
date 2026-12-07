@@ -9,7 +9,7 @@ working), with the wall-clock time at our usual pace of several agents in parall
 
 | Stage | What | LordOS hooks | Feasibility | Agent-h | Wall-clock |
 |---|---|---|---|---|---|
-| **0** | repo, `lordbridge detect/doctor`, runtime layout | none | done | — | — |
+| **0** | repo, `lordos-bridge detect/doctor`, runtime layout | none | done | — | — |
 | **A0 · Android spike** | stock Waydroid on a throwaway test VM: windows on lord-server, GPU, input, clipboard, audio; unprivileged-container proof | none | **done (part 1), see ANDROID.md** | 15 | 6 h |
 | **A1 · Android MVP** | Android 13 on x86-64 PCs, own launcher, F-Droid in the Store, guided Google Play | X1–X14 | medium | ~140 | 30–40 h over 3–4 days |
 | **A2 · ARM apps** | translation profiles at install: General (libndk_translation) or Games (libhoudini), downloaded on the person's request, hash-pinned | X2 slot, X11 host, legal check | medium | 25 | 6–8 h |
@@ -53,8 +53,8 @@ Deliverables:
    the "Add Google Play" card (off by default, person-driven, docs/ANDROID.md §4) and "Open Google Play".
 7. Settings → Android: on/off, start on demand, the `~/Android` shared folder, storage, Remove Google Play, Remove
    Android (data to the Trash).
-8. `lordbridge`: `doctor` reports binder, pasta and images; `detect app.apk` (ABIs, min SDK) feeds the Store's "will it
-   run" label; `lordbridge android install <apk>` for the terminal.
+8. `lordos-bridge`: `doctor` reports binder, pasta and images; `detect app.apk` (ABIs, min SDK) feeds the Store's "will it
+   run" label; `lordos-bridge android install <apk>` for the terminal.
 9. Tests: launcher plan tests, admin refusal tests, binder client fuzz, F-Droid index parser tests and fuzz, a headless
    lord-server test with a fake `waydroid.*` client, e2e on a PROXMOX_HOST test VM with screenshots, a Claude Security
    review per feature.
@@ -67,7 +67,7 @@ LordOS hooks (each to be approved; details in docs/ANDROID.md §6):
 | X2 | admin.c `android-image-install <slot>`: image by fd, size + SHA-256 against the signed list | root action |
 | X3 | admin.c `android-start` / `android-stop` (uid from the session): runs `lord-droid` with argv built in C; stop on logout | root action (2 verbs) |
 | X4 | admin.c `android-binder-fds`: opens the binder nodes and hands the fds to `lord-droidd` (`admin_say_fd`) | root action |
-| X5 | admin.c `android-remove`: deletes images and `/var/lib/lordos/android/<uid>` only | root action |
+| X5 | admin.c `android-remove`: deletes images and `/var/lib/lordos-bridge/android/<uid>` only | root action |
 | X6 | `lord-droid`, a root launcher creating an unprivileged container (subuid range, scope, seccomp, device filter) | new root program |
 | X7 | `lord.android.*` in lord-server: launch, install from the Store, remove, start, stop; ids checked in C | JS→program |
 | X8 | `lord-droidd`: sandboxed helper allowed only `BINDER_*` ioctls on handed fds | helper with one ioctl family |
@@ -89,7 +89,7 @@ When Android is turned on, the person picks a translation profile (changeable la
 **General apps** = libndk_translation (Google, from Google's official ChromeOS recovery image) or **Games** =
 libhoudini (Intel; offered only once a publisher source we can pin is confirmed). Both are downloaded at the person's
 request, SHA-256 pinned in our signed catalog, extracted by a sandboxed helper, installed by an X2 slot, and **never
-shipped or hosted by us**. Per-app "needs ARM translation" labels from `lordbridge detect`. Not needed on the Raspberry
+shipped or hosted by us**. Per-app "needs ARM translation" labels from `lordos-bridge detect`. Not needed on the Raspberry
 Pi. Same legal check as Google Play. Details: docs/ANDROID.md §5.1.
 
 ## A8 · LordOS's own ARM → x86-64 translator
@@ -127,15 +127,15 @@ Apache-2.0 replacement for Google services, for people who want no Google; needs
 
 ## W1 · Wine (the first Windows stage)
 
-1. `lordbridge app add <file.exe>` → an app id, a prefix in `prefixes/<id>`, the engine and version, the icon from the
+1. `lordos-bridge app add <file.exe>` → an app id, a prefix in `prefixes/<id>`, the engine and version, the icon from the
    PE's resources (parsed like `detect`, in a sandbox).
-2. `lordbridge app run <id>` → `posix_spawn` of wine with a fixed argv, `WINEPREFIX` set, in scope
-   `lordbridge-<id>.scope` (its firewall row), Landlock limited to its prefix and the folders the person allowed.
+2. `lordos-bridge app run <id>` → `posix_spawn` of wine with a fixed argv, `WINEPREFIX` set, in scope
+   `lordos-bridge-<id>.scope` (its firewall row), Landlock limited to its prefix and the folders the person allowed.
 3. LordOS: `lord.bridge.*` in lord-server (closed, checked), the Manager app, a `.desktop` per app so the Dock, Search
    and session restore treat it like any Linux app. Debian's `wine` from the Store.
 4. Checks: Notepad++, 7-Zip, a .NET program, an MSI installer; logs redacted; uninstall leaves nothing.
 
-Hook: `lord.bridge.*` runs `/usr/lib/lordos/bin/lordbridge` with fixed verbs (detect an fd, run/stop an app id, list
+Hook: `lord.bridge.*` runs `/usr/lib/lordos/bin/lordos-bridge` with fixed verbs (detect an fd, run/stop an app id, list
 runtimes), arguments checked in C, no shell.
 
 ## W2–W5

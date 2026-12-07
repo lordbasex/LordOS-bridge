@@ -52,7 +52,7 @@ person's Google credentials.
   access only by bind mount plus a cgroup device filter (the three binder nodes and the render node). No cameras, no
   uinput, no uevents, never a permission change on a host node. Network through `pasta`, so the LordOS firewall sees
   one row "Android" with Allow / Ask / Block. One shared folder (`~/Android`), nothing else of the home folder.
-- **Windows programs** run as the person, in their own scope `lordbridge-<app>.scope` (their own firewall row), with
+- **Windows programs** run as the person, in their own scope `lordos-bridge-<app>.scope` (their own firewall row), with
   Landlock limited to their prefix and the folders the person allowed.
 - Android's windows reach lord-server through a dedicated `wp_security_context` socket, so lord-server knows they are
   sandboxed and hides trusted-only protocols from them.

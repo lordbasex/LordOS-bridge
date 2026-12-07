@@ -1,8 +1,8 @@
 /* runtimes.h — engines and their versions, side by side, like nvm (docs/RUNTIMES.md).
  *
- *   ~/.local/share/lordbridge/runtimes/<engine>/<version>/   one version of an engine (wine, proton, android…)
- *   ~/.config/lordbridge/defaults.json                       { "wine": "10.0", "proton": "GE-Proton10-4" }
- *   ~/.config/lordbridge/apps/<app>.json                     an app's own pin: { "engine": "wine", "version": "9.0" }
+ *   ~/.local/share/lordos-bridge/runtimes/<engine>/<version>/   one version of an engine (wine, proton, android…)
+ *   ~/.config/lordos-bridge/defaults.json                       { "wine": "10.0", "proton": "GE-Proton10-4" }
+ *   ~/.config/lordos-bridge/apps/<app>.json                     an app's own pin: { "engine": "wine", "version": "9.0" }
  *
  * The version an app runs: its pin, else the engine's default, else the newest installed, else the system's own
  * (Debian's wine, Steam's Proton) as version "system". Engine and version names are checked (lb_name_ok) before they

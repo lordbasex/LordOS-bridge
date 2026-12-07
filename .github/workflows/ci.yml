@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev python3
       - name: Build (no warnings allowed)
         run: make CFLAGS="-O2 -g -Werror"
       - name: Unit tests (ASan + UBSan)

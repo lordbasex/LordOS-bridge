@@ -1,10 +1,12 @@
-/* main.c — the lordbridge command (docs/CLI.md). Phase 0: it inspects and plans; it runs nothing yet.
+/* main.c — the lordos-bridge command (docs/CLI.md). Phase 0: it inspects and plans; it runs nothing yet.
  *
- *   lordbridge detect <file>…          what each file is and which engine would run it (--json for scripts)
- *   lordbridge doctor                  what this computer has for each engine
- *   lordbridge runtime list [engine]   the versions installed side by side (~/.local/share/lordbridge/runtimes)
- *   lordbridge runtime use <engine> <version>   the default version, like `nvm use`
- *   lordbridge version */
+ *   lordos-bridge detect <file>…          what each file is and which engine would run it (--json for scripts)
+ *   lordos-bridge doctor                  what this computer has for each engine
+ *   lordos-bridge runtime list [engine]   the versions installed side by side (~/.local/share/lordos-bridge/runtimes)
+ *   lordos-bridge runtime use <engine> <version>   the default version, like `nvm use`
+ *   lordos-bridge android …               Android: the opt-in switch, images, Google Play, translation (android.h)
+ *   lordos-bridge version */
+#include "android.h"
 #include "detect.h"
 #include "doctor.h"
 #include "runtimes.h"
@@ -14,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define LB_VERSION "0.0.1"
+#define LB_VERSION "0.0.2"
 
 static void json_str(const char *s) {
     putchar('"');
@@ -38,7 +40,7 @@ static int cmd_detect(int argc, char **argv) {
         LbReport r;
         if (fd < 0 || lb_detect(fd, &r)) {
             if (fd >= 0) close(fd);
-            fprintf(stderr, "lordbridge: %s: can't read it\n", argv[i]);
+            fprintf(stderr, "lordos-bridge: %s: can't read it\n", argv[i]);
             rc = 1;
             continue;
         }
@@ -75,12 +77,12 @@ static int cmd_runtime(int argc, char **argv) {
         return 0;
     }
     if (argc >= 3 && !strcmp(argv[0], "use")) {
-        if (!lb_engine_ok(argv[1]) || !lb_name_ok(argv[2])) { fprintf(stderr, "lordbridge: unknown engine or bad version name\n"); return 2; }
-        if (lb_default_set(argv[1], argv[2])) { fprintf(stderr, "lordbridge: could not save the default\n"); return 1; }
+        if (!lb_engine_ok(argv[1]) || !lb_name_ok(argv[2])) { fprintf(stderr, "lordos-bridge: unknown engine or bad version name\n"); return 2; }
+        if (lb_default_set(argv[1], argv[2])) { fprintf(stderr, "lordos-bridge: could not save the default\n"); return 1; }
         printf("%s: default %s\n", argv[1], argv[2]);
         return 0;
     }
-    fprintf(stderr, "usage: lordbridge runtime list [engine] | use <engine> <version>\n");
+    fprintf(stderr, "usage: lordos-bridge runtime list [engine] | use <engine> <version>\n");
     return 2;
 }
 
@@ -93,7 +95,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc >= 2 && !strcmp(argv[1], "runtime")) return cmd_runtime(argc - 2, argv + 2);
-    if (argc >= 2 && !strcmp(argv[1], "version")) { printf("lordbridge %s\n", LB_VERSION); return 0; }
-    fprintf(stderr, "usage: lordbridge detect <file>… [--json] | doctor | runtime list|use | version\n");
+    if (argc >= 2 && !strcmp(argv[1], "android")) return lb_android_main(argc - 2, argv + 2);
+    if (argc >= 2 && !strcmp(argv[1], "version")) { printf("lordos-bridge %s\n", LB_VERSION); return 0; }
+    fprintf(stderr, "usage: lordos-bridge detect <file>… [--json] | doctor | runtime list|use | android … | version\n");
     return 2;
 }

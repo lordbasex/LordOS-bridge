@@ -7,8 +7,8 @@ change.
 
 1. **The desktop runs no commands.** lord-server never gives JavaScript a way to run a program; the exceptions are
    closed and listed in LordOS's AGENTS.md (the terminal, launching installed apps, `--app <id>`). So the LordBridge
-   Manager (a LordOS app, React on QuickJS — not "HTML") cannot run `lordbridge` itself. It needs **one new, closed
-   exception**: a `lord.bridge` family in lord-server that runs `/usr/lib/lordos/bin/lordbridge` with fixed verbs
+   Manager (a LordOS app, React on QuickJS — not "HTML") cannot run `lordos-bridge` itself. It needs **one new, closed
+   exception**: a `lord.bridge` family in lord-server that runs `/usr/lib/lordos/bin/lordos-bridge` with fixed verbs
    (`detect <fd>`, `run <app-id>`, `stop <app-id>`, `runtime list`…), arguments checked in C, never a shell. Needs the
    maintainer's review, like every exception.
 2. **Root goes only through admin.c**, closed actions. Wine and Proton need no root. Android does (Waydroid's container
@@ -19,7 +19,7 @@ change.
 4. **Windows programs draw through Xwayland**, which LordOS already starts on demand for X11 apps (xwm, scale, Dock
    matching by WM_CLASS). Wine's Wayland driver can come later.
 5. **Isolation LordOS already has, per app:** a cgroup scope, Landlock, and the firewall's per-app rows (lord-netperm
-   reads the scope). A Windows program launched in its own scope `lordbridge-<app>.scope` gets **its own firewall row**
+   reads the scope). A Windows program launched in its own scope `lordos-bridge-<app>.scope` gets **its own firewall row**
    (allow, ask, block the network per Windows app) — something no other Linux launcher offers.
 6. **Flatpak is supported on LordOS since 0.8.9** (approved 2026-11-19, with its own reviewed exceptions). Its
    pattern (an app source installed from the Store, a launch path built in C, a root-owned scope as the app's
@@ -34,7 +34,7 @@ change.
 LordBridge Manager (LordOS app)         Files: "Open with LordBridge"     Dock / Search
             │  lord.bridge.* (closed exception, lord-server checks every argument)
             ▼
-lordbridge (C, user process): detect · doctor · runtimes · apps · launch
+lordos-bridge (C, user process): detect · doctor · runtimes · apps · launch
             │  posix_spawn, fixed argv, its own scope, Landlock, firewall row
             ▼
 engines: wine (system or a version) · umu-run + Proton · Android images (lord-droid via admin.c) · fex (ARM64)
@@ -48,7 +48,7 @@ engines: wine (system or a version) · umu-run + Proton · Android images (lord-
 
 ## What we drop from RFC-0
 
-- A daemon (`lordbridged`) and a JSON-RPC socket: lord-server is already the broker; one closed `lord.bridge` family is
+- A daemon (`lordos-bridged`) and a JSON-RPC socket: lord-server is already the broker; one closed `lord.bridge` family is
   smaller and reviewed in one place.
 - PlayOnLinux as an engine: PlayOnLinux 4 is unmaintained (Python 2) and its successor was abandoned. Its good idea —
   install recipes — comes back as LordBridge's own recipes (JSON, winetricks verbs).
