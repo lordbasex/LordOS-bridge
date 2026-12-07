@@ -378,8 +378,13 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
 - Settings → About: `PRODUCT_BRAND`/`MANUFACTURER`/`MODEL` = "LordOS". The LineageOS version line and the licences
   screen stay (attribution).
 - Wallpaper: LordOS's "Royal Flow" signature wallpaper as the framework default (generated at build time, not
-  committed). Accent: LordOS's default accent `#0A84FF`, set by the first-boot agent through
-  `theme_customization_overlay_packages` so Material You does not derive it from the wallpaper.
+  committed). Accent: LordOS's default accent `#0A84FF`, set by `LordOSHome` on its first start through
+  `theme_customization_overlay_packages` (with the dark theme), so Material You does not derive it from the
+  wallpaper and Android's own dialogs, permission prompts and notifications use LordOS's accent. A choice already
+  saved is kept.
+- No setup wizard (LineageSetupWizard is overridden, AOSP's Provision marks the device set up) and no app client in
+  the image: no launcher, no F-Droid client. Apps come from the LordOS Store's "Apps de Android" section
+  (`store/`, docs/ANDROID.md §4); the boot test installs F-Droid's client only as a test app.
 - Trademark (Google's brand guidelines): "Android" is Google's trademark. `lordos-android` stays a technical name
   (package, image files, product id) and is not shown as a product name. User-facing text says "Apps de Android en
   LordOS" / "Android apps on LordOS" (the guidelines allow "for Android"/"runs Android apps" style descriptive use;
