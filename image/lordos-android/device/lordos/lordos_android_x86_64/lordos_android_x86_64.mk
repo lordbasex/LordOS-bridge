@@ -21,6 +21,7 @@ PRODUCT_SYSTEM_DEVICE := lordos_android
 
 PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport
 
+# waydroid.blacklist_apps: our HOME never becomes a LordOS window (the hwcomposer reads it once, when it opens).
 # No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,
 # and apps that only use them optionally see "not present".
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -30,7 +31,8 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.telephony.default_network= \
     config.disable_bluetooth=true \
     ro.config.low_ram=false \
-    persist.waydroid.multi_windows=true
+    persist.waydroid.multi_windows=true \
+    waydroid.blacklist_apps=org.lordos.home
 
 # LOCAL_PATH is not set while product makefiles are read; the path is spelled out.
 DEVICE_PACKAGE_OVERLAYS += device/lordos/lordos_android_x86_64/overlay
