@@ -113,6 +113,49 @@ static void t_png(void) {
     CHECK(dw_png_check(b, 5, &w, &h));
 }
 
+/* LordOSIconExport's apps.list (image/lordos-android/.../LordOSIconExport, AppsList.java): the parser must read it as
+ * it reads `waydroid app list`, skipping the extra per-app lines, and recognise the first line */
+static const char EXPORT_LIST[] =
+    DW_EXPORT_MAGIC
+    "Name: F-Droid\npackageName: org.fdroid.fdroid\nactivity: org.fdroid.fdroid.views.main.MainActivity\n"
+    "iconShape: adaptive\nversionCode: 1021050\niconCrc: 3a1f00c2\ncategories:\n\tandroid.intent.category.LAUNCHER\n\n"
+    "Name: Notes packageName: evil.pkg\npackageName: org.fossify.notes\nactivity: org.fossify.notes.activities.MainActivity\n"
+    "iconShape: legacy\nversionCode: 7\niconCrc: 00000000\ncategories:\n\tandroid.intent.category.LAUNCHER\n\n";
+
+static void t_export_list(void) {
+    DwApp a[8];
+    int bad = 0, n = dw_applist_parse(EXPORT_LIST, sizeof EXPORT_LIST - 1, a, 8, &bad);
+    CHECK(n == 2 && bad == 0);
+    CHECK(!strcmp(a[0].pkg, "org.fdroid.fdroid") && !strcmp(a[0].label, "F-Droid") && a[0].launcher);
+    /* a label that looks like a key on the same line stays a label */
+    CHECK(!strcmp(a[1].pkg, "org.fossify.notes") && !strcmp(a[1].label, "Notes packageName: evil.pkg") && a[1].launcher);
+    CHECK(dw_applist_is_export(EXPORT_LIST, sizeof EXPORT_LIST - 1));
+    CHECK(!dw_applist_is_export(LIST, sizeof LIST - 1));
+    CHECK(!dw_applist_is_export(EXPORT_LIST, 5));
+    CHECK(!dw_applist_is_export(NULL, 0));
+}
+
+static void t_png_export(void) {
+    unsigned char b[128];
+    size_t n = mkpng(b, DW_EXPORT_DIM, DW_EXPORT_DIM, 6, 8);
+    CHECK(!dw_png_check_export(b, n));
+    n = mkpng(b, 192, 192, 6, 8);
+    CHECK(dw_png_check_export(b, n));                       /* passes dw_png_check, not the exporter's size */
+    n = mkpng(b, DW_EXPORT_DIM, DW_EXPORT_DIM, 6, 16);
+    CHECK(dw_png_check_export(b, n));                       /* 16-bit */
+    n = mkpng(b, DW_EXPORT_DIM, DW_EXPORT_DIM, 2, 8);
+    CHECK(dw_png_check_export(b, n));                       /* RGB, no alpha */
+    n = mkpng(b, DW_EXPORT_DIM, DW_EXPORT_DIM, 3, 8);
+    CHECK(dw_png_check_export(b, n));                       /* palette */
+    n = mkpng(b, DW_EXPORT_DIM, DW_EXPORT_DIM, 6, 8);
+    b[28] = 1;                                              /* Adam7 */
+    CHECK(dw_png_check_export(b, n));
+    n = mkpng(b, DW_EXPORT_DIM, DW_EXPORT_DIM, 6, 8);
+    CHECK(dw_png_check_export(b, n - 12));                  /* no IEND */
+    CHECK(dw_png_check_export(b, 5));
+    CHECK(dw_png_check_export(NULL, 0));
+}
+
 static void fuzz(void) {
     srand(1);
     static char buf[4096];
@@ -137,6 +180,7 @@ static void fuzz(void) {
         }
         uint32_t w, h;
         dw_png_check((unsigned char *)buf, n, &w, &h);
+        dw_png_check_export((unsigned char *)buf, n);
     }
 }
 
@@ -145,6 +189,8 @@ int main(void) {
     t_label();
     t_list();
     t_png();
+    t_png_export();
+    t_export_list();
     fuzz();
     if (fails) { fprintf(stderr, "%d failures\n", fails); return 1; }
     puts("droidwm: all tests passed");

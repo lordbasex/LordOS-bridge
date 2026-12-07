@@ -7,12 +7,17 @@
 #
 # Icons: copies Android's own exports (/data/icons/<pkg>.png) to $LORD_DROID_ICONS (default ~/wm/icons) on
 # `app list`, so lord-droid-wm can check and copy them like Waydroid's ~/.local/share/waydroid/data/icons.
+# With our image's exporter (LordOSIconExport, docs/ANDROID.md §3.2) the list and the icons come from
+# /data/lordos/icons instead: apps.list is printed as it is (lord-droid-wm parses and checks it, and its first line
+# makes lord-droid-wm hold the icons to dw_png_check_export).
 import os, re, struct, subprocess, sys
 
 UID = os.environ.get("LORD_DROID_UID", str(os.getuid()))
 PKG = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 ICONS_SRC = f"/var/lib/lordos/android/{UID}/data/icons"
 ICONS_DST = os.environ.get("LORD_DROID_ICONS", os.path.expanduser("~/wm/icons"))
+EXPORT_SRC = f"/var/lib/lordos/android/{UID}/data/lordos/icons"
+LIST_MAX = 1 << 20
 
 
 def call(code, *s16):
@@ -46,7 +51,32 @@ class Reader:
         return raw.decode("utf-16-le", "replace")
 
 
+def sudo_cat(path, limit):
+    out = subprocess.run(["sudo", "-n", "cat", path], capture_output=True, timeout=10).stdout
+    return out if out and len(out) <= limit else None
+
+
+def export_list():
+    """LordOSIconExport's apps.list and icons, or False if the image has no exporter (bytes only; checked later)"""
+    text = sudo_cat(f"{EXPORT_SRC}/apps.list", LIST_MAX)
+    if not text or not text.startswith(b"# lordos-icon-export 1\n"):
+        return False
+    os.makedirs(ICONS_DST, 0o700, exist_ok=True)
+    for line in text.split(b"\n"):
+        if line.startswith(b"packageName: "):
+            pkg = line[13:].decode("ascii", "replace")
+            if PKG.match(pkg):
+                png = sudo_cat(f"{EXPORT_SRC}/{pkg}.png", 512 * 1024)
+                if png:
+                    with open(os.path.join(ICONS_DST, pkg + ".png"), "wb") as f:
+                        f.write(png)
+    sys.stdout.buffer.write(text)
+    return True
+
+
 def app_list():
+    if export_list():
+        return
     r = Reader(call(3))
     if r.i32() != 0:
         sys.exit("getAppsInfo failed")
