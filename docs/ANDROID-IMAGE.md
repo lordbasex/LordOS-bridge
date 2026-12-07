@@ -188,9 +188,16 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
 ```
 
 - **Limits.** Every heavy step runs in a transient systemd user scope (`CPUQuota=1200%`, `MemoryHigh=56G`,
-  `MemoryMax=64G`, `IOWeight=20`, nice 19, ionice idle) with `-j12`. A guard freezes the scope
-  (`systemctl --user freeze`) while the 1-minute load is above 16 or available RAM is below 24 GB, and thaws it
-  under load 12. All of these are env variables (see the script header).
+  `MemoryMax=64G`, `IOWeight=20`, nice 19, ionice idle) with `-j12`, pinned with `taskset` to CPUs 0-5,10-15.
+  On the i9-10900, CPU n and n+10 share a core, so cores 6-9 stay entirely free for the person. A quota alone
+  is not enough: soong (Go) and the JVM start one thread per host CPU, and the throttled threads pile up. A guard
+  freezes the scope (`systemctl --user freeze`) when CPU pressure (PSI `cpu some avg60`) stays above 20 % for
+  60 s, and thaws it under 10 %. It also freezes at once when available RAM is below 24 GB. These are env
+  variables (`GUARD_METRIC`, `PSI_MAX`, `PSI_RESUME`, `MIN_AVAIL_GB`, `CPUSET`; see the script header).
+  `GUARD_METRIC=loadavg` switches back to the kernel's 1-minute load (above 16 freezes, under 12 thaws). The
+  load average was the first rule, and it was dropped with the maintainer's OK (2026-12-07) because it also
+  counts tasks waiting on disk. Soong's scan of the tree on the build HDD put about 200 threads in D state and
+  the load at 73 while CPU pressure was 0.4 %, so that rule kept freezing a build that took no CPU from anyone.
 - **Logs and record.** Each step writes `$BUILD_ROOT/logs/<time>-<step>.log` with a timestamp on every line and a
   `state/<base>/<step>.done` marker. The build record next to the images lists the recipe commit, the pinned
   manifest's and patches' hashes, the fingerprint and security patch, host, limits, tool and package versions,

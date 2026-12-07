@@ -24,9 +24,10 @@
 #   JOBS [12] SYNC_JOBS [8]                       parallel build / network jobs
 #   CPUSET [0-5,10-15]                            CPUs the heavy steps are pinned to (taskset)
 #   CPU_QUOTA [1200%] MEM_HIGH [56G] MEM_MAX [64G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
-#   MAX_LOAD [16] MIN_AVAIL_GB [24] RESUME_LOAD [12]   guard: freeze the scope while the 1-min load is above
-#                                                    MAX_LOAD for 60 s or available RAM is under MIN_AVAIL_GB;
-#                                                    thaw below RESUME_LOAD
+#   GUARD_METRIC [psi] PSI_MAX [20] PSI_RESUME [10] MIN_AVAIL_GB [24]   guard: freeze the scope while CPU pressure
+#                                                    (PSI cpu some avg60, %) stays above PSI_MAX for 60 s or available
+#                                                    RAM is under MIN_AVAIL_GB; thaw below PSI_RESUME
+#   MAX_LOAD [16] RESUME_LOAD [12]                with GUARD_METRIC=loadavg: the same on the kernel's 1-min load
 #   TEST_VM [lbr-droid] TEST_UID [1000]           test-boot target (ssh host with passwordless sudo, lord-droid installed)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -102,21 +103,37 @@ scoped() {
     kill "$g" 2>/dev/null; wait "$g" 2>/dev/null || true
     return $rc
 }
+# What the guard measures (GUARD_METRIC):
+#   psi (default)  CPU pressure: /proc/pressure/cpu "some avg60", the share of the last minute in which some
+#                  runnable task waited for a CPU. Freeze above PSI_MAX % for 60 s, thaw below PSI_RESUME %.
+#   loadavg        the kernel's 1-min load average against MAX_LOAD / RESUME_LOAD.
+# The load average also counts tasks waiting on disk (D state). Soong's scan of the tree on the build disk (an
+# HDD here; the person's system is on NVMe) put ~200 threads in D state and the load at 73 while CPU pressure
+# was 0.4 %, so the load rule froze a build that took no CPU from anyone. Approved by the maintainer 2026-12-07:
+# real CPU pressure plus available RAM. Low RAM (< MIN_AVAIL_GB) freezes at once with either metric.
+GUARD_METRIC=${GUARD_METRIC:-psi}
+PSI_MAX=${PSI_MAX:-20}
+PSI_RESUME=${PSI_RESUME:-10}
+guard_value() {
+    if [ "$GUARD_METRIC" = loadavg ]; then cut -d' ' -f1 /proc/loadavg
+    else sed -n 's/^some avg10=[0-9.]* avg60=\([0-9.]*\).*/\1/p' /proc/pressure/cpu; fi
+}
 guard() {
-    local unit=$1.scope frozen=0 high=0 load avail sp=
+    local unit=$1.scope frozen=0 high=0 v avail sp= hi lo
+    if [ "$GUARD_METRIC" = loadavg ]; then hi=$MAX_LOAD lo=$RESUME_LOAD; else hi=$PSI_MAX lo=$PSI_RESUME; fi
     # The sleep must die with the guard: it holds the step's log pipe open otherwise.
     # A scope must never be left frozen when the guard goes (frozen units can't even be stopped).
     trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; [ $frozen -eq 1 ] && systemctl --user thaw "$unit" 2>/dev/null; exit 0' TERM
     while sleep 30 & sp=$!; wait "$sp"; do
         systemctl --user is-active -q "$unit" 2>/dev/null || { [ $frozen -eq 0 ] && continue; }
-        load=$(cut -d' ' -f1 /proc/loadavg)
+        v=$(guard_value)
         avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
         # "stays" above the limit: two samples in a row (60 s); low RAM freezes at once
-        if awk -v l="$load" -v m="$MAX_LOAD" 'BEGIN{exit !(l>m)}'; then high=$((high + 1)); else high=0; fi
+        if awk -v l="$v" -v m="$hi" 'BEGIN{exit !(l>m)}'; then high=$((high + 1)); else high=0; fi
         if [ $frozen -eq 0 ] && { [ $high -ge 2 ] || [ "$avail" -lt "$MIN_AVAIL_GB" ]; }; then
-            systemctl --user freeze "$unit" 2>/dev/null && frozen=1 && echo "guard: FROZE $unit (load $load, ${avail} GB available)"
-        elif [ $frozen -eq 1 ] && awk -v l="$load" -v m="$RESUME_LOAD" 'BEGIN{exit !(l<m)}' && [ "$avail" -ge "$MIN_AVAIL_GB" ]; then
-            systemctl --user thaw "$unit" 2>/dev/null; frozen=0; echo "guard: thawed $unit (load $load, ${avail} GB available)"
+            systemctl --user freeze "$unit" 2>/dev/null && frozen=1 && echo "guard: FROZE $unit ($GUARD_METRIC $v, loadavg $(cut -d' ' -f1 /proc/loadavg), ${avail} GB available)"
+        elif [ $frozen -eq 1 ] && awk -v l="$v" -v m="$lo" 'BEGIN{exit !(l<m)}' && [ "$avail" -ge "$MIN_AVAIL_GB" ]; then
+            systemctl --user thaw "$unit" 2>/dev/null; frozen=0; high=0; echo "guard: thawed $unit ($GUARD_METRIC $v, ${avail} GB available)"
         fi
     done
 }
@@ -220,7 +237,7 @@ record() {
         echo "build fingerprint: $(grep -h '^ro.system.build.fingerprint=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
         echo "security patch: $(grep -h '^ro.build.version.security_patch=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
         echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"
-        echo "limits: CPUs $CPUSET, CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard load>$MAX_LOAD / avail<${MIN_AVAIL_GB}G"
+        echo "limits: CPUs $CPUSET, CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard $GUARD_METRIC (psi>$PSI_MAX% / load>$MAX_LOAD) or avail<${MIN_AVAIL_GB}G"
         echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
         echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
         echo "durations (min):"
