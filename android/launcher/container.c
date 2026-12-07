@@ -1,0 +1,679 @@
+/* container.c — `lord-droid run <uid>`: the supervisor. Runs as root inside the transient service
+ * lordos-android-<uid>.service (memory, pids and device limits from systemd; cgroup delegated to us), builds the
+ * container, waits for it, and tears it down.
+ *
+ *   P (this process, host root)          C (container init; pid 1 of its pid namespace)
+ *   clone(USER|NS|PID|IPC|UTS|NET) --->  waits on `go`
+ *   uid_map/gid_map: 0 -> base, 1 Mi ids
+ *   C into <service>/android (delegated)
+ *   go #1  -------------------------->   mounts / private, says `ready`
+ *   H = fork: images loop-mounted read-only with the new mount API, idmapped through C's user namespace;
+ *       private /dev tmpfs (owned by the host's initial namespace, so its nodes work) with only the nodes Android
+ *       needs; /run tmpfs with the Wayland socket; /data; waydroid.prop. setns(C's mount ns) and move_mount.
+ *   pasta into C's network namespace (own cgroup lordos-net-android.scope: the firewall row lordos:android)
+ *   go #2  -------------------------->   cgroup ns, proc/sys/cgroup2, setresuid(0) = host `base`, pivot_root,
+ *                                        bounding set without module/rawio/boot/time/mac/syslog, seccomp,
+ *                                        exec /init (Android's init; without CAP_SYS_BOOT it runs in container
+ *                                        mode: SIGTERM shuts Android down)
+ *   reads /dev/kmsg (a FIFO) into the journal; watches for Android's launcher; SIGTERM -> C, then SIGKILL. */
+#include "droid.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <linux/loop.h>
+#include <poll.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/sysmacros.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static void logf_(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("lord-droid: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}
+#define FAIL(...) do { logf_(__VA_ARGS__); goto fail; } while (0)
+
+static int write_file(const char *path, const char *s) {
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t w = write(fd, s, strlen(s));
+    close(fd);
+    return w == (ssize_t)strlen(s) ? 0 : -1;
+}
+static double now_s(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + t.tv_nsec / 1e9;
+}
+
+/* ---- cgroup: <service>/{supervisor,android,lordos-net-android.scope} ---- */
+static char cg_svc[600];
+static int cgroup_setup(uid_t base) {
+    FILE *f = fopen("/proc/self/cgroup", "re");
+    char line[512] = "";
+    if (!f) return -1;
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, "0::", 3)) break;
+    fclose(f);
+    line[strcspn(line, "\n")] = 0;
+    if (strncmp(line, "0::/", 4) || strstr(line, "..")) return -1;
+    snprintf(cg_svc, sizeof cg_svc, "/sys/fs/cgroup%s", line + 3);
+    if (!strstr(cg_svc, "/lordos-android-")) { logf_("not inside lordos-android-<uid>.service (%s)", cg_svc); return -1; }
+    char p[700];
+    snprintf(p, sizeof p, "%s/supervisor", cg_svc);
+    if (mkdir(p, 0755) && errno != EEXIST) return -1;
+    snprintf(p, sizeof p, "%s/supervisor/cgroup.procs", cg_svc);
+    if (write_file(p, "0")) return -1;
+    snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
+    if (write_file(p, "+memory +pids")) logf_("could not enable memory/pids controllers: %s", strerror(errno));
+    static const char *const sub[] = { "android", "lordos-net-android.scope" };
+    for (int i = 0; i < 2; i++) {
+        snprintf(p, sizeof p, "%s/%s", cg_svc, sub[i]);
+        if (mkdir(p, 0755) && errno != EEXIST) return -1;
+    }
+    /* Delegate android/ to the container's root (cgroup v2 delegation: the directory and its three files) */
+    static const char *const del[] = { "", "/cgroup.procs", "/cgroup.threads", "/cgroup.subtree_control" };
+    for (int i = 0; i < 4; i++) {
+        snprintf(p, sizeof p, "%s/android%s", cg_svc, del[i]);
+        if (chown(p, base, base)) return -1;
+    }
+    return 0;
+}
+static int cgroup_put(const char *sub, pid_t pid) {
+    char p[700], v[32];
+    snprintf(p, sizeof p, "%s/%s/cgroup.procs", cg_svc, sub);
+    snprintf(v, sizeof v, "%d", (int)pid);
+    return write_file(p, v);
+}
+static long cgroup_read(const char *sub, const char *file) {
+    char p[700], v[64] = "";
+    snprintf(p, sizeof p, "%s/%s/%s", cg_svc, sub, file);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t r = read(fd, v, sizeof v - 1);
+    close(fd);
+    return r > 0 ? atol(v) : -1;
+}
+
+/* ---- H: the mounts ---- */
+static int loop_mount(const char *img, int userns) {
+    int imgfd = open(img, O_RDONLY | O_CLOEXEC), ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC), lfd = -1;
+    char dev[32];
+    if (imgfd < 0 || ctl < 0) { logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno)); return -1; }
+    for (int tries = 0; tries < 8 && lfd < 0; tries++) {
+        int n = ioctl(ctl, LOOP_CTL_GET_FREE);
+        if (n < 0) break;
+        snprintf(dev, sizeof dev, "/dev/loop%d", n);
+        lfd = open(dev, O_RDONLY | O_CLOEXEC);
+        if (lfd < 0) continue;
+        struct loop_config cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.fd = (unsigned)imgfd;
+        cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+        if (ioctl(lfd, LOOP_CONFIGURE, &cfg) == 0) break;
+        close(lfd);
+        lfd = -1;
+    }
+    close(ctl);
+    close(imgfd);
+    if (lfd < 0) { logf_("no free loop device"); return -1; }
+    int fs = fsopen("ext4", FSOPEN_CLOEXEC), m = -1;
+    if (fs < 0 || fsconfig(fs, FSCONFIG_SET_STRING, "source", dev, 0) ||
+        fsconfig(fs, FSCONFIG_SET_FLAG, "ro", NULL, 0) || fsconfig(fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) ||
+        (m = fsmount(fs, FSMOUNT_CLOEXEC, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NODEV)) < 0) {
+        logf_("mount %s (%s): %s", img, dev, strerror(errno));
+        close(lfd);
+        return -1;
+    }
+    close(fs);
+    close(lfd);                         /* autoclear: the loop device goes with the last mount */
+    struct mount_attr a = { .attr_set = MOUNT_ATTR_IDMAP, .userns_fd = (unsigned)userns };
+    if (mount_setattr(m, "", AT_EMPTY_PATH, &a, sizeof a)) { logf_("idmap %s: %s", img, strerror(errno)); close(m); return -1; }
+    return m;
+}
+static int tmpfs_mount(uid_t uid, const char *extra) {
+    int fs = fsopen("tmpfs", FSOPEN_CLOEXEC), m = -1;
+    char v[32];
+    snprintf(v, sizeof v, "%u", (unsigned)uid);
+    if (fs < 0 || fsconfig(fs, FSCONFIG_SET_STRING, "mode", "0755", 0) || fsconfig(fs, FSCONFIG_SET_STRING, "uid", v, 0) ||
+        fsconfig(fs, FSCONFIG_SET_STRING, "gid", v, 0) || fsconfig(fs, FSCONFIG_SET_STRING, "size", extra, 0) ||
+        fsconfig(fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) ||
+        (m = fsmount(fs, FSMOUNT_CLOEXEC, MOUNT_ATTR_NOSUID | MOUNT_ATTR_NOEXEC)) < 0)
+        logf_("tmpfs: %s", strerror(errno));
+    if (fs >= 0) close(fs);
+    return m;
+}
+static int node(int dir, const char *name, mode_t mode, dev_t dev, uid_t owner) {
+    if (mknodat(dir, name, mode, dev) || fchownat(dir, name, owner, owner, AT_SYMLINK_NOFOLLOW) ||
+        fchmodat(dir, name, mode & 07777, 0)) {
+        logf_("node %s: %s", name, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+static int host_rdev(const char *path, dev_t *d) {
+    struct stat st;
+    if (stat(path, &st) || !S_ISCHR(st.st_mode)) return -1;
+    *d = st.st_rdev;
+    return 0;
+}
+static int attach(int m, const char *root, const char *rel) {
+    char p[512];
+    snprintf(p, sizeof p, "%s%s", root, rel);
+    if (move_mount(m, "", AT_FDCWD, p, MOVE_MOUNT_F_EMPTY_PATH)) { logf_("attach %s: %s", p, strerror(errno)); return -1; }
+    close(m);
+    return 0;
+}
+static int bind_tree(const char *path) {
+    int m = (int)open_tree(AT_FDCWD, path, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+    if (m < 0) logf_("open_tree %s: %s", path, strerror(errno));
+    return m;
+}
+
+/* A copy of one of the image's init files, edited line by line, bound over the original. The image is data:
+ * size-capped read, no links followed, only whole lines dropped or replaced. */
+typedef const char *(*LineEdit)(const char *line, size_t len);
+static int patch_rc(int sys, const char *rel, const char *run, const char *name, LineEdit edit) {
+    char in[16384], out[17408], p[300];
+    int fd = openat(sys, rel, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) { logf_("%s: %s", rel, strerror(errno)); return -1; }
+    ssize_t n = read(fd, in, sizeof in - 1);
+    close(fd);
+    if (n <= 0 || n == (ssize_t)sizeof in - 1) { logf_("%s: unexpected size", rel); return -1; }
+    in[n] = 0;
+    size_t o = 0;
+    for (char *l = in, *e; *l; l = e) {
+        e = strchr(l, '\n');
+        e = e ? e + 1 : l + strlen(l);
+        const char *r = edit(l, (size_t)(e - l));
+        size_t rl = r ? strlen(r) : (size_t)(e - l);
+        if (o + rl >= sizeof out) return -1;
+        memcpy(out + o, r ? r : l, rl);
+        o += rl;
+    }
+    snprintf(p, sizeof p, "%s/%s", run, name);
+    fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (fd < 0 || write(fd, out, o) != (ssize_t)o) { logf_("%s: %s", p, strerror(errno)); if (fd >= 0) close(fd); return -1; }
+    close(fd);
+    return 0;
+}
+static int starts(const char *l, const char *w) {
+    while (*l == ' ' || *l == '\t') l++;
+    return !strncmp(l, w, strlen(w));
+}
+/* ueventd asks for a 16 MiB netlink buffer; past net.core.rmem_max that needs SO_RCVBUFFORCE, which a user
+ * namespace can't have, and ueventd exits (a critical service: Android reboots). Ask for 128 KiB. */
+static const char *edit_ueventd(const char *l, size_t n) {
+    (void)n;
+    return starts(l, "uevent_socket_rcvbuf_size") ? "uevent_socket_rcvbuf_size 128K\n" : NULL;
+}
+/* bpfloader needs bpf(2) with CAP_SYS_ADMIN in the host's namespace, which the container never has, and is
+ * marked reboot_on_failure. Without it netd waits for bpf.progs_loaded; set it so the boot goes on (no per-app
+ * traffic accounting or BPF firewall inside Android; LordOS's firewall is outside anyway). */
+static const char *edit_bpfloader(const char *l, size_t n) {
+    (void)n;
+    if (starts(l, "reboot_on_failure")) return "";
+    if (starts(l, "exec_start bpfloader")) return "    exec_start bpfloader\n    setprop bpf.progs_loaded 1\n";
+    if (starts(l, "write /proc/sys/kernel/unprivileged_bpf_disabled")) return "";
+    return NULL;
+}
+
+static int build_mounts(const DroidCfg *c, int userns, int mntns) {
+    char img[300], p[300];
+    snprintf(img, sizeof img, "%s/system.img", c->images);
+    int sys = loop_mount(img, userns);
+    snprintf(img, sizeof img, "%s/vendor.img", c->images);
+    int ven = loop_mount(img, userns);
+    if (sys < 0 || ven < 0) return -1;
+
+    /* /dev: only what Android needs. The binder nodes are new inodes with the host's device numbers, owned by
+     * the container; the host's own /dev/binder* stay root 0600. The cgroup device filter allows only these. */
+    int dev = tmpfs_mount(c->base, "8m");
+    if (dev < 0) return -1;
+    static const struct { const char *n; unsigned ma, mi; } std[] = {
+        { "null", 1, 3 }, { "zero", 1, 5 }, { "full", 1, 7 }, { "random", 1, 8 }, { "urandom", 1, 9 },
+        { "tty", 5, 0 }, { "fuse", 10, 229 },
+    };
+    for (size_t i = 0; i < sizeof std / sizeof std[0]; i++)
+        if (node(dev, std[i].n, S_IFCHR | 0666, makedev(std[i].ma, std[i].mi), c->base)) return -1;
+    static const char *const binders[] = { "binder", "hwbinder", "vndbinder" };
+    for (int i = 0; i < 3; i++) {
+        dev_t d;
+        snprintf(p, sizeof p, "/dev/%s", binders[i]);
+        if (host_rdev(p, &d)) { logf_("%s missing: load binder_linux with devices=binder,hwbinder,vndbinder", p); return -1; }
+        if (node(dev, binders[i], S_IFCHR | 0666, d, c->base)) return -1;
+    }
+    if (node(dev, "kmsg", S_IFIFO | 0622, 0, c->base)) return -1;      /* Android's kernel log -> our journal */
+    if (c->gpu) {
+        dev_t d;
+        if (host_rdev("/dev/dri/renderD128", &d) == 0) {
+            if (mkdirat(dev, "dri", 0755) || fchownat(dev, "dri", c->base, c->base, 0) ||
+                node(dev, "dri/renderD128", S_IFCHR | 0666, d, c->base)) return -1;
+        } else logf_("no render node: software rendering");
+    }
+    if (symlinkat("pts/ptmx", dev, "ptmx") || mkdirat(dev, "pts", 0755)) return -1;
+
+    /* /run: the Wayland socket lord-server listens on for Android (wp_security_context), at /run/xdg/wayland-0 */
+    int run = tmpfs_mount(c->base, "4m");
+    if (run < 0) return -1;
+    if (mkdirat(run, "xdg", 0700) || fchownat(run, "xdg", c->base + DROID_HOST_AID, c->base + DROID_HOST_AID, 0))
+        return -1;
+    int t = openat(run, "xdg/wayland-0", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    if (t < 0) return -1;
+    close(t);
+
+    /* ueventd asks for a 16 MiB netlink buffer; past net.core.rmem_max it needs SO_RCVBUFFORCE, which a user
+     * namespace can't have, and then it exits (a critical service: Android reboots). A copy of the image's
+     * ueventd.rc asking for 128 KiB is bound over it. */
+    if (patch_rc(sys, "system/etc/ueventd.rc", c->run, "ueventd.rc", edit_ueventd) ||
+        patch_rc(sys, "system/etc/init/bpfloader.rc", c->run, "bpfloader.rc", edit_bpfloader))
+        return -1;
+    int data = bind_tree(c->data);
+    snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
+    int prop = bind_tree(p);
+    snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
+    int wl = access(p, F_OK) == 0 ? bind_tree(p) : -2;
+    if (data < 0 || prop < 0 || wl == -1) return -1;
+
+    snprintf(p, sizeof p, "%s/ueventd.rc", c->run);
+    int uev = bind_tree(p);
+    snprintf(p, sizeof p, "%s/bpfloader.rc", c->run);
+    int bpf = bind_tree(p);
+    if (uev < 0 || bpf < 0) return -1;
+    if (setns(mntns, CLONE_NEWNS)) { logf_("setns mnt: %s", strerror(errno)); return -1; }
+    if (attach(sys, c->root, "") || attach(ven, c->root, "/vendor") || attach(dev, c->root, "/dev") ||
+        attach(run, c->root, "/run") || attach(data, c->root, "/data") ||
+        attach(prop, c->root, "/vendor/waydroid.prop") || attach(uev, c->root, "/system/etc/ueventd.rc") ||
+        attach(bpf, c->root, "/system/etc/init/bpfloader.rc") || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")))
+        return -1;
+    return 0;
+}
+
+/* ---- C: inside ---- */
+static int go_rd = -1, ready_wr = -1;
+static void wait_go(void) {
+    char b;
+    while (read(go_rd, &b, 1) < 0 && errno == EINTR) {}
+    if (b != 'g') _exit(120);
+}
+static int pivot(const char *root) {
+    if (chdir(root) || syscall(SYS_pivot_root, ".", ".") || umount2(".", MNT_DETACH) || chdir("/")) return -1;
+    return 0;
+}
+static void cfail(int code, const char *what) {
+    fprintf(stderr, "lord-droid: container: %s: %s\n", what, strerror(errno));
+    _exit(code);
+}
+static void child(const DroidCfg *c) {
+    char p[300];
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    wait_go();
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) cfail(121, "make / private");
+    if (write(ready_wr, "r", 1) != 1) _exit(122);
+    wait_go();
+    if (unshare(CLONE_NEWCGROUP)) cfail(123, "cgroup namespace");
+    if (setresgid(0, 0, 0) || setgroups(0, NULL) || setresuid(0, 0, 0)) cfail(124, "become root of the namespace");
+    sethostname("lordos-android", 14);
+    snprintf(p, sizeof p, "%s/proc", c->root);
+    if (mount("proc", p, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "hidepid=2,gid=3009")) cfail(125, "mount proc");
+    snprintf(p, sizeof p, "%s/sys", c->root);
+    if (mount("sysfs", p, "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL)) cfail(126, "mount sysfs");
+    if (pivot(c->root)) cfail(128, "pivot_root");
+    /* What Android's first-stage init would do. It can't run here: it mknods /dev/kmsg, /dev/random and the
+     * rest and chmods /proc/cmdline, which a user namespace refuses, and treats each failure as fatal. So the
+     * launcher prepares the same tree and starts init's second stage directly. */
+    if (mount("devpts", "/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "newinstance,ptmxmode=0666,mode=0620,gid=5"))
+        cfail(133, "mount devpts");
+    if (mkdir("/dev/socket", 0755) || mkdir("/dev/dm-user", 0755)) cfail(134, "/dev/socket");
+    if (mount("tmpfs", "/mnt", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV, "mode=0755,uid=0,gid=1000") ||
+        mkdir("/mnt/vendor", 0755) || mkdir("/mnt/product", 0755))
+        cfail(135, "mount /mnt");
+    if (mount("tmpfs", "/debug_ramdisk", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV, "mode=0755,uid=0,gid=0") ||
+        mount("tmpfs", "/second_stage_resources", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV, "mode=0755,uid=0,gid=0"))
+        cfail(136, "mount ramdisk dirs");
+    gid_t readproc = 3009;                  /* AID_READPROC, as first stage gives init */
+    if (setgroups(1, &readproc)) cfail(137, "groups");
+    /* Inside a user namespace every capability is checked against that namespace, never the host's; the ones
+     * that would matter on the host are module loading, raw I/O, the clock, syslog, and the seccomp filter refuses
+     * those calls anyway. Zygote gives system_server SYS_MODULE and SYS_TIME and logd asks for SYSLOG, and a capset
+     * outside the bounding set is fatal to them, so those stay. Without SYS_BOOT, Android's init knows it runs in a
+     * container: SIGTERM shuts Android down cleanly. */
+    static const int drop[] = { 17 /* SYS_RAWIO */, 22 /* SYS_BOOT */, 32 /* MAC_OVERRIDE */, 33 /* MAC_ADMIN */ };
+    for (size_t i = 0; i < sizeof drop / sizeof drop[0]; i++)
+        if (prctl(PR_CAPBSET_DROP, drop[i], 0, 0, 0)) cfail(129, "capability bounding set");
+    int nul = open("/dev/null", O_RDWR);
+    if (nul < 0) cfail(130, "/dev/null");
+    dup2(nul, 0); dup2(nul, 1); dup2(nul, 2);
+    for (int fd = 3; fd < 1024; fd++) close(fd);
+    if (droid_seccomp_install()) _exit(131);
+    struct timespec bt;
+    clock_gettime(CLOCK_BOOTTIME, &bt);
+    char started[48];
+    snprintf(started, sizeof started, "INIT_STARTED_AT=%lld", (long long)bt.tv_sec * 1000000000LL + bt.tv_nsec);
+    char *const argv[] = { "/system/bin/init", "second_stage", NULL };
+    char *const envp[] = { "PATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:"
+                           "/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin",
+                           started, "INIT_SELINUX_TOOK=0", NULL };
+    execve("/system/bin/init", argv, envp);
+    _exit(132);
+}
+
+/* ---- P: the supervisor ---- */
+static volatile sig_atomic_t stop_req;
+static void on_term(int s) { (void)s; stop_req = 1; }
+
+static int start_wayland(const DroidCfg *c, int *close_wr) {
+    char path[300], disp[300];
+    /* in run/wl (root 0700): the socket itself is 0666, reachable only through the container's bind mount */
+    snprintf(path, sizeof path, "%s/wl", c->run);
+    if ((mkdir(path, 0700) && errno != EEXIST) || chmod(path, 0700)) return -1;
+    snprintf(path, sizeof path, "%s/wl/wayland-0", c->run);
+    snprintf(disp, sizeof disp, "%s/%s", c->runtime, c->wayland);
+    unlink(path);
+    int l = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    if (strlen(path) >= sizeof a.sun_path) return -1;
+    memcpy(a.sun_path, path, strlen(path) + 1);
+    if (l < 0 || bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 16) || chmod(path, 0666)) {
+        logf_("wayland socket: %s", strerror(errno));
+        return -1;
+    }
+    int cp[2];
+    if (pipe2(cp, O_CLOEXEC)) return -1;
+    pid_t h = fork();
+    if (h == 0) {
+        if (setgroups(0, NULL) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid)) _exit(1);
+        /* lord-server offers the security-context manager only to clients it can see are unsandboxed: it opens
+         * /proc/<pid>/root, which needs this process to be dumpable again after the uid change */
+        prctl(PR_SET_DUMPABLE, 1);
+        _exit(droid_wlctx(disp, l, cp[0], "0") ? 1 : 0);
+    }
+    int st = 0;
+    waitpid(h, &st, 0);
+    close(l);
+    close(cp[0]);
+    if (!WIFEXITED(st) || WEXITSTATUS(st)) {
+        logf_("lord-server refused the Android socket (%s); Android will have no display", disp);
+        close(cp[1]);
+        unlink(path);
+        return -1;
+    }
+    *close_wr = cp[1];                  /* lord-server listens until we close this (the supervisor exits) */
+    logf_("Wayland: %s (wp_security_context, engine lordos.android)", path);
+    return 0;
+}
+
+/* pasta runs as `base` (the owner of the container's user namespace, nothing else on the host) in its own
+ * cgroup named like LordOS's other network components, so the firewall sees one row "lordos:android". It reaches
+ * the namespaces through bind mounts of their nsfs files in run/ns (root 0755, files 0444). */
+static int ns_bind(const DroidCfg *c, pid_t pid, const char *ns) {
+    char src[64], dst[300];
+    snprintf(src, sizeof src, "/proc/%d/ns/%s", (int)pid, ns);
+    snprintf(dst, sizeof dst, "%s/ns/%s", c->run, ns);
+    umount2(dst, MNT_DETACH);
+    int fd = open(dst, O_CREAT | O_WRONLY | O_CLOEXEC, 0444);
+    if (fd < 0) return -1;
+    close(fd);
+    return mount(src, dst, NULL, MS_BIND, NULL);
+}
+static void ns_unbind(const DroidCfg *c) {
+    char dst[300];
+    snprintf(dst, sizeof dst, "%s/ns/user", c->run);
+    umount2(dst, MNT_DETACH);
+    snprintf(dst, sizeof dst, "%s/ns/net", c->run);
+    umount2(dst, MNT_DETACH);
+}
+/* Android 13's netd can't attach eth0 to its network without its BPF programs (networkAddInterface -> EINVAL),
+ * so the per-network routing tables stay empty and every socket gets "network unreachable". Until BPF works in
+ * the container, the supervisor adds one rule ahead of Android's (pref 9000, table 999) with an on-link default
+ * route through pasta, which answers ARP for every address. Done from the host side with fixed arguments.
+ * Returns 1 once eth0 has the route. */
+static int net_fixup(pid_t pid) {
+    pid_t k = fork();
+    if (k == 0) {
+        char p[64];
+        snprintf(p, sizeof p, "/proc/%d/ns/net", (int)pid);
+        int fd = open(p, O_RDONLY | O_CLOEXEC);
+        if (fd < 0 || setns(fd, CLONE_NEWNET)) _exit(1);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
+        pid_t a = fork();
+        if (a == 0) { execl("/usr/sbin/ip", "ip", "rule", "add", "pref", "9000", "lookup", "999", (char *)NULL); _exit(127); }
+        waitpid(a, NULL, 0);            /* fails harmlessly when it is already there */
+        execl("/usr/sbin/ip", "ip", "route", "replace", "default", "dev", "eth0", "table", "999", (char *)NULL);
+        _exit(127);
+    }
+    int st = 0;
+    waitpid(k, &st, 0);
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
+    char d[300], u[320], n[320], ids[32];
+    snprintf(d, sizeof d, "%s/ns", c->run);
+    if ((mkdir(d, 0755) && errno != EEXIST) || ns_bind(c, pid, "user") || ns_bind(c, pid, "net")) {
+        logf_("namespaces for pasta: %s", strerror(errno));
+        return -1;
+    }
+    snprintf(u, sizeof u, "%s/user", d);
+    snprintf(n, sizeof n, "%s/net", d);
+    snprintf(ids, sizeof ids, "%u:%u", (unsigned)c->base, (unsigned)c->base);
+    pid_t p = fork();
+    if (p == 0) {
+        cgroup_put("lordos-net-android.scope", 0);
+        int nul = open("/dev/null", O_RDONLY);
+        if (nul >= 0) dup2(nul, 0);
+        /* --dhcp-dns: in pasta mode DHCP carries no DNS servers unless asked (Android reads them only from DHCP) */
+        execl("/usr/bin/pasta", "pasta", "-f", "-q", "--runas", ids, "--config-net", "-I", "eth0", "--ipv4-only",
+              "--dhcp-dns", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--userns", u, "--netns", n, (char *)NULL);
+        _exit(127);
+    }
+    return p;
+}
+
+/* Android's launcher process (Trebuchet is com.android.launcher3) among the container's processes */
+static int launcher_up(ino_t pidns) {
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    int found = 0;
+    while (d && !found && (e = readdir(d))) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        char p[300], cmd[64] = "";
+        struct stat st;
+        snprintf(p, sizeof p, "/proc/%s/ns/pid", e->d_name);
+        if (stat(p, &st) || st.st_ino != pidns) continue;
+        snprintf(p, sizeof p, "/proc/%s/cmdline", e->d_name);
+        int fd = open(p, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        ssize_t r = read(fd, cmd, sizeof cmd - 1);
+        close(fd);
+        if (r > 0 && !strcmp(cmd, "com.android.launcher3")) found = atoi(e->d_name);
+    }
+    if (d) closedir(d);
+    return found;
+}
+
+static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher) {
+    char p[300], tmp[310];
+    snprintf(p, sizeof p, "%s/state", c->run);
+    snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    FILE *f = fopen(tmp, "we");
+    if (!f) return;
+    fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\n", (int)pid, t0, launcher, cg_svc);
+    fclose(f);
+    rename(tmp, p);
+}
+
+int droid_run(DroidCfg *c) {
+    pid_t C = -1, pasta = -1;
+    int go[2] = { -1, -1 }, ready[2] = { -1, -1 }, close_wr = -1, kmsg = -1, userns = -1, mntns = -1;
+    char p[400], map[64];
+    signal(SIGPIPE, SIG_IGN);
+    struct sigaction sa = { .sa_handler = on_term };
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+
+    if (mkdir(DROID_RUNDIR, 0755) && errno != EEXIST) FAIL("%s: %s", DROID_RUNDIR, strerror(errno));
+    if ((mkdir(c->run, 0711) && errno != EEXIST) || chmod(c->run, 0711)) FAIL("%s: %s", c->run, strerror(errno));
+    if (mkdir(c->root, 0755) && errno != EEXIST) FAIL("%s: %s", c->root, strerror(errno));
+    snprintf(p, sizeof p, "%s/%u", DROID_VARDIR, (unsigned)c->uid);
+    if ((mkdir(DROID_VARDIR, 0755) && errno != EEXIST) || (mkdir(p, 0700) && errno != EEXIST))
+        FAIL("%s: %s", p, strerror(errno));
+    if (mkdir(c->data, 0771) && errno != EEXIST) FAIL("%s: %s", c->data, strerror(errno));
+    if (chown(c->data, c->base + DROID_HOST_AID, c->base + DROID_HOST_AID) || chmod(c->data, 0771))
+        FAIL("%s: %s", c->data, strerror(errno));
+    char props[2048];
+    snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
+    int pf = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (pf < 0 || droid_props(props, sizeof props, c) < 0 || write(pf, props, strlen(props)) != (ssize_t)strlen(props))
+        FAIL("%s: %s", p, strerror(errno));
+    close(pf);
+
+    start_wayland(c, &close_wr);
+    if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
+    if (pipe2(go, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) FAIL("pipe");
+
+    double t0 = now_s();
+    /* The user namespace is created with effective uid `base`, so its owner is the container's own range: pasta,
+     * running as `base` on the host, may then join it without any host privilege. */
+    if (setresuid((uid_t)-1, c->base, (uid_t)-1)) FAIL("seteuid: %s", strerror(errno));
+    C = (pid_t)syscall(SYS_clone, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS |
+                       CLONE_NEWNET | SIGCHLD, NULL, NULL, NULL, NULL);
+    int clone_err = errno;
+    if (C != 0 && setresuid((uid_t)-1, 0, (uid_t)-1)) FAIL("seteuid back: %s", strerror(errno));
+    if (C < 0) FAIL("clone: %s", strerror(clone_err));
+    if (C == 0) {
+        close(go[1]); close(ready[0]);
+        go_rd = go[0]; ready_wr = ready[1];
+        child(c);
+    }
+    close(go[0]); close(ready[1]);
+    if (droid_idmap_line(map, sizeof map, c->base) < 0) FAIL("idmap");
+    snprintf(p, sizeof p, "/proc/%d/uid_map", (int)C);
+    if (write_file(p, map)) FAIL("uid_map: %s", strerror(errno));
+    snprintf(p, sizeof p, "/proc/%d/gid_map", (int)C);
+    if (write_file(p, map)) FAIL("gid_map: %s", strerror(errno));
+    if (cgroup_put("android", C)) FAIL("cgroup move: %s", strerror(errno));
+    if (write(go[1], "g", 1) != 1) FAIL("go");
+    char b;
+    if (read(ready[0], &b, 1) != 1) FAIL("container did not get ready");
+
+    snprintf(p, sizeof p, "/proc/%d/ns/user", (int)C);
+    userns = open(p, O_RDONLY | O_CLOEXEC);
+    snprintf(p, sizeof p, "/proc/%d/ns/mnt", (int)C);
+    mntns = open(p, O_RDONLY | O_CLOEXEC);
+    if (userns < 0 || mntns < 0) FAIL("namespaces: %s", strerror(errno));
+    pid_t H = fork();
+    if (H == 0) _exit(build_mounts(c, userns, mntns) ? 1 : 0);
+    int st = 0;
+    waitpid(H, &st, 0);
+    if (!WIFEXITED(st) || WEXITSTATUS(st)) FAIL("mounts failed");
+    close(userns); close(mntns);
+    userns = mntns = -1;
+
+    snprintf(p, sizeof p, "/proc/%d/root%s/dev/kmsg", (int)C, c->root);
+    kmsg = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (kmsg < 0) logf_("kmsg fifo: %s", strerror(errno));
+    if (c->net) pasta = start_pasta(c, C);
+    if (write(go[1], "g", 1) != 1) FAIL("go");
+    double t_setup = now_s() - t0;
+    logf_("container pid %d (host), base uid %u, setup %.2f s", (int)C, (unsigned)c->base, t_setup);
+
+    struct stat nst;
+    snprintf(p, sizeof p, "/proc/%d/ns/pid", (int)C);
+    ino_t pidns = stat(p, &nst) == 0 ? nst.st_ino : 0;
+    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0;
+    int net_ok = -1;
+    write_state(c, C, t0, launcher);
+    char lb[4096];
+    size_t ll = 0;
+    for (;;) {
+        struct pollfd pf2 = { kmsg, POLLIN, 0 };
+        int n = poll(&pf2, kmsg >= 0 ? 1 : 0, 250);
+        if (n > 0 && (pf2.revents & POLLIN)) {
+            ssize_t r = read(kmsg, lb + ll, sizeof lb - 1 - ll);
+            if (r > 0) {
+                ll += (size_t)r;
+                lb[ll] = 0;
+                char *s = lb, *nl;
+                while ((nl = memchr(s, '\n', ll - (size_t)(s - lb)))) {
+                    *nl = 0;
+                    for (char *q = s; *q; q++) if ((unsigned char)*q < 0x20 && *q != '\t') *q = '?';
+                    fprintf(stderr, "[android] %s\n", s);
+                    s = nl + 1;
+                }
+                ll -= (size_t)(s - lb);
+                memmove(lb, s, ll);
+                if (ll == sizeof lb - 1) ll = 0;
+            }
+        }
+        if (n > 0 && (pf2.revents & POLLHUP)) {     /* no writer right now: reopen-free wait */
+            struct timespec ts = { 0, 200000000 };
+            nanosleep(&ts, NULL);
+        }
+        int ws;
+        pid_t w = waitpid(-1, &ws, WNOHANG);
+        if (w == C) {
+            logf_("Android stopped (%s %d)", WIFEXITED(ws) ? "exit" : "signal", WIFEXITED(ws) ? WEXITSTATUS(ws) : WTERMSIG(ws));
+            C = -1;
+            break;
+        }
+        if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
+        double t = now_s();
+        if (launcher < 0 && t >= next_scan && pidns) {
+            next_scan = t + 0.5;
+            int lp = launcher_up(pidns);
+            if (lp) {
+                launcher = t - t0;
+                logf_("launcher (com.android.launcher3, host pid %d) up %.2f s after start; container memory %ld MiB",
+                      lp, launcher, cgroup_read("android", "memory.current") / 1048576);
+                write_state(c, C, t0, launcher);
+            }
+        }
+        if (c->net && t >= next_net) {                /* Android re-provisions eth0: keep the route */
+            next_net = t + 10;
+            int ok = net_fixup(C);
+            if (ok != net_ok) logf_(ok ? "network: default route for Android set (table 999)" : "network: eth0 not ready");
+            net_ok = ok;
+        }
+        if (stop_req && !term_at) {
+            logf_("stopping Android (SIGTERM to init)");
+            kill(C, SIGTERM);
+            term_at = t;
+        }
+        if (term_at && t - term_at > 15) { kill(C, SIGKILL); term_at = t + 1e9; }
+    }
+    if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
+    ns_unbind(c);
+    logf_("peak memory %ld MiB", cgroup_read("android", "memory.peak") / 1048576);
+    snprintf(p, sizeof p, "%s/state", c->run);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
+    unlink(p);
+    if (close_wr >= 0) close(close_wr);
+    return 0;
+fail:
+    if (C > 0) { kill(C, SIGKILL); waitpid(C, NULL, 0); }
+    ns_unbind(c);
+    if (pasta > 0) { kill(pasta, SIGKILL); waitpid(pasta, NULL, 0); }
+    if (close_wr >= 0) close(close_wr);
+    return 1;
+}

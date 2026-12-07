@@ -9,3 +9,7 @@ Stage A1 code (docs/PHASES.md, docs/ANDROID.md):
 - `images.json` — the format of the signed image catalog (name, slot, size, SHA-256, source URL).
 
 Nothing here downloads Google's apps or ARM translation libraries.
+
+Prototype status (2026-12-06): `launcher/` holds a working `lord-droid` (start, stop, status, logs, shell) that boots
+Waydroid's VANILLA images to the home screen in an unprivileged container on a test VM. See docs/ANDROID.md §8.2 and
+docs/proto/droid-howto.md. Build: `make build/lord-droid`; tests: `make test`.

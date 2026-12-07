@@ -153,3 +153,100 @@ A research project after the MVP, measured before it is estimated.
 ## 8. Prototype (stage A0)
 
 Filled in from the test VM run; see below.
+
+### 8.2 Unprivileged container: `lord-droid` (part 2, 2026-12-06)
+
+**Result: yes.** Waydroid's VANILLA LineageOS 20 images boot to the home screen (Trebuchet focused, user 0
+`RUNNING_UNLOCKED`, `sys.boot_completed=1`) in a user-namespace container started by our own launcher, with no LXC,
+no Waydroid Python and no privileged container. Code: `android/launcher/` (C, libc and kernel headers only), tests in
+`tests/droid_test.c`, how to run it in [docs/proto/droid-howto.md](proto/droid-howto.md). Test VM: PROXMOX_HOST VM 148
+`lbr-droid` (4 vCPU, 6 GB, LordOS 0.8.10~ws231, kernel 6.12.117+deb13, headless lord-server 1280x800, no GPU).
+
+How it is built (docs/ANDROID.md §7, as implemented):
+
+- A transient unit `lordos-android-<uid>.service` (systemd-run): `Delegate=yes`, `MemoryMax`, `TasksMax`,
+  `DevicePolicy=closed` with `DeviceAllow` only for the three binder nodes, `/dev/fuse`, ptys, `/dev/net/tun` (pasta)
+  and the loop devices (the launcher's own mounts), `LimitMEMLOCK=1G`, `LimitRTPRIO=10`, `LimitNICE=40` (hard limits
+  Android's init raises to and cannot raise itself). Inside it: `supervisor/`, `android/` (delegated to the
+  container's root) and `lordos-net-android.scope` (pasta; the name the LordOS firewall maps to `lordos:android`).
+- Namespaces user, mount, pid, ipc, uts, net, cgroup. Android uids 0..0xFFFFF map to host uids from 0x40000000 (+1 Mi
+  per person, uid 1000..2023); the user namespace is created with effective uid = that base, so pasta (run as the
+  base uid, nothing else on the host) can join it without host privilege.
+- `system.img` and `vendor.img`: loop devices (`LOOP_CONFIGURE`, read-only, autoclear) mounted with the new mount API
+  (`fsopen`/`fsmount`), read-only, `nodev`, **idmapped** through the container's user namespace (`mount_setattr`), so
+  the images stay byte-for-byte Waydroid's and their root-owned files are root inside, an unprivileged uid outside.
+- `/dev` is a private tmpfs mounted from the host's namespace (so its nodes work) with only null, zero, full, random,
+  urandom, tty, fuse, ptmx→pts and **new inodes** for binder, hwbinder and vndbinder (the host's own nodes stay root
+  0600; no permission change on any host node). `/dev/kmsg` is a FIFO the supervisor reads into the journal.
+- Android's first-stage init cannot run in a user namespace (it `mknod`s `/dev/kmsg` etc. and chmods
+  `/proc/cmdline`, each failure fatal). The launcher prepares the same tree (devpts, `/dev/socket`, `/mnt`,
+  `/debug_ramdisk`, `/second_stage_resources`, proc with `hidepid=2,gid=readproc`, sysfs) and execs
+  `/system/bin/init second_stage`.
+- Bounding set without `SYS_RAWIO`, `SYS_BOOT`, `MAC_ADMIN`, `MAC_OVERRIDE`. Without `SYS_BOOT`, AOSP init runs in
+  its container mode: SIGTERM shuts Android down cleanly (`lord-droid stop` measured clean every time).
+  `SYS_MODULE`, `SYS_TIME` and `SYSLOG` must stay in the bounding set: zygote gives system_server `SYS_MODULE` and
+  `SYS_TIME` and logd asks for `SYSLOG`, and a capset outside the bounding set kills them. In a user namespace they
+  are inert against the host, and the seccomp filter refuses the calls.
+- Seccomp (no `no_new_privs`, so Android's file capabilities keep working; init is root in its namespace): kexec,
+  modules, `open_by_handle_at`, iopl/ioperm, swap, syslog, acct, quotactl, clock setting, vhangup → EPERM;
+  `userfaultfd`, io_uring, perf_event_open, lookup_dcookie, x32 → ENOSYS (ART aborts on EPERM from userfaultfd); any
+  other architecture than x86_64/i386 kills the process. Landlock is not used: Android needs its whole root, and the
+  host's files are not in its mount tree anyway.
+- Two of the image's init files are replaced by edited copies bound over them (see "what breaks").
+- Wayland: lord-server's **wp_security_context_v1** (engine `lordos.android`, app id `android`). The launcher makes the
+  listening socket (root 0700 directory, socket 0666, reachable only through the container's bind mount at
+  `/run/xdg/wayland-0`), and a child running as the person hands it to lord-server over the wire protocol (no
+  libwayland). lord-server shows Android's window ("Waydroid", 1280x800) and treats it as a sandboxed client.
+- Network: pasta (`--config-net -I eth0 --dhcp-dns`, IPv4, no port forwards) as the container's base uid. Android's
+  DHCP client gets the address, gateway and DNS; `ping f-droid.org` works from inside Android.
+
+Measured on the VM (4 vCPU, software rendering, `prototype/android/measure.sh`):
+
+| | launcher process up | `sys.boot_completed` | home focused |
+|---|---|---|---|
+| first successful boot (`/data` left by earlier failed attempts) | 55 s | — | — |
+| cold page cache | 38 s | 71 s | 73 s |
+| warm, run 2 | 26 s | 57 s | 58 s |
+| warm, run 3 | 29 s | 53 s | 53 s |
+
+The supervisor's own measurement over five later boots, without the script's polling: 22.6–49.4 s to the launcher
+process (the VM shares a busy Proxmox host). Container
+setup (namespaces, mounts, Wayland socket) takes 0.02–0.14 s. Memory 60 s after boot: 1277 MiB in the cgroup
+(599 MiB anonymous, 554 MiB page cache of the images), peak 1366 MiB, ~1040 tasks; Android reports 3.9 GB total RAM
+(it sees the VM's memory, not the cgroup limit). Idle CPU after boot: under 1 % of one core.
+
+What breaks, and what was done about it:
+
+| Problem | Cause | Now | Proper fix |
+|---|---|---|---|
+| First-stage init aborts | mknod/chmod refused in a user namespace | launcher prepares the tree, starts `second_stage` | keep (documented AOSP behaviour) |
+| ueventd exits 4×, Android reboots | asks for a 16 MiB netlink buffer; past `rmem_max` needs `SO_RCVBUFFORCE` (CAP_NET_ADMIN on the host) | edited `ueventd.rc` (128K) bound over the image's | keep, or raise `net.core.rmem_max` (global sysctl; not proposed) |
+| bpfloader fails, `reboot_on_failure` | `bpf(2)` needs CAP_SYS_ADMIN/CAP_BPF in the host's namespace | edited `bpfloader.rc`: no reboot, `setprop bpf.progs_loaded 1` | see "Open: BPF" |
+| netd can't add eth0 to its network (`networkAddInterface` EINVAL), no routes | Android 13's netd needs its BPF maps | the supervisor adds `ip rule pref 9000 lookup 999` + an on-link default route via pasta inside the container's netns (re-applied every 10 s) | see "Open: BPF" |
+| no DNS | pasta sends DNS in DHCP only with `--dhcp-dns` | `--dhcp-dns` | keep |
+| `ip6tables-restore: unable to initialize table` | ip6 tables modules not loaded; a user namespace can't load modules | `modprobe` by hand | admin.c, fixed module list (X1) |
+| `cannot find interface dummy0` | `dummy` module | `modprobe dummy` | same |
+| zygote → system_server abort | seccomp returned EPERM for `userfaultfd` | ENOSYS | keep |
+| logd, zygote capset failures | bounding set dropped SYSLOG / SYS_MODULE / SYS_TIME | kept in the bounding set | keep |
+| oom_score_adj -1000, ioprio, task profiles, cgroup v1 controllers, perf_event_open, wake alarms | need host privileges | logged, harmless | — |
+| no audio, camera, sensors, clipboard bridge | no PipeWire socket passed, no host-side services | — | A1/A3 |
+
+**Open: BPF.** Android 13's network stack (netd, ConnectivityService traffic accounting, the per-app firewall,
+clatd) uses BPF programs that only a process with CAP_BPF/CAP_SYS_ADMIN in the host's namespace can load. Waydroid
+works because its container is privileged. Options, none taken yet: (a) a closed root action that loads the image's
+BPF objects into a bpffs bound into the container (untrusted ELF parsed by our own loader; the verifier becomes the
+boundary; needs review); (b) BPF tokens (kernel 6.9+, Debian's 6.12 has them) — but Android's loader does not pass
+tokens, so it would need a patched image; (c) keep the route rule above (apps get the network, but Android has no
+per-app traffic stats or per-app network blocking; the LordOS firewall still sees one row for all of Android). For
+the MVP (c) is enough; (a) or our own LineageOS build is the long-term answer.
+
+Privileged steps the prototype needs (each becomes a closed `admin.c` action, docs/PHASES.md A1):
+
+1. `modprobe binder_linux devices=binder,hwbinder,vndbinder` (X1).
+2. `modprobe ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy` (fixed list; joins X1). The VM already
+   had the IPv4 `iptable_*` and `xt_*` modules from the LordOS firewall.
+3. `lord-droid start/stop <uid>` as root (X3): the unit above; `lord-droid run` does, as root: the loop devices and
+   idmapped mounts, the private `/dev` nodes, `/var/lib/lordos/android/<uid>/data` (owned by the mapped `system`
+   uid), the uid/gid maps, cgroup delegation, the nsfs bind mounts for pasta, the route rule in the container's
+   netns. Nothing else on the host changes.
+4. Images root-owned in `/var/lib/lordos/android/images` (X2).

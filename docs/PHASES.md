@@ -32,7 +32,8 @@ exact list of LordOS hooks. Runs only on a throwaway PROXMOX_HOST test VM with L
 from its official repository is acceptable there only to measure. Only F-Droid is installed; GApps, libhoudini and
 libndk are not downloaded.
 
-Part 2 (still open): boot Waydroid's images in an **unprivileged** user-namespace container (`lxc.idmap` to a subuid
+Part 2 (**done 2026-12-06, yes**: `lord-droid` boots the images to the home screen in a user-namespace container,
+docs/ANDROID.md §8.2; open item: Android's BPF-based network stack): boot Waydroid's images in an **unprivileged** user-namespace container (`lxc.idmap` to a subuid
 range, only binder and render nodes bind-mounted, no `chmod 777`, network through `pasta`). If it fails, A1 switches
 to approach A6 (VM) or stops.
 
