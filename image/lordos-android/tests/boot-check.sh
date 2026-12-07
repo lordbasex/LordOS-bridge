@@ -48,6 +48,23 @@ if systemctl is-active -q "lordos-android-$U.service"; then
     if [ -n "$PREV_BIN" ] && [ "${2:-}" = run ]; then shift 2; while [ $# -gt 1 ]; do PREV_FLAGS="$PREV_FLAGS $1"; shift; done
     else PREV_BIN=lord-droid PREV_FLAGS=" --multiwin"; fi
 fi
+# Android's own mounts under /data (e.g. /data/data on /data/user/0) can propagate back to the host's mount
+# namespace (lord-droid issue, reported); they make the test /data impossible to remove. Lazily unmount what is
+# left under a TEST data directory, deepest first, and only there (never under Waydroid's saved /data).
+unleak() {
+    findmnt -rn -o TARGET | awk -v p="$1/" 'index($0, p) == 1' | sort -r | while read -r t; do
+        umount -l "$t" && log "unmounted a leaked mount: $t"
+    done
+}
+rm_test_data() {
+    local d
+    for d in "$@"; do
+        [ -e "$d" ] || continue
+        unleak "$d"
+        rm -rf "$d" || { log "FAIL: cannot remove $d"; return 1; }
+    done
+}
+
 restore() {
     [ $KEEP -eq 1 ] && { log "left our TEST image running (--keep)"; coord "left the lordos-android TEST image running (--keep); restore: rerun boot-check.sh without --keep"; return; }
     "$LD" stop "$U" >/dev/null 2>&1 || true
@@ -55,7 +72,9 @@ restore() {
         mv -f "$SAVE/system.img" "$SAVE/vendor.img" "$IMG/" && rmdir "$SAVE"
     fi
     if [ -d "$D/data.waydroid-saved" ]; then
-        rm -rf "$D/data.lordos-image-test"; mv "$D/data" "$D/data.lordos-image-test"; mv "$D/data.waydroid-saved" "$D/data"
+        rm_test_data "$D/data.lordos-image-test"
+        if [ -d "$D/data" ]; then unleak "$D/data"; mv -T "$D/data" "$D/data.lordos-image-test" || rm_test_data "$D/data"; fi
+        mv -T "$D/data.waydroid-saved" "$D/data"
     fi
     if [ $WAS_RUNNING -eq 1 ]; then "$PREV_BIN" start $PREV_FLAGS "$U" >/dev/null 2>&1 || true; fi
     log "restored Waydroid's images and /data$( [ $WAS_RUNNING -eq 1 ] && echo "; Android restarted: $PREV_BIN start$PREV_FLAGS $U")"
@@ -85,9 +104,25 @@ for f in system vendor; do
     as_person cat "$HERE/lordos-android-TEST-$f.img" > "$IMG/$f.img.new"
     chmod 0644 "$IMG/$f.img.new" && mv -f "$IMG/$f.img.new" "$IMG/$f.img"
 done
-if [ -d "$D/data" ] && [ ! -d "$D/data.waydroid-saved" ]; then mv "$D/data" "$D/data.waydroid-saved"; fi
-if [ $WARM -eq 1 ] && [ -d "$D/data.lordos-image-test" ]; then mv "$D/data.lordos-image-test" "$D/data"; else rm -rf "$D/data.lordos-image-test" "$D/data"; fi
+if [ -d "$D/data" ] && [ ! -d "$D/data.waydroid-saved" ]; then mv -T "$D/data" "$D/data.waydroid-saved"; fi
+if [ $WARM -eq 1 ] && [ -d "$D/data.lordos-image-test" ]; then unleak "$D/data.lordos-image-test"; mv -T "$D/data.lordos-image-test" "$D/data"; else rm_test_data "$D/data.lordos-image-test" "$D/data" || exit 1; fi
 log "images: $(sha256sum "$IMG/system.img" | cut -c1-16) system, $(sha256sum "$IMG/vendor.img" | cut -c1-16) vendor; $( [ $WARM -eq 1 ] && echo warm || echo first) boot"
+
+# logcat from inside logd's own namespaces. Until apexd's second stage, Android 16 init's mount namespace has an
+# empty /apex (apexd-bootstrap mounts into /bootstrap-apex, which only the bootstrap namespace sees as /apex), so
+# `lord-droid shell` (nsenter into init) cannot run anything that needs the runtime APEX's linker yet.
+live_logcat() {
+    local cg p
+    cg=$(sed -n 's/^cgroup=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
+    case $cg in /sys/fs/cgroup/*) ;; *) return 1 ;; esac
+    for p in $(find "$cg" -name cgroup.procs -exec cat {} + 2>/dev/null); do
+        if [ "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" = "/system/bin/logd " ]; then
+            nsenter -t "$p" -a /system/bin/logcat -d -b all
+            return
+        fi
+    done
+    return 1
+}
 
 T0=$(date +%s.%N)
 "$LD" start $NATIVE "$U"
@@ -97,8 +132,24 @@ i=0
 while [ $i -lt 300 ]; do
     if [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOT=$(echo "$(date +%s.%N) - $T0" | bc); break; fi
     systemctl is-active -q "lordos-android-$U.service" || break
+    # logd lives only as long as this boot: keep its latest contents (all buffers, crash included), so a
+    # service that makes init reboot (critical process, apexd) still leaves its abort message
+    if [ $((i % 3)) -eq 0 ] && live_logcat > "$RES/logcat-live.new" 2>> "$RES/logcat-live.err" && [ -s "$RES/logcat-live.new" ]; then
+        mv -f "$RES/logcat-live.new" "$RES/logcat-live.txt"
+    fi
+    # what the container's init sees, from the host side (read-only): its mounts and /apex
+    if [ $i -eq 4 ] || [ $i -eq 10 ]; then
+        IP=$(sed -n 's/^pid=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)   # gone while Android restarts
+        if [ -n "$IP" ]; then
+            { echo "== t=${i}s pid $IP: $(cat "/proc/$IP/cmdline" 2>/dev/null | tr '\0' ' ')"
+              cat "/proc/$IP/mountinfo" 2>&1
+              ls -la "/proc/$IP/root/apex" "/proc/$IP/root/apex/com.android.runtime/bin" 2>&1
+              ls -la "/proc/$IP/root/system/bin/linker64" "/proc/$IP/root/system/bin/sh" 2>&1; } >> "$RES/container-view.txt"
+        fi
+    fi
     sleep 1; i=$((i + 1))
 done
+rm -f "$RES/logcat-live.new"
 if [ -z "$BOOT" ]; then
     log "FAIL boot: sys.boot_completed not set after ${i}s"
     "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
