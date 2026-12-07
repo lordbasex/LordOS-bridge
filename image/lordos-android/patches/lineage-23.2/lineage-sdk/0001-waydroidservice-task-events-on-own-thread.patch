@@ -1,0 +1,129 @@
+diff --git a/lineage/lib/main/java/org/lineageos/platform/internal/WayDroidService.java b/lineage/lib/main/java/org/lineageos/platform/internal/WayDroidService.java
+index e35eb0c..2bfb657 100644
+--- a/lineage/lib/main/java/org/lineageos/platform/internal/WayDroidService.java
++++ b/lineage/lib/main/java/org/lineageos/platform/internal/WayDroidService.java
+@@ -135,6 +135,19 @@ public class WayDroidService extends LineageSystemService {
+     // Listener callbacks run on the main looper; host callbacks are posted there too
+     private final Handler mNotificationHandler = new Handler(Looper.getMainLooper());
+ 
++    /* Task events, the window HAL resync and window-mode work run on a thread of their own, in
++     * order. On system_server's shared BackgroundThread any stuck job held them back (a print
++     * spooler bind that never completes waits there for many seconds after boot), and an app
++     * then got no LordOS window because the hwcomposer never heard of its task. */
++    private final Handler mTaskHandler = newTaskHandler();
++
++    private static Handler newTaskHandler() {
++        android.os.HandlerThread t = new android.os.HandlerThread("WayDroidTasks",
++                android.os.Process.THREAD_PRIORITY_DISPLAY);
++        t.start();
++        return new Handler(t.getLooper());
++    }
++
+     public WayDroidService(Context context) {
+         super(context);
+         mContext = context;
+@@ -710,12 +723,12 @@ public class WayDroidService extends LineageSystemService {
+             ActivityTaskManager.getService().registerTaskStackListener(new TaskStackListener() {
+                 @Override
+                 public void onTaskStackChanged() {
+-                    BackgroundThread.getHandler().post(WayDroidService.this::syncActiveApps);
++                    mTaskHandler.post(WayDroidService.this::syncActiveApps);
+                 }
+ 
+                 @Override
+                 public void onTaskMovedToFront(int taskId) {
+-                    BackgroundThread.getHandler().post(WayDroidService.this::syncActiveApps);
++                    mTaskHandler.post(WayDroidService.this::syncActiveApps);
+                 }
+ 
+                 /* Task lifecycle push to the hwcomposer (IWaydroidWindow@1.3).
+@@ -724,20 +737,20 @@ public class WayDroidService extends LineageSystemService {
+                  * raise/lower signal; taskId is the sole key. */
+                 @Override
+                 public void onTaskCreated(int taskId, ComponentName componentName) {
+-                    BackgroundThread.getHandler().post(
++                    mTaskHandler.post(
+                             () -> pushTaskCreated(taskId, componentName));
+                 }
+ 
+                 @Override
+                 public void onTaskRemovalStarted(
+                         android.app.ActivityManager.RunningTaskInfo taskInfo) {
+-                    BackgroundThread.getHandler().post(
++                    mTaskHandler.post(
+                             () -> pushTaskRemoved(taskInfo.taskId));
+                 }
+ 
+                 @Override
+                 public void onTaskRemoved(int taskId) {
+-                    BackgroundThread.getHandler().post(() -> {
++                    mTaskHandler.post(() -> {
+                         pushTaskRemoved(taskId);
+                         publishTaskList();
+                     });
+@@ -745,7 +758,7 @@ public class WayDroidService extends LineageSystemService {
+ 
+                 @Override
+                 public void onTaskFocusChanged(int taskId, boolean focused) {
+-                    BackgroundThread.getHandler().post(
++                    mTaskHandler.post(
+                             () -> pushTaskFocusChanged(taskId, focused));
+                 }
+             });
+@@ -792,7 +805,7 @@ public class WayDroidService extends LineageSystemService {
+                                 boolean preexisting) {
+                             Log.i(TAG, "Waydroid window HAL up, resyncing task table");
+                             dropWindowHal();
+-                            BackgroundThread.getHandler().post(
++                            mTaskHandler.post(
+                                     WayDroidService.this::resyncTasks);
+                         }
+                     });
+@@ -1020,7 +1033,7 @@ public class WayDroidService extends LineageSystemService {
+     }
+ 
+     /* Re-read the mode and apply it if it flipped. Returns on the caller's thread, so only call
+-     * it from BackgroundThread (applyWindowMode does binder and settings work). */
++     * it from mTaskHandler (applyWindowMode does binder and settings work). */
+     private void refreshWindowMode() {
+         int windowMode = readWindowMode();
+         if (windowMode == mWindowMode)
+@@ -1036,9 +1049,9 @@ public class WayDroidService extends LineageSystemService {
+      * day the callback works. */
+     private void registerWindowModeMonitor() {
+         mWindowMode = readWindowMode();
+-        BackgroundThread.getHandler().post(this::applyWindowMode);
++        mTaskHandler.post(this::applyWindowMode);
+         SystemProperties.addChangeCallback(() ->
+-                BackgroundThread.getHandler().post(this::refreshWindowMode));
++                mTaskHandler.post(this::refreshWindowMode));
+     }
+ 
+     private int mLastForegroundTaskId = -1;
+@@ -1241,7 +1254,7 @@ public class WayDroidService extends LineageSystemService {
+         public void setprop(String prop, String value) {
+             SystemProperties.set(prop, value);
+             if ("waydroid.active_apps".equals(prop))
+-                BackgroundThread.getHandler().post(WayDroidService.this::refreshWindowMode);
++                mTaskHandler.post(WayDroidService.this::refreshWindowMode);
+         }
+ 
+         @Override
+@@ -1405,7 +1418,7 @@ public class WayDroidService extends LineageSystemService {
+             /* Mode first: the hwcomposer only creates a window for the app it
+              * is already in per-app mode for. */
+             SystemProperties.set("waydroid.active_apps", packageName);
+-            BackgroundThread.getHandler().post(WayDroidService.this::refreshWindowMode);
++            mTaskHandler.post(WayDroidService.this::refreshWindowMode);
+             return frontOrLaunch(packageName, "waydroid:showApp");
+         }
+ 
+@@ -1414,7 +1427,7 @@ public class WayDroidService extends LineageSystemService {
+             wakeUpDevice("waydroid:showFullUI");
+             SystemProperties.set("waydroid.active_apps", "Waydroid");
+             // Not left to the next task change: none may follow
+-            BackgroundThread.getHandler().post(WayDroidService.this::refreshWindowMode);
++            mTaskHandler.post(WayDroidService.this::refreshWindowMode);
+         }
+ 
+         @Override

@@ -1,0 +1,7 @@
+// lordos-android system configuration files.
+prebuilt_etc {
+    name: "lordos-no-printing.xml",
+    src: "lordos-no-printing.xml",
+    sub_dir: "permissions",
+    product_specific: true,
+}

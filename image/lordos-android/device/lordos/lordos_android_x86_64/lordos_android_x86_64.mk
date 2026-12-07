@@ -19,7 +19,7 @@ PRODUCT_MODEL := LordOS
 PRODUCT_SYSTEM_NAME := lordos_android
 PRODUCT_SYSTEM_DEVICE := lordos_android
 
-PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport
+PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport lordos-no-printing.xml
 
 # waydroid.blacklist_apps: our HOME never becomes a LordOS window (the hwcomposer reads it once, when it opens).
 # No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,
@@ -33,6 +33,12 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.config.low_ram=false \
     persist.waydroid.multi_windows=true \
     waydroid.blacklist_apps=org.lordos.home
+
+# TEST (userdebug) images only: an 8 MiB log buffer, so a boot's hwcomposer and task lines are still
+# there when a test reads them (256 KiB is gone within a minute). A release (user) build keeps the default.
+ifneq ($(TARGET_BUILD_VARIANT),user)
+PRODUCT_PROPERTY_OVERRIDES += ro.logd.size=8M
+endif
 
 # LOCAL_PATH is not set while product makefiles are read; the path is spelled out.
 DEVICE_PACKAGE_OVERLAYS += device/lordos/lordos_android_x86_64/overlay

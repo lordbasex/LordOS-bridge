@@ -256,6 +256,26 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             case $FT in *mode=freeform*) log "PASS F-Droid window: freeform task, $FB" ;; *) log "FAIL F-Droid window: not freeform (${FT:-no task})" ;; esac
             grep -c 'creating toplevel' "$RES/logcat-fdroid.txt" 2>/dev/null | sed 's/^/  hwcomposer toplevels: /' | tee -a "$RES/summary.txt" || true
             if grep -q 'host resized .*display' "$RES/logcat-fdroid.txt" 2>/dev/null; then log "FAIL display: the host resized Android's display"; fi
+            # a second app, DocumentsUI: its launcher activity opens the real one in a new task (a trampoline);
+            # it must get its own window too, and no freeform window may run past the display
+            "$LD" app "$U" launch com.android.documentsui > "$RES/documentsui-start.txt" 2>&1 || true
+            sleep 10
+            lshot documentsui
+            sh_ dumpsys activity activities > "$RES/activities-2.txt" || true
+            if grep -qE '^ *\* Task\{.*com\.android\.documentsui.*mode=freeform' "$RES/activities-2.txt"; then
+                log "PASS second app: DocumentsUI in a freeform task"; else log "FAIL second app: DocumentsUI not in a freeform task"; fi
+            DS=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+            # every freeform task's bounds (task line, then its mBounds), checked against the display
+            awk -v ds="$DS" '
+                BEGIN { split(ds, d, " ") }
+                /^ *\* Task\{/ { ff = ($0 ~ /mode=freeform/ && $0 ~ /type=standard/); name = $0; sub(/.*A=[0-9]+:/, "", name); sub(/ .*/, "", name); next }
+                ff && /mBounds=Rect\(/ {
+                    b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - |, /, " ", b); split(b, r, " ")
+                    if (r[3] > r[1]) { n++; if (r[1] < 0 || r[2] < 0 || r[3] > d[1] || r[4] > d[2] || (r[3]-r[1] >= d[1] && r[4]-r[2] >= d[2])) bad = bad " " name "(" b ")" }
+                    ff = 0 }
+                END { if (d[1] == "") print "FAIL windows: no display size"; else if (bad != "") print "FAIL windows: past or as big as the " d[1] "x" d[2] " display:" bad; else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" }
+            ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
+            sh_ logcat -d | grep -E 'opened at .* display: asking for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
         fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
         grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
