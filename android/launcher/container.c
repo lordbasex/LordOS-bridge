@@ -10,6 +10,9 @@
  *   H = fork: images loop-mounted read-only with the new mount API, idmapped through C's user namespace;
  *       private /dev tmpfs (owned by the host's initial namespace, so its nodes work) with only the nodes Android
  *       needs; /run tmpfs with the Wayland socket; /data; waydroid.prop. setns(C's mount ns) and move_mount.
+ *       The binds of host paths (/data, the files) are made private before they are attached: a clone of a host
+ *       mount is otherwise a peer of it, and what Android mounts under /data would appear on the host.
+ *   P checks C's mountinfo: no mount there may be shared or a slave (fail closed)
  *   pasta into C's network namespace (own cgroup lordos-net-android.scope: the firewall row lordos:android)
  *   go #2  -------------------------->   cgroup ns, proc/sys/cgroup2, setresuid(0) = host `base`, pivot_root,
  *                                        bounding set without module/rawio/boot/time/mac/syslog, seccomp,
@@ -183,10 +186,22 @@ static int attach(int m, const char *root, const char *rel) {
     close(m);
     return 0;
 }
+/* A clone of a host mount starts in the host mount's peer group (open_tree copies a shared mount as shared): once
+ * attached in the container, Android's own mounts under it (vold's /data/user/0 binds, init's `shared rec`) would
+ * propagate back into the host's namespace. Every bind of a host path is made private while it is still detached. */
+static int private_tree(int m, const char *what) {
+    struct mount_attr a = { .propagation = MS_PRIVATE };
+    if (m >= 0 && mount_setattr(m, "", AT_EMPTY_PATH, &a, sizeof a)) {
+        logf_("private %s: %s", what, strerror(errno));
+        close(m);
+        return -1;
+    }
+    return m;
+}
 static int bind_tree(const char *path) {
     int m = (int)open_tree(AT_FDCWD, path, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     if (m < 0) logf_("open_tree %s: %s", path, strerror(errno));
-    return m;
+    return private_tree(m, path);
 }
 
 /* ---- the render node (docs/ANDROID.md §9.3) ----
@@ -279,7 +294,7 @@ static int test_display_tree(const DroidCfg *c) {
     int m = (int)open_tree(fd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     if (m < 0) logf_("open_tree %s: %s", c->test_display, strerror(errno));
     close(fd);
-    return m;
+    return private_tree(m, c->test_display);
 }
 
 /* A copy of one of the image's init files, edited line by line, bound over the original. The image is data:
@@ -445,6 +460,48 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         (snd >= 0 && attach(snd, c->root, DROID_PULSE_DIR "/native")))
         return -1;
     return 0;
+}
+
+/* Fail closed: after H, before Android runs, no mount in C's namespace may be shared or a slave. Android's init
+ * makes its tree shared again (`mount rootfs rootfs / shared rec`), but with every mount private first those are new
+ * peer groups of the container's own. 0 when all are private. */
+static int mounts_private(pid_t pid) {
+    char p[64], *line = NULL;
+    size_t cap = 0;
+    snprintf(p, sizeof p, "/proc/%d/mountinfo", (int)pid);
+    FILE *f = fopen(p, "re");
+    int bad = 0, n = 0;
+    if (!f) { logf_("%s: %s", p, strerror(errno)); return -1; }
+    while (getline(&line, &cap, f) > 0) {
+        n++;
+        int r = droid_mountinfo_propagates(line);
+        if (r) {
+            char mp[512] = "?";
+            droid_mountinfo_point(line, mp, sizeof mp);
+            logf_("container mount %s is %s", mp, r > 0 ? "not private" : "unreadable");
+            bad++;
+        }
+    }
+    free(line);
+    fclose(f);
+    return bad || !n ? -1 : 0;
+}
+
+int droid_leftover_mounts(const DroidCfg *c, int report) {
+    char *line = NULL, mp[4096];
+    size_t cap = 0;
+    FILE *f = fopen("/proc/self/mountinfo", "re");
+    int n = 0;
+    if (!f) return -1;
+    while (getline(&line, &cap, f) > 0) {
+        if (droid_mountinfo_point(line, mp, sizeof mp)) continue;
+        if (!droid_path_beneath(mp, c->data) && !droid_path_beneath(mp, c->run)) continue;
+        if (report) logf_("mount left on the host: %s", mp);
+        n++;
+    }
+    free(line);
+    fclose(f);
+    return n;
 }
 
 /* ---- C: inside ---- */
@@ -633,6 +690,11 @@ static pid_t start_pulse(const DroidCfg *c) {
     pid_t p = fork();
     if (p == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
+        /* the supervisor's SIGTERM handler only sets stop_req: the proxy must die on SIGTERM (the supervisor's own at
+         * the end, systemd's at stop), or the supervisor waits on it until systemd's SIGKILL and its cleanup (the
+         * nsfs binds in run/ns) never runs */
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
         int rd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);      /* nothing else of ours is kept */
         DIR *d = rd >= 0 ? fdopendir(rd) : NULL;
         struct dirent *e;
@@ -800,6 +862,7 @@ int droid_run(DroidCfg *c) {
     if (chown(c->data, c->base + DROID_HOST_AID, c->base + DROID_HOST_AID) || chmod(c->data, 0771))
         FAIL("%s: %s", c->data, strerror(errno));
     if (c->render[0] && render_setup(c)) FAIL("no GPU for Android");
+    if (droid_leftover_mounts(c, 1) > 0) logf_("mounts from an earlier start are still on the host (a reboot clears them)");
     char props[2048];
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
     int pf = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
@@ -847,6 +910,7 @@ int droid_run(DroidCfg *c) {
     int st = 0;
     waitpid(H, &st, 0);
     if (!WIFEXITED(st) || WEXITSTATUS(st)) FAIL("mounts failed");
+    if (mounts_private(C)) FAIL("the container's mounts are not all private; not starting Android");
     close(userns); close(mntns);
     userns = mntns = -1;
 
@@ -940,6 +1004,7 @@ int droid_run(DroidCfg *c) {
     unlink(p);
     if (close_wr >= 0) close(close_wr);
     for (int i = 0; i < DROID_INPUT_FIFOS; i++) if (input_hold[i] >= 0) close(input_hold[i]);
+    if (droid_leftover_mounts(c, 1)) { logf_("Android stopped but left mounts on the host"); return 1; }
     return 0;
 fail:
     if (C > 0) { kill(C, SIGKILL); waitpid(C, NULL, 0); }

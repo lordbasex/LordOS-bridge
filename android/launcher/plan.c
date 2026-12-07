@@ -193,3 +193,54 @@ int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char 
     argv[n] = NULL;
     return (int)n;
 }
+
+/* mountinfo: "ID PARENT MAJ:MIN ROOT POINT OPTS [OPTIONAL...] - FSTYPE SOURCE SUPER" */
+static const char *mi_field(const char *line, int k) {      /* start of field k (0-based), or NULL */
+    const char *s = line;
+    for (int i = 0; i < k; i++) {
+        s = strchr(s, ' ');
+        if (!s) return NULL;
+        s++;
+    }
+    return *s && *s != ' ' && *s != '\n' ? s : NULL;
+}
+int droid_mountinfo_propagates(const char *line) {
+    const char *s = line ? mi_field(line, 6) : NULL;
+    int prop = 0;
+    if (!s) return -1;
+    while (*s && *s != '\n') {
+        size_t len = strcspn(s, " \n");
+        if (len == 1 && *s == '-') return prop;
+        if (len > 7 && (!strncmp(s, "shared:", 7) || !strncmp(s, "master:", 7))) prop = 1;
+        s += len;
+        if (*s == ' ') s++;
+    }
+    return -1;                          /* no " - " separator */
+}
+int droid_mountinfo_point(const char *line, char *out, size_t n) {
+    const char *s = line ? mi_field(line, 4) : NULL;
+    size_t o = 0;
+    if (!s || !n) return -1;
+    while (*s && *s != ' ' && *s != '\n') {
+        int ch = (unsigned char)*s;
+        if (*s == '\\') {
+            if (s[1] < '0' || s[1] > '3' || s[2] < '0' || s[2] > '7' || s[3] < '0' || s[3] > '7') return -1;
+            ch = (s[1] - '0') * 64 + (s[2] - '0') * 8 + (s[3] - '0');
+            if (!ch) return -1;
+            s += 4;
+        } else
+            s++;
+        if (o + 1 >= n) return -1;
+        out[o++] = (char)ch;
+    }
+    out[o] = 0;
+    return o && out[0] == '/' ? 0 : -1;
+}
+int droid_path_beneath(const char *path, const char *dir) {
+    size_t dl = dir ? strlen(dir) : 0;
+    if (!path || dl < 2 || dir[0] != '/' || dir[dl - 1] == '/' || strncmp(path, dir, dl)) return 0;
+    if (path[dl] != 0 && path[dl] != '/') return 0;
+    for (const char *s = path; (s = strstr(s, "/..")); s += 3)       /* a mount point never holds "..": be strict */
+        if (s[3] == 0 || s[3] == '/') return 0;
+    return 1;
+}
