@@ -39,7 +39,7 @@ log() { echo "$(date '+%F %T') $*" | tee -a "$RES/summary.txt"; }
 # The LordOS session's own screenshot (what the person sees: Android apps as LordOS windows), over the headless
 # session's remote.sock with the root-owned copy of LordOS's e2e ui.py that build-host.sh test-boot installs
 UI=/usr/local/lib/lordos-android-test/lordos-ui.py LSOCK=/run/user/$U/lordos/remote.sock
-lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$LSOCK" "grab:$RES/lordos-$1.png" >/dev/null 2>&1 \
+lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$LSOCK" wait:2 "grab:$RES/lordos-$1.png" >/dev/null 2>&1 \
           && log "LordOS screenshot lordos-$1.png" || true; }
 coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
 sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
