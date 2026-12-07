@@ -82,7 +82,21 @@ Dock entry).
   untrusted, sandboxed side), resolves the icon and an image-side agent draws the composed layers to a PNG of a fixed
   size; the host then accepts only that PNG through the existing checked path (`lord-droid-wm`: size and dimension
   limits, re-encoded by a sandboxed decoder that receives fds only, lord-media style) before LordOS applies its mask
-  and badge. The image-side agent replaces Waydroid's icon export (its `WayDroidService`, which the 23.2 image lacks).
+  and badge. The image-side agent replaces Waydroid's icon export. On 23.2 the image runs Lineage's
+  `org.lineageos.platform.internal.WayDroidService` (it publishes `waydroidplatform` and writes `/data/icons/<pkg>.png`),
+  but it draws the icon through Android's mask at the drawable's own size; Waydroid's `id.waydro.server.WayDroidService`
+  is listed but its class is not in `services.jar` (round 8 logcat: ClassNotFoundException at boot).
+- **Implementation** (branch `image/icon-export`): `LordOSIconExport` in the image writes, per launchable app,
+  `/data/lordos/icons/<pkg>.png` (256x256 RGBA, adaptive layers full-bleed with the 72dp viewport filling the square,
+  legacy bitmaps fitted and centred) and then `apps.list` (the `waydroid app list` text after the line
+  `# lordos-icon-export 1`, with `activity:`, `iconShape:`, `versionCode:` and `iconCrc:` per app). Package changes and
+  locale changes rewrite them (debounced 1 s; unchanged files are left alone). The person's session cannot open
+  `/var/lib/lordos/android/<uid>` (0700): on test VMs `waydroid-shim` copies the list and icons with `sudo cat`; in the
+  product the hand-over (lord-droidd or lord-server) is not decided yet. `lord-droid-wm sync|watch --list FILE` reads
+  a copy; icons from that list must pass `dw_png_check_export` (exact size, 8-bit
+  RGBA, not interlaced) on top of `dw_png_check`. **Still open:** the re-encode in a sandbox (item N4 in
+  docs/proto/wm-lordos-needs.md): `lord-media` is driven only by lord-server, so it lands with lord-server writing the
+  entries; the bridge has no approved way to call it.
   **Needs the maintainer's approval** if the icon must instead come from the APK on the host (a new parsing capability:
   resources.arsc, binary XML and adaptive-icon drawables in a sandboxed helper such as lordos-bridge-store's).
 

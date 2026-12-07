@@ -181,6 +181,11 @@ nothing), the audio, graphics (gralloc/mesa/swiftshader) and Wayland HALs we bri
 (feature XMLs stay until our bridge exists, then they are replaced). **Fonts and locales are kept**: apps render text
 in any language, and the CJK fonts are the main size cost but removing them breaks content, not chrome.
 
+Added: `LordOSIconExport` (`device/.../apps/LordOSIconExport`), a persistent platform-signed app with no activity
+that writes each launchable app's icon (256x256 RGBA PNG, drawn as in ANDROID.md §3.2) and `apps.list` into
+`/data/lordos/icons` for `lord-droid-wm` (`--list`). It runs as the system uid only to write under `/data`, requests
+no permission and opens no socket. Lineage's own `WayDroidService` keeps writing `/data/icons`; we do not read it.
+
 Measurements to fill on the first build (target: smaller and faster than Waydroid VANILLA):
 
 | | Waydroid VANILLA (LineageOS 20) | lordos-android |

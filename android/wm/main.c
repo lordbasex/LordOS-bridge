@@ -1,7 +1,8 @@
 /* lord-droid-wm — the person's session glue for Android windows on LordOS (prototype, branch proto/wm).
  *
  *   lord-droid-wm sync  [--list FILE]          write one launcher entry per Android app + checked icon copies
- *   lord-droid-wm watch [--interval SECONDS]   sync again whenever Android's app list or icons change
+ *   lord-droid-wm watch [--list FILE] [--interval SECONDS]
+ *                                              sync again whenever Android's app list or icons change
  *   lord-droid-wm launch PACKAGE               start an app (package grammar checked, fixed argv, no shell)
  *   lord-droid-wm props                        the Android properties LordOS wants (multi-window etc.)
  *   lord-droid-wm settings                     the Android settings LordOS wants (no on-screen keyboard with a real one)
@@ -11,6 +12,12 @@
  * over binder and the files are written by lord-server (the applications folder is protected in LordOS); see
  * docs/proto/wm-lordos-needs.md. Desktop ids are "waydroid.<package>" on purpose: that is the app id Android's
  * composer gives each window, and LordOS's Dock matches a window to the .desktop whose id equals its app id.
+ *
+ * Our image (lordos-android) has its own exporter, LordOSIconExport (docs/ANDROID.md §3.2): it writes
+ * /data/lordos/icons/apps.list (the `waydroid app list` text, first line DW_EXPORT_MAGIC) and one 256x256 RGBA PNG per
+ * app next to it, the list last. `--list` reads that file; its icons are then taken from the list's own folder (unless
+ * LORD_DROID_ICONS says otherwise) and must pass dw_png_check_export. The list carries a CRC of every icon and the
+ * app's version, so `watch --list` re-syncs on installs, removals, updates and icon changes.
  */
 #include "droidwm.h"
 
@@ -138,6 +145,7 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
     if (!text) { fprintf(stderr, "lord-droid-wm: no app list (is Android running?)\n"); return -1; }
     static DwApp apps[DW_APPS_MAX];
     int n = dw_applist_parse(text, len, apps, DW_APPS_MAX, &st->bad);
+    int strict = dw_applist_is_export(text, len);
     free(text);
     st->apps = n;
 
@@ -146,7 +154,9 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
     snprintf(appdir, sizeof appdir, "%s/applications", dh);
     snprintf(icondir, sizeof icondir, "%s/lordos/android/icons", dh);
     const char *ie = getenv("LORD_DROID_ICONS");       /* where Android's icon exports are (default: Waydroid's) */
+    const char *slash = list_file ? strrchr(list_file, '/') : NULL;
     if (ie && ie[0] == '/') snprintf(srcdir, sizeof srcdir, "%.4000s", ie);
+    else if (slash && list_file[0] == '/') snprintf(srcdir, sizeof srcdir, "%.*s", (int)(slash - list_file) + 1, list_file);
     else snprintf(srcdir, sizeof srcdir, "%s/waydroid/data/icons", dh);
     if (mkdirs(appdir) || mkdirs(icondir)) die("cannot create the applications or icon folder");
     int srcfd = open(srcdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -158,7 +168,8 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
         char *png = srcfd >= 0 ? read_file_at(srcfd, name, DW_ICON_MAX, &il) : NULL;
         if (png) {
             uint32_t w, h;
-            const char *why = dw_png_check((unsigned char *)png, il, &w, &h);
+            const char *why = strict ? dw_png_check_export((unsigned char *)png, il)
+                                     : dw_png_check((unsigned char *)png, il, &w, &h);
             char dst[4096];
             snprintf(dst, sizeof dst, "%.3800s/%.210s", icondir, name);
             if (why) {
@@ -222,9 +233,9 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
     return 0;
 }
 
-static unsigned long hash_list(void) {
+static unsigned long hash_list(const char *list_file) {
     size_t len = 0;
-    char *t = app_list(NULL, &len);
+    char *t = app_list(list_file, &len);
     unsigned long h = 5381;
     for (size_t i = 0; t && i < len; i++) h = h * 33 + (unsigned char)t[i];
     free(t);
@@ -253,7 +264,7 @@ int main(int argc, char **argv) {
     const char *e = getenv("LORD_DROID_PROG");
     if (e && e[0] == '/') prog = e;
     if (argc < 2) {
-        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--interval S] | launch PACKAGE | props | settings\n");
+        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--list FILE] [--interval S] | launch PACKAGE | props | settings\n");
         return 2;
     }
     if (!strcmp(argv[1], "props")) return cmd_props();
@@ -264,8 +275,15 @@ int main(int argc, char **argv) {
         execve(prog, av, environ);
         die("cannot run the launcher");
     }
+    const char *list = NULL;
+    int every = 5;
+    for (int i = 2; i + 1 < argc; i += 2) {
+        if (!strcmp(argv[i], "--list")) list = argv[i + 1];
+        else if (!strcmp(argv[i], "--interval")) every = atoi(argv[i + 1]);
+        else die("unknown option");
+    }
+    if (argc % 2) die("an option without its value");
     if (!strcmp(argv[1], "sync")) {
-        const char *list = argc == 4 && !strcmp(argv[2], "--list") ? argv[3] : NULL;
         Stats st;
         if (do_sync(list, 1, &st)) return 1;
         printf("apps %d, entries written %d, unchanged %d, icons %d (refused %d), removed %d, bad names %d\n",
@@ -273,14 +291,13 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(argv[1], "watch")) {
-        int every = argc == 4 && !strcmp(argv[2], "--interval") ? atoi(argv[3]) : 5;
         if (every < 1 || every > 3600) every = 5;
         unsigned long last = 0;
         for (;;) {
-            unsigned long h = hash_list();
+            unsigned long h = hash_list(list);
             if (h && h != last) {
                 Stats st;
-                if (!do_sync(NULL, 1, &st)) {
+                if (!do_sync(list, 1, &st)) {
                     last = h;
                     printf("sync: apps %d, written %d, removed %d\n", st.apps, st.written, st.removed);
                     fflush(stdout);

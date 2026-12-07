@@ -20,6 +20,8 @@
 #define DW_APPS_MAX  2048       /* apps read from one list */
 #define DW_ICON_MAX  (512 * 1024)
 #define DW_ICON_DIM  512
+#define DW_EXPORT_DIM 256       /* LordOSIconExport (our image): every icon exactly this size, 8-bit RGBA */
+#define DW_EXPORT_MAGIC "# lordos-icon-export 1\n"   /* first line of LordOSIconExport's apps.list */
 
 typedef struct {
     char pkg[DW_PKG_MAX + 1];
@@ -51,6 +53,16 @@ int dw_desktop_render_main(const char *launch_prog, const char *icon, char *out,
  * colour type valid, total size ≤ DW_ICON_MAX, IEND present. Returns 0 if fine, else a short reason. Not a decoder:
  * the product re-encodes the pixels (needs item N4). */
 const char *dw_png_check(const unsigned char *b, size_t n, uint32_t *w, uint32_t *h);
+
+/* The stricter gate for icons from our image's exporter (LordOSIconExport, docs/ANDROID.md §3.2): dw_png_check, and
+ * exactly DW_EXPORT_DIM x DW_EXPORT_DIM, 8-bit RGBA (colour type 6), not interlaced. Anything else from that exporter
+ * is refused. Still not a decoder (item N4). Returns 0 if fine, else a short reason. */
+const char *dw_png_check_export(const unsigned char *b, size_t n);
+
+/* 1 if the list text is LordOSIconExport's apps.list (starts with DW_EXPORT_MAGIC); its icons then go through
+ * dw_png_check_export. The rest of that file is the `waydroid app list` text dw_applist_parse reads, with extra
+ * per-app lines ("activity:", "iconShape:", "versionCode:", "iconCrc:") that the parser skips. */
+int dw_applist_is_export(const char *text, size_t len);
 
 /* System packages that Waydroid hides from launchers (settings, IME…): they get NoDisplay=true. */
 int dw_pkg_hidden(const char *pkg);

@@ -2,6 +2,7 @@
 # - our names (technical id "lordos-android"; user-facing text says "LordOS"),
 # - the slimming overrides (LordOSSlim, Android.mk; every removal is listed in docs/ANDROID-IMAGE.md §4),
 # - our minimal HOME (LordOSHome) instead of Trebuchet,
+# - LordOSIconExport: app icons and labels for LordOS (/data/lordos/icons, docs/ANDROID.md §3.2),
 # - LordOS boot animation, wallpaper and accent.
 # No Google proprietary prebuilts: no ARM translation (libndk_translation) and no Widevine, like Waydroid's
 # VANILLA images (Waydroid's 23.2 product turns both on by default). No GApps either.
@@ -18,7 +19,7 @@ PRODUCT_MODEL := LordOS
 PRODUCT_SYSTEM_NAME := lordos_android
 PRODUCT_SYSTEM_DEVICE := lordos_android
 
-PRODUCT_PACKAGES += LordOSSlim LordOSHome Provision
+PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport Provision
 
 # No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,
 # and apps that only use them optionally see "not present".
