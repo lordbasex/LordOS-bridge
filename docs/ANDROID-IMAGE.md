@@ -373,6 +373,8 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
 
 ## 7. Branding and the Android trademark
 
+The target experience, with the approved mockups, is docs/ANDROID.md §3.1.
+
 - Boot animation: `bootanimation/make-bootanimation.sh` renders LordOS's crown (`assets/brand/crown.svg`, original
   LordOS art) on the LordOS dark background, fade-in + glow loop. No Android robot, no Google or LineageOS marks.
 - Settings → About: `PRODUCT_BRAND`/`MANUFACTURER`/`MODEL` = "LordOS". The LineageOS version line and the licences

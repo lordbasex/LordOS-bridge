@@ -43,6 +43,24 @@ offers all of them. What LordOS adds (hook X9): a dedicated `wp_security_context
 lord-server treats the composer as a sandboxed client; windows grouped per `waydroid.<package>` in the Dock with the
 app's icon (exported by the agent, re-encoded, size-limited); the theme's frame; audio as one app "Android".
 
+### 3.1 Target experience (mockups approved by the maintainer, 2026-12-07)
+
+Every surface the person sees is LordOS's; Android is never shown as a desktop or an emulator. The four mockups in
+`docs/mockups/` (original LordOS art) are the target:
+
+| Mockup | What it shows |
+|---|---|
+| [android-ux-1.png](mockups/android-ux-1.png) | The first Android app opened after power-on: a LordOS window with the crown and "Preparando las apps de Android…" (a progress bar, "Solo la primera vez después de encender · unos segundos") while the container boots, instead of any Android boot screen |
+| [android-ux-2.png](mockups/android-ux-2.png) | Each Android app is its own LordOS window, with the theme's frame and the app's name as the title |
+| [android-ux-3.png](mockups/android-ux-3.png) | The launcher has its own "Apps de Android" section; Android app icons carry a green "A" badge in the launcher and the Dock |
+| [android-ux-4.png](mockups/android-ux-4.png) | The LordOS Store's "Apps de Android" section (§4): free, verified apps installed with one click, the line "Fuentes: F-Droid e IzzyOnDroid, verificadas con su firma. Android es una marca de Google LLC." |
+
+Image side (docs/ANDROID-IMAGE.md §4, §7): LordOS's crown boot animation, Royal Flow wallpaper, accent #0A84FF and the
+dark theme for Android's own dialogs, no setup wizard, no launcher and no store client in the image. LordOS side (still
+to build): the loading window, the badge and the launcher section, window titles and icons from the app's label and
+icon (never "Waydroid"), and the Store section. Third-party apps keep their own names and logos (F-Droid's included);
+they are never re-skinned as LordOS's.
+
 ## 4. Stores
 
 Settings → Android → Stores:
