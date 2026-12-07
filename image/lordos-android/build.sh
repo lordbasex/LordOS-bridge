@@ -85,13 +85,29 @@ sync() {
     fi
     cd "$TOP"
     rm -rf .repo/local_manifests      # the pinned manifest is complete; fragments would duplicate projects
-    repo sync -m "$PINNED" -c -j"$JOBS" --no-clone-bundle --no-tags --optimized-fetch --force-sync
+    # The pin becomes the checkout's active manifest (not `repo sync -m`, which is for that one run): later repo
+    # commands, such as `repo info` in Waydroid's apply-patches.sh, must know the Waydroid projects too.
+    cp "$PINNED" ".repo/manifests/lordos-pinned-$BASE.xml"
+    repo init -m "lordos-pinned-$BASE.xml" >/dev/null
+    repo sync -c -j"$JOBS" --no-clone-bundle --no-tags --optimized-fetch --force-sync
 }
 
 patch() {
     cd "$TOP"
     set +u; source build/envsetup.sh >/dev/null; set -u
-    apply-waydroid-patches        # code from vendor/waydroid at the pinned SHA
+    # Waydroid's patches (code from vendor/extra at the pinned SHA). Its script reports a conflict and goes on;
+    # a conflict is accepted only for a patch listed in patches/$BASE/waydroid-replaced.txt, i.e. one we carry
+    # ported onto the current upstream in patches/$BASE/ (applied below).
+    local wlog allowed=$HERE/patches/$BASE/waydroid-replaced.txt bad=0
+    wlog=$(mktemp)
+    apply-waydroid-patches 2>&1 | sed 's/\x1b\[[0-9;]*m//g; s/\x1b(B//g' | tee "$wlog" || true
+    for c in $(sed -n 's/^ *Setting \(.*\) as Conflicts$/\1/p' "$wlog"); do
+        if [ -f "$allowed" ] && grep -qxF "$c" "$allowed"; then echo "replaced by our port: $c"
+        else echo "Waydroid patch does not apply and has no port: $c" >&2; bad=1; fi
+    done
+    if grep -q '^error: project .* not found' "$wlog"; then echo "Waydroid patches name a project that is not checked out" >&2; bad=1; fi
+    rm -f "$wlog"
+    [ $bad -eq 0 ] || die "Waydroid patches: see above"
     ln -sfn "$HERE/device/lordos" device/lordos
     local dir=$HERE/patches/$BASE
     [ -d "$dir" ] || { echo "no patches for $BASE yet" >&2; return 0; }
