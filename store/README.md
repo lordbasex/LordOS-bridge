@@ -60,6 +60,9 @@ Every answer is one JSON object: `{"ok":true,…}` or `{"ok":false,"error":"<cod
    IzzyOnDroid `3bf0d6ab…8937a`, or the one typed when adding a repository); RSA signature over the .SF (or its
    authenticated attributes); the .SF's manifest digest; the manifest's entry.json digest. SHA-256/512 only.
 4. entry.json names index-v2.json's SHA-256 and size; an entry older than the last accepted one is a replay, refused.
+   The floor is kept per repo id and pinned key in `floors/<id>.<fp>`, which repo-remove leaves, so a re-add under
+   the same key keeps it; state from the older flat layout (`repos/<id>/state`) is carried over only when its cached
+   entry.jar still verifies under the pinned key (the helper's `--entry` mode).
 5. index-v2.json is fetched with that size as its cap, checked against that SHA-256, then read by the helper into
    lines; lordos-bridge-store checks every line again (`fdline_parse`) and needs the final `E` line naming the key.
 6. Icons, screenshots and APKs: only paths the checked catalog names, fetched with the catalog's size as a cap, kept

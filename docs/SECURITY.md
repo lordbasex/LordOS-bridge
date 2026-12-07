@@ -77,7 +77,10 @@ APK and PE headers, the F-Droid index, Android's binder transactions and replies
 They are parsed in C with bounds checks, in sandboxed helpers that receive file descriptors (never paths), and each
 parser has unit tests and a fuzz target. The F-Droid index is accepted only with a valid signature from the key
 pinned for that repository; what was read under one key (catalog, anti-replay state) is kept per id and key, removed
-with the repository, and a cached catalog is used only when it names the key pinned now. File names that
+with the repository, and a cached catalog is used only when it names the key pinned now. The anti-replay floor of
+each id under each key (`floors/<id>.<fp>`) outlives the repository, so removing and re-adding it under the same key
+doesn't reset it; the flat state of earlier versions is carried over when its cached entry still verifies under the
+pinned key, and starts over only under another key. File names that
 `lordos-bridge detect` prints are escaped (control bytes, bidi overrides and invalid UTF-8 as `\xNN`), so a hostile
 name can't send escape sequences to the terminal or forge a verdict line.
 

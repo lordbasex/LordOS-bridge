@@ -2,7 +2,8 @@
 # store_cli_test.sh — lordos-bridge-store end to end on the recorded test repository, offline, with the stub Android:
 # refresh (signature, entry, index hash), list, search, show, categories, asset, download, install, installed, updates,
 # remove; and the refusals: a tampered APK, an asset the index doesn't name, an app that can't run here, a replayed
-# older entry, a jar signed by another key, an index that doesn't match its entry. Run from the repository root after
+# older entry (also after an upgrade from the flat layout and after remove + re-add under the same key), a jar signed
+# by another key, an index that doesn't match its entry. Run from the repository root after
 # make. Needs python3 (only to read the JSON answers).
 set -u
 fx=store/tests/fixtures
@@ -107,8 +108,9 @@ rm -f "$tmp/fake-noshell"
 check "waydroid: remove" "j['ok']" $W remove org.example.hello
 check "waydroid: remove again fails with waydroid's words" "not j['ok'] and 'not installed' in j['detail']" $W remove org.example.hello
 
-# a removed repo leaves nothing behind, and the same id under another key never inherits its catalog or its
-# anti-replay state; a catalog is used only when its final E line names the key pinned now
+# a removed repo leaves nothing behind but its anti-replay floor (floors/<id>.<fp>, kept for a re-add under the same
+# key), and the same id under another key never inherits its catalog or its floor; a catalog is used only when its
+# final E line names the key pinned now
 cp "$fx/testrepo/index-v2.json" "$tmp/off/test/index-v2.json"
 cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
 st3=$tmp/state3
@@ -126,8 +128,9 @@ check "re-add: nothing of the old key listed" "j['total']==0" $S3 list
 check "re-add: the old key's jar refused" "not j['ok'] and 'pinned' in j['repos'][0]['detail']" $S3 refresh test
 $S3 repo-remove test >/dev/null
 check "re-add: the first key again" "j['ok']" $S3 repo-add test https://test.example/repo "$fp"
+check "re-add: nothing listed before a refresh" "j['total']==0" $S3 list
 cp "$fx/jars/older.jar" "$tmp/off/test/entry.jar"
-check "re-add: no anti-replay state left from before" "j['ok']" $S3 refresh test
+check "re-add under the same key keeps the anti-replay floor" "not j['ok'] and 'older' in j['repos'][0]['detail']" $S3 refresh test
 cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
 check "re-add: refresh" "j['ok']" $S3 refresh test
 # a stale catalog under the new key's folder (repos.tsv edited by hand): its E line names the old key, so it is ignored
@@ -144,6 +147,58 @@ ln -s "$tmp/outside" "$st3/repos/test/link"
 check "re-add over leftovers" "j['ok']" $S3 repo-add test https://test.example/repo "$fp"
 check "leftovers gone" "not j['e']" exists "$st3/repos/test"
 check "a link was removed, not followed" "j['e']" exists "$tmp/outside/keep"
+
+# upgrade from the flat layout of earlier versions (repos/<id>/state and entry.jar): the floor is carried into
+# repos/<id>/<fp>/ when the flat entry.jar verifies under the key pinned now, and reset only when it doesn't
+good_ts=1796000000000
+good_sha=$(python3 -I -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$fx/testrepo/index-v2.json")
+# flat <root> <jar or -> <state line or -> : a fresh root with test pinned to $fp and the given flat layout
+flat() {
+    rm -rf "$1"
+    $bin --root "$1" --offline "$tmp/off" repo-add test https://test.example/repo "$fp" >/dev/null
+    mkdir -p "$1/repos/test"
+    [ "$2" = - ] || cp "$2" "$1/repos/test/entry.jar"
+    [ "$3" = - ] || printf '%s\n' "$3" > "$1/repos/test/state"
+}
+st4=$tmp/state4
+S4="$bin --root $st4 --offline $tmp/off --lang es-AR --arch x86_64"
+flat "$st4" "$fx/jars/good.jar" "$good_ts $good_sha"
+cp "$fx/jars/older.jar" "$tmp/off/test/entry.jar"
+check "upgrade: the flat floor is kept (older entry refused)" "not j['ok'] and 'older' in j['repos'][0]['detail']" $S4 refresh test
+check "upgrade: the flat state is gone" "not j['e']" exists "$st4/repos/test/state"
+check "upgrade: the flat entry.jar is gone" "not j['e']" exists "$st4/repos/test/entry.jar"
+check "upgrade: the floor moved under the key" "j['e']" exists "$st4/repos/test/$fp/state"
+check "upgrade: and stays (older refused again)" "not j['ok'] and 'older' in j['repos'][0]['detail']" $S4 refresh test
+cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
+check "upgrade: the same entry is fine" "j['ok'] and j['repos'][0]['timestamp']==$good_ts" $S4 refresh test
+# the flat state alone, without its entry.jar, can't be tied to a key: not carried
+flat "$st4" - "$good_ts $good_sha"
+cp "$fx/jars/older.jar" "$tmp/off/test/entry.jar"
+check "upgrade: a flat state without its entry.jar isn't carried" "j['ok']" $S4 refresh test
+# a flat entry.jar signed by another key: the floor starts over, the flat files still go
+flat "$st4" "$fx/jars/otherkey.jar" "99999999999999 $good_sha"
+check "upgrade: another key's flat floor is reset" "j['ok']" $S4 refresh test
+check "upgrade: another key's flat state is gone" "not j['e']" exists "$st4/repos/test/state"
+# hostile flat state: ignored, never followed; a verified flat entry.jar still sets the floor
+flat "$st4" "$fx/jars/good.jar" -
+printf 'garbage\n' > "$st4/repos/test/state"
+check "upgrade: unparseable flat state ignored, the entry's floor kept" "not j['ok'] and 'older' in j['repos'][0]['detail']" $S4 refresh test
+mkdir -p "$tmp/outside2"; printf '99999999999999 %s\n' "$good_sha" > "$tmp/outside2/state"
+flat "$st4" "$fx/jars/good.jar" -
+ln -s "$tmp/outside2/state" "$st4/repos/test/state"
+cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
+check "upgrade: a linked flat state isn't followed" "j['ok']" $S4 refresh test
+check "upgrade: the link's target is untouched" "j['e']" exists "$tmp/outside2/state"
+flat "$st4" - "$good_ts $good_sha"
+ln -s "$PWD/$fx/jars/good.jar" "$st4/repos/test/entry.jar"
+cp "$fx/jars/older.jar" "$tmp/off/test/entry.jar"
+check "upgrade: a linked flat entry.jar isn't read" "j['ok']" $S4 refresh test
+# a flat layout removed before any refresh still leaves its floor for a re-add under the same key
+flat "$st4" "$fx/jars/good.jar" "$good_ts $good_sha"
+check "upgrade: remove before a refresh" "j['ok']" $S4 repo-remove test
+check "upgrade: re-add" "j['ok']" $S4 repo-add test https://test.example/repo "$fp"
+check "upgrade: the removed flat floor is kept" "not j['ok'] and 'older' in j['repos'][0]['detail']" $S4 refresh test
+cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
 
 echo "store-cli-test: $ok ok, $bad failed"
 [ "$bad" -eq 0 ]
