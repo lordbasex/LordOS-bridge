@@ -1,4 +1,4 @@
-/* doctor.c — what this computer has for each engine, and what's missing (lordbridge doctor). Reads only: files,
+/* doctor.c — what this computer has for each engine, and what's missing (lordos-bridge doctor). Reads only: files,
  * /proc and /sys; never runs a program, never loads a module. */
 #include "doctor.h"
 #include "detect.h"

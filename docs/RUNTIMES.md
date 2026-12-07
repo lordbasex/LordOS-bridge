@@ -1,14 +1,14 @@
 # Versions side by side (like nvm)
 
 ```
-~/.local/share/lordbridge/
+~/.local/share/lordos-bridge/
   runtimes/wine/10.0/          a Wine build (bin/wine, lib/…), verified before it is used
   runtimes/wine/9.0/
   runtimes/proton/GE-Proton10-4/
   prefixes/<app>/              one Windows "C:" per app (or per group the person makes)
-~/.config/lordbridge/
-  defaults.json                { "wine": "10.0", "proton": "GE-Proton10-4" }   ← lordbridge runtime use
-  apps/<app>.json              { "engine": "wine", "version": "9.0", … }       ← lordbridge app pin
+~/.config/lordos-bridge/
+  defaults.json                { "wine": "10.0", "proton": "GE-Proton10-4" }   ← lordos-bridge runtime use
+  apps/<app>.json              { "engine": "wine", "version": "9.0", … }       ← lordos-bridge app pin
 ```
 
 Which version an app runs: its pin, else the engine's default, else the newest installed, else `system` (Debian's

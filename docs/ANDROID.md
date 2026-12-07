@@ -16,7 +16,7 @@ translators) is summarised here; the prototype's results are in §8.
 | `lord-droidd` | LordOS-bridge (`android/agent/`) | the person's host agent, sandboxed: talks binder through fds handed by admin.c; app list, launch, install from an fd, notifications, GSF id |
 | image and translator catalog | LordOS-bridge (`store/`) | signed JSON: file name, size, SHA-256, publisher URL |
 | F-Droid adapter | LordOS-bridge (`store/fdroid/`) | reads F-Droid's signed index-v2 in a sandboxed helper |
-| `lordbridge` CLI | LordOS-bridge (`src/`) | `doctor`, `detect app.apk`, `android install <apk>` |
+| `lordos-bridge` CLI | LordOS-bridge (`src/`) | `doctor`, `detect app.apk`, `android install <apk>` |
 | admin.c verbs, `lord.android.*`, security-context socket, fsops entries, Store and Settings UI | LordOS (hooks, reviewed) | the minimal surface in LordOS |
 
 LordOS-bridge ships as a signed Debian package from the LordOS APT repository, installed from the Store like Flatpak.
@@ -96,7 +96,7 @@ Both are **downloaded at the person's request, hash-pinned, never shipped or hos
 translator files from the downloaded image runs in a sandboxed helper (fds in, files out; the image's filesystem is
 parsed as untrusted data); each extracted file's SHA-256 is checked against our signed list before a root install
 action (an X2 slot) puts it in place. The community `waydroid_script` downloads both from third-party mirrors without
-hashes; we do not use it. The Store labels each app "native", "needs ARM translation" (from `lordbridge detect` on the
+hashes; we do not use it. The Store labels each app "native", "needs ARM translation" (from `lordos-bridge detect` on the
 APK's `lib/` ABIs, or F-Droid's `nativecode` field) or "won't run". Same legal check as Google Play.
 
 ### 5.2 LordOS's own ARM → x86-64 translator (later; default once it is good enough)
@@ -122,10 +122,10 @@ A research project after the MVP, measured before it is estimated.
 | # | Hook | Kind |
 |---|---|---|
 | X1 | admin.c `android-binder`: `modprobe binder_linux devices=binder,hwbinder,vndbinder` (fixed path and args), nodes stay root 0600 | root action |
-| X2 | admin.c `android-image-install <slot>`: a downloaded image (or extracted translator) by fd, size + SHA-256 against the signed list, into `/var/lib/lordos/android/images/` | root action |
+| X2 | admin.c `android-image-install <slot>`: a downloaded image (or extracted translator) by fd, size + SHA-256 against the signed list, into `/var/lib/lordos-bridge/android/images/` | root action |
 | X3 | admin.c `android-start` / `android-stop` (uid from the caller's session, never a path argument): runs `/usr/lib/lordos/bin/lord-droid` with argv built in C; stop also on logout and user switch | root action (2 verbs) |
 | X4 | admin.c `android-binder-fds`: opens the binder nodes and hands the fds to the person's `lord-droidd` (`admin_say_fd` precedent) | root action |
-| X5 | admin.c `android-remove`: deletes images and `/var/lib/lordos/android/<uid>` only, no links followed | root action |
+| X5 | admin.c `android-remove`: deletes images and `/var/lib/lordos-bridge/android/<uid>` only, no links followed | root action |
 | X6 | `lord-droid`: a root launcher that creates an unprivileged container (subuid range for `lordos-android`, scope, seccomp, device filter) | new root program |
 | X7 | `lord.android.*` in lord-server: launch package, install from the Store, remove, start, stop; ids checked in C (package-name grammar), no shell, no caller paths (Flatpak E1 precedent) | JS→program |
 | X8 | `lord-droidd`: sandboxed helper allowed only `BINDER_WRITE_READ` / `BINDER_VERSION` ioctls on the handed fds (seccomp argument filter); binder replies parsed as untrusted data | helper with one ioctl family |
@@ -140,7 +140,7 @@ A research project after the MVP, measured before it is estimated.
 
 - Namespaces: user (idmap of Android's uids 0–65535 to a dedicated subuid range per person), mount, pid, ipc, uts,
   net, cgroup.
-- `system.img` and `vendor.img` loop-mounted read-only; Android `/data` in `/var/lib/lordos/android/<uid>/` (owned by
+- `system.img` and `vendor.img` loop-mounted read-only; Android `/data` in `/var/lib/lordos-bridge/android/<uid>/` (owned by
   the mapped uids).
 - Scope `lordos-android-<uid>.scope` (root-owned): memory and pids limits; the freezer suspends Android when idle.
 - Devices by bind mount plus the cgroup device filter: `binder`, `hwbinder`, `vndbinder`, the render node, `/dev/fuse`
