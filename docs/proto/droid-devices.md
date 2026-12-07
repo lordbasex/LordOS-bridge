@@ -26,15 +26,30 @@ real camera ──(lord-server: camera permission for "Android", capgate_video_o
 
 - The loopback is LordOS's own device (like LordOS Studio's `/dev/video50`): only lord-media writes it, and only while
   the camera is lent and an Android reader holds it (v4l2loopback's client usage, as `mstudio` already does).
-- **Lend** = `lord-droid camera <uid> lend`: finds the loopback by QUERYCAP (driver `v4l2 loopback`, card exactly
-  `LordOS Android`, major 81; never another camera), adds `DeviceAllow=/dev/videoN rw` to
-  `lordos-android-<uid>.service` at runtime, and creates the node in the container's `/dev` (the tmpfs lord-droid
-  made; checked to be tmpfs owned by Android's root). The HAL opens a new node on `IN_CREATE`, so a node chowned after
-  it appears is refused (measured: `deviceAdded open v4l2 device /dev/video48 failed: Permission denied`); the node is
-  made under a name the HAL ignores (`.lord-camera`), given to cameraserver:camera 0660, then hard-linked to `video0`
-  (the link is the `IN_CREATE` the HAL sees).
-- **Return** = the node is unlinked: the HAL drops the camera and cameraserver **evicts the app using it**
+- **Lend** = `lord-droid camera <uid> lend`:
+  - finds the person's loopback by QUERYCAP: driver `v4l2 loopback`, major 81, card exactly `LordOS Android <uid>`
+    (one device per person, so one person's frames can't reach another person's Android) or, on a computer with one
+    person, the shared `LordOS Android`. Never another camera. A device already present in another person's running
+    container is refused.
+  - sets the unit's device filter to its baseline plus that one node (`systemctl set-property --runtime`, the list
+    emptied first with `DeviceAllow=`).
+  - creates the node **inside the container's mount namespace** (a child `setns`es into it, so every path and every
+    symlink resolves inside the container; Android's root owns that `/dev` and could swap names). The node is made
+    with its final mode in one `mknodat` (umask 0, `0660`) under a staging name the HAL ignores, then handled only
+    through an `O_PATH|O_NOFOLLOW` fd whose inode was checked (character device, exactly the loopback's rdev, on the
+    container's `/dev` tmpfs, one link): ownership with `fchownat(fd, "", AT_EMPTY_PATH)` to cameraserver:camera, the
+    final name `video0` with `linkat(fd, "", AT_EMPTY_PATH)`. That link is the `IN_CREATE` the HAL opens on; a node
+    chowned after it appears is refused by the HAL (measured), and a chown or chmod by name could have been
+    redirected by the container (security review of 03c459c: fixed).
+- **Return** = the device filter goes back to its baseline first (no new open can succeed), then every character
+  device with the loopback's rdev anywhere in the container's `/dev` tmpfs is unlinked (the container can hard-link
+  the node inside its `/dev`, never out of it). The HAL drops the camera and cameraserver **evicts the app using it**
   (measured: `Client for camera ID 100 evicted due to device status change from HAL`). lord-media stops writing.
+- Test: `prototype/android/camera-test.sh` (root, on the test VM): node owner and mode, the filter while lent and
+  after return (baseline kept), extra hard links removed on return, ten lend/return rounds while Android's root
+  keeps replacing `/dev/.lord-camera` and `/dev/video0` with symlinks to a host path (the host file is unchanged),
+  then Android lists and drops the camera. All pass on VM 151. Not covered: two people's containers at once (binder
+  is global, so one Android per computer today); the refusal path is code-reviewed only.
 
 ### What ran on VM 151
 
@@ -125,8 +140,8 @@ through gpsd, GeoClue) would be a separate decision and a new dependency; not pr
 
 | # | Hook | Kind |
 |---|---|---|
-| X19 | admin.c `android-camera lend\|return` (uid from the session): runs `lord-droid camera <uid> lend\|return` with argv built in C; lend checks the loopback by QUERYCAP (driver + card "LordOS Android" + major 81), `DeviceAllow` for that node only, node created in the container's `/dev` as cameraserver:camera 0660; never a host node bound, never a permission change on a host node | root action |
-| X20 | a third v4l2loopback device **"LordOS Android"** (e.g. `video_nr=50,49,48`, `devices=3`) in `lordos-studio-camera`'s conffile or its own Store item; LordOS opens it only after checking driver, card and major like `loopback_open` | package / module config |
+| X19 | admin.c `android-camera lend\|return` (uid from the session): runs `lord-droid camera <uid> lend\|return` with argv built in C; lend checks the loopback by QUERYCAP (driver + card "LordOS Android <uid>" or the single shared "LordOS Android" + major 81), refuses one held by another person's container, `DeviceAllow` for that node only; the node is created from inside the container's mount namespace and handled only through a checked `O_PATH` fd; return resets the filter to the baseline and removes every node with that rdev from the container's `/dev`; never a host node bound, never a permission change on a host node | root action |
+| X20 | v4l2loopback devices **"LordOS Android <uid>"**, one per person (or one "LordOS Android" on a single-person computer), e.g. from `lordos-studio-camera`'s conffile or its own Store item; LordOS opens them only after checking driver, card and major like `loopback_open` | package / module config |
 | X21 | v4l2loopback's MJPEG `sizeimage` (w×h×4 → w×h×2): carry a one-line patch (own DKMS build on x86, the Pi build already from source) or upstream it, or patch the HAL in our own images (A5) | kernel module patch |
 | X22 | lord-media job "android camera": the real camera's fd from lord-server (after the `camera` permission for app `android`, the "no camera" restriction, `capgate_video_open`), the loopback's fd, MJPEG out with `write()`; ioctls V4L2 class only; writes only while v4l2loopback reports a reader (Studio's hub pattern) | helper job (existing helper, new job) |
 | X23 | Android as a **capture app**: the camera, sensors and location lend switches in Settings → Android are person-only and `'never'` for Hands (`CAPTURE_APPS` rules, `hands_capture_on_refused` for each switch, refused while an agent drives input); `--hands-qa` desktops never lend (capgate) | Hands / capture rules |
@@ -139,7 +154,7 @@ through gpsd, GeoClue) would be a separate decision and a new dependency; not pr
 
 ## 5. Files
 
-- `android/launcher/devices.c`: camera lend/return; `droid_cam_caps_ok` in `plan.c` (tested in `tests/droid_test.c`).
+- `android/launcher/devices.c`: camera lend/return; `droid_cam_caps_ok` and the baseline device filter `droid_device_allow` in `plan.c` (tested in `tests/droid_test.c`); `prototype/android/camera-test.sh` on the VM.
 - `android/launcher/main.c`: `camera <uid> lend|return`, `--sensors`, `--location`; `container.c`: the manifest edit.
 - `android/hal/droidhal.c`: ISensors@1.0 + IGnss@1.0 over raw hwbinder (`build/droidhal`).
 - `prototype/android/camfeed.py`: the test pattern writer (MJPEG) for the loopback.

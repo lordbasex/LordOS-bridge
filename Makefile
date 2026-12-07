@@ -33,7 +33,7 @@ build/lordos-bridge-store: $(STORESRC) $(FDHDR) $(wildcard store/src/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(STORESRC)
 
-test: build/detect-test build/android-test build/lordos-bridge-test build/lordos-bridge build/fdroid-test \
+test: all build/detect-test build/android-test build/lordos-bridge-test build/lordos-bridge build/fdroid-test \
       build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/droidwm-test
 	./build/detect-test
 	./build/droid-test
