@@ -26,3 +26,8 @@ LOCAL_OVERRIDES_PACKAGES := \
 include $(BUILD_PREBUILT)
 
 include $(call all-makefiles-under,$(LOCAL_PATH)/apps)
+
+# Waydroid's device Android.mk includes its module makefiles (RemovePackages, which device.mk puts in
+# PRODUCT_PACKAGES) only for TARGET_DEVICE waydroid_*; ours is lordos_android_x86_64, so include them here.
+# (Its arm-only symlink rules do not apply to x86_64.)
+include $(call all-makefiles-under,device/waydroid/waydroid)
