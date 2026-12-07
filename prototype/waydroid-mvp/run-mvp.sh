@@ -55,7 +55,7 @@ if [ "$("$BIN" android status --json | python3 -I -c 'import json,sys; print(jso
     "$BIN" android enable --backend waydroid --yes
 fi
 
-say "3. rendering"
+say "3. rendering and one window per app"
 soft=0
 if ! ls /dev/dri/renderD* >/dev/null 2>&1; then soft=1
 # a virtio GPU (virtual machines) has 3D only with virgl: debugfs says "virgl : yes"
@@ -63,16 +63,27 @@ elif sudo sh -c 'ls /sys/kernel/debug/dri/*/virtio-gpu-features' >/dev/null 2>&1
      ! sudo sh -c 'grep -Eqs "^virgl +: yes" /sys/kernel/debug/dri/*/virtio-gpu-features'; then soft=1
 fi
 P=/var/lib/waydroid/waydroid_base.prop
-if [ $soft = 1 ] && ! grep -q '^ro.hardware.egl=swiftshader' $P; then
+changed=0
+if [ $soft = 1 ]; then
     echo "no 3D GPU: software rendering (swiftshader)"
-    sudo sed -i -e 's/^ro.hardware.gralloc=.*/ro.hardware.gralloc=default/' -e 's/^ro.hardware.egl=.*/ro.hardware.egl=swiftshader/' $P
+    if ! grep -q '^ro.hardware.egl=swiftshader' $P; then
+        sudo sed -i -e 's/^ro.hardware.gralloc=.*/ro.hardware.gralloc=default/' -e 's/^ro.hardware.egl=.*/ro.hardware.egl=swiftshader/' $P
+        changed=1
+    fi
+else
+    echo "GPU rendering (gbm + mesa)"
+fi
+# multi-window in the base props: `waydroid prop set` only works while a session runs, and is lost on restart
+if ! grep -q '^persist.waydroid.multi_windows=true' $P; then
+    echo persist.waydroid.multi_windows=true | sudo tee -a $P >/dev/null
+    changed=1
+fi
+if [ $changed = 1 ]; then
     waydroid session stop || true
     sudo systemctl restart waydroid-container.service
     # restart the session the backend started (not `enable` again: `waydroid init -f` would rewrite the props)
     systemd-run --user --collect --unit=lordos-bridge-waydroid-session-2 --setenv=WAYLAND_DISPLAY \
         --setenv=XDG_RUNTIME_DIR /usr/bin/waydroid session start
-else
-    echo "GPU rendering (gbm + mesa)"
 fi
 
 echo "waiting for Android to boot…"
