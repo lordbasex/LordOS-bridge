@@ -21,7 +21,8 @@ For agents and people working on the test VM only. `lord-droid` is the prototype
 ssh lbr-droid
 sudo modprobe binder_linux devices=binder,hwbinder,vndbinder   # once per boot (future admin.c X1)
 sudo sh -c 'for m in ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy; do modprobe $m; done'  # once per boot
-sudo lord-droid start 1000              # add --multiwin for one Wayland window per Android app
+sudo lord-droid start 1000              # add --multiwin for one Wayland window per Android app, --mic to allow the mic
+sudo lord-droid mic-on 1000             # allow Android's microphone while it runs (off by default); mic-off takes it back
 sudo lord-droid status 1000             # running, launcher, memory, pids
 sudo lord-droid logs 1000               # supervisor + Android's kernel log ([android] lines)
 sudo lord-droid shell 1000 logcat -d    # any command inside Android (root shell; test VM only)
@@ -54,8 +55,18 @@ ssh lbr-droid 'cd lbr && make build/lord-droid && sudo install -m 0755 build/lor
   `--gpu renderD<n>` gives Android that one render node (never `card*`; checked on the root side, the person must be
   able to open it) and switches to minigbm_gbm_mesa/mesa; docs/ANDROID.md §9.3. The GPU test runs offscreen with
   `--display <socket>` (a headless weston the person runs) and `prototype/android/gpu-test.sh`.
-- No audio (no PulseAudio/PipeWire socket is passed in yet), no input methods beyond what lord-server sends over
-  Wayland, no clipboard bridge (Waydroid's host-side Python services are not used).
+- Input: the launcher makes `/dev/input` and the hwcomposer's four FIFOs and keeps them open (docs/ANDROID.md §9.4);
+  no need for `mkinput.sh` any more.
+- Sound: Android's audio HAL reaches the person's pipewire-pulse only through lord-droid's filtering proxy
+  (`/run/pulse/native` inside; one PipeWire client "Android"). The microphone is refused until `mic-on`. The VM has
+  no sound card: create a null sink/source for tests with
+  `pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=lbr-test-sink media.class=Audio/Sink object.linger=true audio.position=[FL FR] }'`
+  (and `media.class=Audio/Source/Virtual` for a microphone), then record the sink's monitor with
+  `pw-record --target <default sink> -P '{ stream.capture.sink=true }' out.wav`.
+- Clipboard: both ways through the standard `wl_data_device` (Waydroid's hwcomposer); nothing host-side.
+  `sudo python3 -I prototype/android/clip.py /run/user/1000/lordos/remote.sock watch:20` prints the session clipboard
+  as it changes, `set:TEXT` sets it (root: the session's remote socket refuses other users).
+- Shared VM: take `flock /tmp/lbr-droid.lock` around a stop/start and leave a line in `~/COORD-*.txt`.
 
 ## What is privileged (future LordOS admin.c actions)
 

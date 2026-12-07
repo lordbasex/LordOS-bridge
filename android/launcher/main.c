@@ -1,11 +1,13 @@
 /* lord-droid — LordOS's Android container launcher (prototype; test virtual machines only).
  *
- *   lord-droid start  [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mem MiB]
+ *   lord-droid start  [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mic] [--sensors] [--location] [--mem MiB]
  *                     [--display <socket>] <uid>          start Android for that person
  *     --gpu: a DRM render node only (renderD128..255; never card*), checked on the root side (docs/ANDROID.md §9.3)
  *     --nice: test only, the service's Nice= (Android may still raise its own threads within LimitNICE)
  *     --display: test only, a Wayland socket of a compositor the person runs (the GPU test's headless weston)
  *   lord-droid stop   <uid>
+ *   lord-droid mic-on|mic-off <uid>       allow or take back Android's microphone while it runs (the person's
+ *                                         switch; off by default; off closes any recording at once)
  *   lord-droid status <uid>
  *   lord-droid logs   <uid>                 the supervisor's journal (Android's kernel log included)
  *   lord-droid shell  <uid> [cmd ...]       a root shell inside Android's namespaces (test VMs only)
@@ -18,6 +20,7 @@
  * (the uid comes from the caller's session, never from an argument). */
 #include "droid.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,8 +30,9 @@
 #include <unistd.h>
 
 static int usage(void) {
-    fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm]\n"
-          "       [--multiwin] [--no-net] [--sensors] [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
+    fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera|mic-on|mic-off [--gpu renderD<n>]\n"
+          "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mic] [--sensors] [--location] [--mem MiB]\n"
+          "       [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
     return 2;
 }
@@ -97,6 +101,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-net")) c.net = 0;
         else if (!strcmp(argv[i], "--sensors")) c.sensors = 1;
         else if (!strcmp(argv[i], "--location")) c.location = 1;
+        else if (!strcmp(argv[i], "--mic")) c.mic = 1;
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) {
             c.mem_max_mb = strtoul(argv[++i], NULL, 10);
             if (c.mem_max_mb < 1024 || c.mem_max_mb > 65536) return usage();
@@ -166,9 +171,20 @@ int main(int argc, char **argv) {
         if (!c.net) av[k++] = "--no-net";
         if (c.sensors) av[k++] = "--sensors";
         if (c.location) av[k++] = "--location";
+        if (c.mic) av[k++] = "--mic";
         av[k++] = uidb;
         av[k] = NULL;
         return run_wait(av) ? 1 : 0;
+    }
+    if (!strcmp(cmd, "mic-on") || !strcmp(cmd, "mic-off")) {
+        /* written in place: the sound proxy holds this file open and re-reads its first byte every second */
+        char p[300];
+        snprintf(p, sizeof p, "%s/mic", c.run);
+        int fd = open(p, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
+        int ok = pwrite(fd, !strcmp(cmd, "mic-on") ? "1" : "0", 1, 0) == 1;
+        close(fd);
+        return ok ? 0 : 1;
     }
     if (!strcmp(cmd, "stop")) {
         char *av[] = { "/usr/bin/systemctl", "stop", unit, NULL };

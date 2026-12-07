@@ -40,6 +40,7 @@ typedef struct {
     int net;                    /* pasta networking */
     int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
     int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
+    int mic;                    /* the microphone allowed at start (lord-droid mic-on/mic-off change it later) */
     unsigned long mem_max_mb;   /* service MemoryMax */
 } DroidCfg;
 
@@ -50,6 +51,15 @@ int droid_idmap_line(char *buf, size_t n, uid_t base);
 int droid_props(char *buf, size_t n, const DroidCfg *c);
 int droid_name_ok(const char *s, size_t max);     /* user and display names: [A-Za-z0-9._-], no leading dot */
 int droid_cfg_paths(DroidCfg *c);                  /* fills run/root/data/images from uid; 0 or -1 */
+/* /dev/input in the container's /dev (dirfd): the FIFOs Waydroid's hwcomposer writes Wayland input into and
+ * Android's InputFlinger reads (droid_input_fifo), owned by Android's `system`, directory 0775, FIFOs 0660.
+ * 0 or -1. */
+#define DROID_INPUT_FIFOS 4
+extern const char *const droid_input_fifo[DROID_INPUT_FIFOS];
+int droid_dev_input(int devdir, uid_t owner, gid_t group);
+#define DROID_AID_SYSTEM  1000u
+#define DROID_AID_AUDIO   1005u
+#define DROID_PULSE_DIR   "/run/pulse"        /* inside the container: the sound proxy's socket is native in it */
 
 /* Render nodes (docs/ANDROID.md §9.3). Only DRM render nodes, never a primary node (card*, KMS/modesetting) or
  * anything else: name "renderD<128..255>" and device 226:<the same number>. */

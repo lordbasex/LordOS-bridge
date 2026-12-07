@@ -126,7 +126,7 @@ From `proto/wm` (Android windows on lord-server, `docs/proto/wm-lordos-needs.md`
 | N7 | `waydroid.InputMethod` treated as a non-activating panel without a Dock entry; lord-droidd turns the soft keyboard off at first boot | compositor + agent |
 | N8 | LordOS input methods into Android: an IME commit channel through lord-droidd to a small Android IME, or our own composer with text-input-v3 | agent / image |
 | N9 | lord-droidd sets `persist.sys.keyboard_layout` from LordOS's layout (closed xkb → KeyCharacterMap map) | agent |
-| N10 | `lord-droid` creates `/dev/input` (system:system 0775) before Android starts | launcher (X6) |
+| N10 | `lord-droid` creates `/dev/input` (system:system 0775) before Android starts — **done** in `a1/audio-clipboard` (the four FIFOs are made and held open by the supervisor, docs/ANDROID.md §9.4) | launcher (X6) |
 | N11 | minimize LordOS → Android: lord-droidd moves the task back; frame pacing must account for one client serving all Android windows (measure) | compositor + agent |
 | N12 | one Android scale: the display the Android windows are on, shown per connector in Settings (SDK) | compositor + Settings |
 
@@ -149,6 +149,17 @@ ISensors) work end to end on the test VM; GNSS (IGnss) binds but no app location
 | X24 | capture indicator: a camera row when Android's cameraserver holds the loopback (`camera_scan_holders` already names readers by cgroup: `lordos-android-<uid>` → "Android"), a location row while Android's GNSS runs with a place lent, a "Turn off" on both that returns the device | indicator |
 | X25 | **`lord-droidhal`**, a new sandboxed helper: hwbinder fd from admin.c (X4 extended to `hwbinder`), a socket to lord-server; seccomp allows only `BINDER_WRITE_READ`, `BINDER_VERSION`, `BINDER_SET_MAX_THREADS` (X8's filter), no paths, no network; parcels parsed as untrusted (parser tests + fuzz) | new helper |
 | X26 | lord-server sends readings to `lord-droidhal` only while lent: accelerometer from `hw/accel.c`, ambient light from a new sysfs read (`in_illuminance_*` of an IIO light sensor, same rules as accel.c: sysfs only, no library), the lent place from `geo_lookup` of the chosen city (coarse, never a GPS or network lookup) | lord-server feature |
+
+From `a1/audio-clipboard` (sound proxy, microphone switch, clipboard, input FIFOs; docs/ANDROID.md §9.4),
+**pending approval**:
+
+| # | Hook | Kind |
+|---|---|---|
+| X27 | pwguard and the privacy indicator name a pulse client verified to live in `lordos-android-<uid>.service` the app `lordos:android` ("Android"), so "no microphone" and the indicator's Stop apply to it | compositor / privacy |
+| X28 | admin.c `android-mic on\|off` (person-only) and the saved choice passed to `android-start`; the microphone is off by default | root action |
+| X29 | lord-server accepts `set_selection` from a `lordos.android` client only while it has the keyboard (no background clipboard writes) | compositor |
+| X30 | lord-server doesn't offer a sensitive selection (a password copied in LordOS) to `lordos.android` clients | compositor |
+| — | `lord-droid` relays Android's PulseAudio connections through a filtering proxy running as the person (allowlist, own identity, default source only, no shared memory); part of X6 | root program (X6) |
 
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the

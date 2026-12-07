@@ -58,6 +58,10 @@ person's Google credentials.
   Landlock limited to their prefix and the folders the person allowed.
 - Android's windows reach lord-server through a dedicated `wp_security_context` socket, so lord-server knows they are
   sandboxed and hides trusted-only protocols from them.
+- Android's sound never gets the person's PulseAudio socket: a filtering proxy in `lord-droid`, running as the person
+  under seccomp, passes only playback, the microphone (off until the person allows it, always the default source)
+  and the stream's own controls, names the client "Android", and refuses modules, other apps' streams, volumes and
+  shared memory (docs/ANDROID.md §9.4).
 
 ## 5. Untrusted data
 
