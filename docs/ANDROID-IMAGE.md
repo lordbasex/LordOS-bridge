@@ -113,6 +113,37 @@ each is noise in the log), keep `SYS_MODULE`/`SYS_TIME`/`SYSLOG` requests unchan
 them inert), and teach ART to treat `userfaultfd` ENOSYS as "no uffd GC" (already the case; the launcher's seccomp
 answer stays ENOSYS).
 
+### 3.5 APEX activation (found on the first 23.2 boot, 2026-12-07)
+
+Android 13 images (Waydroid's lineage-20) ship flattened APEXes: plain directories under `/system/apex`. Android 14
+removed flattened APEXes, so from 14 on `apexd-bootstrap` has to mount each `.apex` payload itself. It creates
+a loop device (`/dev/loop-control`) for the payload, then a device-mapper device (`DM_DEV_CREATE`, dm-verity or
+linear) over it, and mounts that at `/apex/<name>@<version>`. All three steps need CAP_SYS_ADMIN in the host's
+user namespace. Waydroid has it, because its LXC container is privileged. lord-droid's unprivileged container
+does not. On the first boot of our 23.2 image, `apexd-bootstrap` waited 20 s for `/dev/loop-control` and then
+failed `DM_DEV_CREATE` with "Bad file descriptor". It is marked `reboot_on_failure`, so init shut Android down
+(`reboot,bootloader,bootstrap-apexd-failed`). That rules out every Android 14+ base, Android 17 included, until
+one of these is chosen:
+
+1. **Host-side activation in lord-droid (new privileged step, needs the maintainer's review: an admin.c/X3
+   exception).** Before starting Android, the root side opens each `/system/apex/*.apex` of the verified image,
+   loop-mounts its payload (`apex_payload.img`, ext4 or erofs) read-only and idmapped like `system.img`, and
+   attaches the mount at `/apex/<name>@<version>` and `/apex/<name>`. It writes `/apex/apex-info-list.xml` and
+   sets `apexd.status=ready`. Inside the image, apexd's bootstrap is patched to accept the pre-activated tree
+   instead of mounting. Cost: about 40 more loop devices per Android start, plus root-side parsing of the APEX
+   zip, which is fixed-format data from the verified image. No dm-verity is needed, because the outer
+   `system.img` is already verified as a whole.
+2. **Image-only "flattened" mode (no host change).** At build time the payloads are unpacked into directories
+   (`/system/apex/<name>/`), and apexd is patched back to the flattened activation it had through Android 14
+   (bind mounts of directories, no loop and no dm). The container needs nothing new. The patch is carried
+   against every base (16, then 17), and updatable-APEX features are lost, which we do not use anyway: the
+   image is updated as a whole by LordOS (§8).
+3. Not recommended: a privileged container (Waydroid's model). That is the isolation lord-droid exists to avoid.
+
+Recommendation: (2) first, because it keeps the container unprivileged with no new exception and it is
+image-only work; (1) only if (2) breaks an APEX that needs a real block device. Estimate for (2), at agent pace:
+1 day of porting `apexd` (flattened path) plus 2–3 incremental build cycles of about 30–60 min each.
+
 ## 4. What is removed, and why
 
 Removed by `LordOSSlim` (`device/lordos/lordos_android_x86_64/Android.mk`, `LOCAL_OVERRIDES_PACKAGES`). To re-add one,
@@ -382,5 +413,6 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | `llvm22-min-tblgen: error while loading shared libraries: libncurses.so.5` | Waydroid's `external/llvm-project` (android-generic, for Mesa) links host tools with `-lncurses`, which resolves to ncurses 5 from the prebuilt glibc 2.17 sysroot. Debian 13 has no libncurses5 | `patches/lineage-23.2/external/llvm-project/0001-host-tools-without-ncurses.patch` drops `-lncurses`, which is unused since LLVM 19 no longer calls `setupterm()` |
 | `meson: command not found` at `MESON_MESA3D/.build.timestamp` (49 % of the build) | Waydroid's Mesa is built by `external/mesa3d/android/mesa3d_cross.mk` with the host's meson, ninja, bison, flex, glslangValidator and python3-mako, outside soong's hermetic tools | `build-host.sh deps` now lists these packages. NVK (nouveau Vulkan, Rust) is dropped so that no Rust toolchain is needed: it is removed from `BOARD_MESA3D_VULKAN_DRIVERS`, and `vulkan.nouveau` from Waydroid's `device.mk` (`patches/lineage-23.2/device/waydroid/waydroid/0001-no-nvk.patch`; kati otherwise fails with "non-existent modules in PRODUCT_PACKAGES: vulkan.nouveau") |
 | Mesa's meson: `Unable to detect linker` / `ld.lld: not found` | `mesa3d_cross.mk` writes an `ld.lld` wrapper that runs `ld.lld` from PATH, i.e. a host lld | `patches/lineage-23.2/external/mesa3d/0001-prebuilt-ld-lld.patch` runs the prebuilt clang's own `ld.lld` |
+| First boot: `apexd-bootstrap: Failed to pre-allocate loop devices ... /dev/loop-control`, then `DM_DEV_CREATE failed for [com.android.crashrecovery]: Bad file descriptor`, then `reboot,bootloader,bootstrap-apexd-failed` | Android 14+ mounts APEXes through loop + device-mapper, which an unprivileged user namespace cannot do (Waydroid's LXC is privileged) | open: see §3.5 (flattened APEX mode in the image, or host-side activation in lord-droid) |
 | Waydroid's 23.2 board builds `system.img` as erofs | — | our `BoardConfig.mk` sets ext4, because lord-droid and `sign.sh` accept ext4 only |
 | Android 16 has no `system/etc/init/bpfloader.rc`; lord-droid's edit of it failed | netbpfload runs from the Tethering APEX | lord-droid edits that file only when it exists. Waydroid's base-patches-36 already let netbpfload/netd run without `bpf(2)` |
