@@ -3,6 +3,11 @@
 # - the slimming overrides (LordOSSlim, Android.mk; every removal is listed in docs/ANDROID-IMAGE.md §4),
 # - our minimal HOME (LordOSHome) instead of Trebuchet,
 # - LordOS boot animation, wallpaper and accent.
+# No Google proprietary prebuilts: no ARM translation (libndk_translation) and no Widevine, like Waydroid's
+# VANILLA images (Waydroid's 23.2 product turns both on by default). No GApps either.
+ANDROID_USE_GAPPS := false
+ANDROID_USE_NDK_TRANSLATION := false
+ANDROID_USE_WIDEVINE := false
 $(call inherit-product, device/waydroid/waydroid/waydroid_x86_64/lineage_waydroid_x86_64.mk)
 
 PRODUCT_NAME := lordos_android_x86_64

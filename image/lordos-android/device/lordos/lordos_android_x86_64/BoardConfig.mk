@@ -1,6 +1,17 @@
 # The board is Waydroid's x86_64 container board; lordos-android only changes the product.
 include device/waydroid/waydroid/waydroid_x86_64/BoardConfig.mk
 
+# lord-droid loop-mounts system.img and vendor.img as ext4 only, and sign.sh accepts only ext4 (no erofs check yet).
+# Waydroid's 23.2 board builds an erofs system image; ours stays ext4.
+BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
+# Waydroid's board reports a Google device's fingerprint for GApps; lordos-android has no GApps and reports its own.
+BUILD_FINGERPRINT :=
+# No ARM translator in the image (lordos_android_x86_64.mk), so no arm64 native-bridge variants of the libraries.
+TARGET_NATIVE_BRIDGE_ABI :=
+TARGET_NATIVE_BRIDGE_ARCH :=
+TARGET_NATIVE_BRIDGE_ARCH_VARIANT :=
+TARGET_NATIVE_BRIDGE_CPU_VARIANT :=
+
 # Signing fails closed. A user build must declare how it is signed; it never falls back silently to the
 # AOSP/LineageOS test keys:
 #   LORDOS_ANDROID_SIGNING=target-files  the normal path: build.sh makes target-files, and sign.sh (the
