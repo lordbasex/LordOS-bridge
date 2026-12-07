@@ -96,6 +96,8 @@ echo "booted"
 
 say "4. Android's on-screen keyboard off (hardware keyboard)"
 adb_sh settings put secure show_ime_with_hard_keyboard 0
+# otherwise the AOSP keyboard's (empty) surface still gets its own "InputMethod" Dock entry
+adb_sh ime disable com.android.inputmethod.latin/.LatinIME >/dev/null 2>&1 || true
 
 say "5. the LordOS-side store backend: F-Droid's signed index, search, install $APP"
 "$STORE" refresh
