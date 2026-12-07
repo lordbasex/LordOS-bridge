@@ -196,6 +196,34 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     the signing user's home) first. Signing, verification and image creation use only those copies, and the
     build's dist directory is only read. Zips are extracted by a small Python extractor that refuses `..` and
     absolute paths and writes symlink entries as plain files.
+  - **The target-files are configuration too.** The releasetools read `META/misc_info.txt` (tool paths such as
+    `avb_avbtool` and `ext_mkuserimg`, plus extra tool arguments), device extensions (`META/releasetools.py`,
+    `tool_extensions`) and a per-APEX `sign_tool` in `META/apexkeys.txt`. Any of these would run build-side code
+    as the signing user. `signing/sanitize_target_files.py` therefore rebuilds the private copy before any tool
+    reads it:
+    - partition trees are kept as data, and no entry may sit beneath a symlink entry;
+    - `IMAGES/`, `OTA/`, every `.py` file and anything named releasetools are dropped;
+    - `META/` keeps only an allowlist of data files;
+    - `misc_info.txt` is rewritten from `signing/misc_info.allow`. An unknown key aborts the run. Values are
+      type-checked, paths must be relative with no `..`, and `*_args` may only use `--prop`,
+      `--hash_algorithm`, `--rollback_index`, `--os_version`, `--os_patch_level` and `--header_version`.
+      `avb_enable` must be false (the signing side has no AVB keys yet), the tool keys are forced to the trusted
+      otatools names, and `tool_extensions` is removed;
+    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names.
+
+    The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (17 cases: a malicious `misc_info`, a
+    planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, and image tampering).
+  - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
+    `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
+    `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool` and `debugfs` run with no
+    keys, no trusted hashes and no passphrase. The password file is deleted as soon as signing ends.
+  - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
+    images are rebuilt from the verified signed copy. Each `system.img`/`vendor.img` must be ext4 (an erofs check
+    is not written yet, so erofs fails closed) and must carry no AVB footer (no AVB is configured). It is then
+    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the verified
+    `SYSTEM/`/`VENDOR/` tree (`signing/compare_image_tree.py`). Only `lost+found` may exist in the image alone.
+    With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
   - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is
     missing; if the passphrase does not open them; or if, after `sign_target_files_apks -o -d <keys>
     --extra_apks/--extra_apex_payload_key <each APEX>`, any APK, APEX or CAPEX has a signer certificate that is not
@@ -220,7 +248,11 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
      that.
   3. The trusted `otatools` hash is only as good as how it was recorded: from a build on the signing VM or by a
      user with no access to the build user's files, never copied from the build's dist directory.
-  4. `apksigner` (Debian's package) and `openssl` parse untrusted APKs and certificates during verification.
+  4. `apksigner` (Debian's package, sandboxed) and `openssl` parse untrusted APKs and certificates during
+     verification. `sign_target_files_apks` parses the sanitized but still build-made APKs and APEXes while it
+     holds the keys (sandboxed: keys read-only, no network, no other file of the signing home).
+  7. The `misc_info` allowlist and the argument flags are a judgement of which settings are pure data. Each
+     addition is reviewed against how the releasetools use that key.
   5. The APEX payload keys are unencrypted `.pem` files (avbtool needs them that way). They rely on the 0700
      directory and the encrypted volume.
   6. The passphrase is typed by a person at each signing run. The signing host's root can read it and the keys.
