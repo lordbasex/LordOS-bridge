@@ -166,7 +166,13 @@ static int wd_version(const char *pkg, long long *code, char *why, size_t why_n)
     char *out = malloc(1 << 20);
     if (!out) WHY("out of memory");
     char *argv[] = { "waydroid", "shell", "--", "dumpsys", "package", (char *)pkg, NULL };
-    int r = run(argv, out, 1 << 20, 60);
+    /* On a test VM (LORDOS_BRIDGE_TEST_VM=1) the person runs the store and `waydroid app install` must run as the
+     * session's user (as root Waydroid says "session is stopped" and installs nothing), while `waydroid shell` needs
+     * root: ask through `sudo -n` with a fixed argv. Never outside a test VM. */
+    char *sudo_argv[] = { "sudo", "-n", "/usr/bin/waydroid", "shell", "--", "dumpsys", "package", (char *)pkg, NULL };
+    const char *tv = getenv("LORDOS_BRIDGE_TEST_VM");
+    int via_sudo = geteuid() != 0 && tv && !strcmp(tv, "1");
+    int r = run(via_sudo ? sudo_argv : argv, out, 1 << 20, 60);
     if (r != 0) {
         last_line(out, why, why_n);
         free(out);

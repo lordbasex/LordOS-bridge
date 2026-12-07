@@ -101,11 +101,9 @@ say "5. the LordOS-side store backend: F-Droid's signed index, search, install $
 "$STORE" refresh
 "$STORE" search "${MVP_SEARCH:-catima}" | head -c 1200; echo
 if ! waydroid app list 2>/dev/null | grep -q "packageName: $APP\$"; then
-    # the waydroid backend confirms the installed versionCode with `waydroid shell` (root on stock Waydroid), so the
-    # install runs under sudo with the person's store folder; the catalog was fetched and checked as the person above
-    SD="${XDG_CACHE_HOME:-$HOME/.cache}/lordos-bridge/store"
-    sudo "$STORE" --root "$SD" --backend waydroid install "$APP"
-    sudo chown -R "$(id -u):$(id -g)" "$SD"
+    # `waydroid app install` runs as the person (the session's user); the backend confirms Android's versionCode
+    # with `sudo -n waydroid shell` because LORDOS_BRIDGE_TEST_VM=1 (stock Waydroid's shell needs root)
+    "$STORE" --backend waydroid install "$APP"
 fi
 waydroid app list | grep -B1 "packageName: $APP\$"
 echo "opening $APP"
