@@ -155,13 +155,13 @@ ccache 30–50 GB), **32 GB RAM** recommended (16 GB + 32 GB swap and `JOBS=8` w
 and **16+ cores**. Debian 13 or Ubuntu LTS guest, `repo`, `git-lfs`, `openjdk`, the usual AOSP host packages,
 `librsvg2-bin`, `imagemagick`, `zip`.
 
-PROXMOX_HOST on 2026-12-06 (checked, nothing changed): 16 cores, load average 30; **31 GB RAM with 27 GB used, 3 GB
+Our Proxmox host (`PROXMOX_HOST`) on 2026-12-06 (checked, nothing changed): 16 cores, load average 30; **31 GB RAM with 27 GB used, 3 GB
 free and 5 of 7 GB swap used** by the running test VMs (128, 131, 135, 136, 146, 148, 149, 150 and 106, which is not
 ours); `local-lvm` thin pool 794 GB with **303 GB physically free** and the pool already overcommitted by the VMs'
 virtual sizes; root filesystem 93 % full. A 300+ GB build VM would push the thin pool to ~100 %, and a full pool
 corrupts every VM on it; and there is no RAM for a 16–32 GB VM. **The build cannot run there now.** Options:
 
-1. Add to PROXMOX_HOST a dedicated SSD (≥ 1 TB, its own storage, not `local-lvm`) and +32 GB RAM (64 GB total), then a
+1. Add to the Proxmox host a dedicated SSD (≥ 1 TB, its own storage, not `local-lvm`) and +32 GB RAM (64 GB total), then a
    build VM: 16 vCPU, 32 GB RAM, 500 GB disk on the new SSD.
 2. A separate build machine (bare metal or cloud): 16–32 cores, 64 GB RAM, 500 GB SSD. The signing keys then live
    on that machine only (§6); the maintainer decides which machine holds them.

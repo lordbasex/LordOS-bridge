@@ -1,7 +1,7 @@
 # Android devices and privacy (stage A3 prototype)
 
-Agent "droid-devices", 2026-12-06. Test VM only: PROXMOX_HOST VM **151 `lbr-devices`** (a full clone of 148
-`lbr-droid`, 4 GB, 192.168.0.43, `ssh lbr-devices`). Nothing here runs on a person's computer, and nothing here is
+Agent "droid-devices", 2026-12-06. Test VM only: Proxmox VM **151 `lbr-devices`** (a full clone of 148
+`lbr-droid`, 4 GB, e.g. 192.168.0.43, `ssh lbr-devices`). Nothing here runs on a person's computer, and nothing here is
 written in LordOS yet: every LordOS hook below is a proposal for the maintainer's review.
 
 The rule for all three devices: **Android gets nothing by default.** Each device is lent by the person's decision,

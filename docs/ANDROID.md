@@ -163,7 +163,7 @@ compatible with this MIT repository, and the WSA images they build on belong to 
 
 ## 9. Prototype (stage A0, part 1: stock Waydroid on lord-server)
 
-Run on 2026-12-06 on a throwaway PROXMOX_HOST VM (VM 147, clone of a clean LordOS 0.8.9 install updated to the
+Run on 2026-12-06 on a throwaway Proxmox test VM (VM 147, clone of a clean LordOS 0.8.9 install updated to the
 0.8.10~ws231 test packages; 4 cores, 4 GB RAM; virtio-gpu **without 3D**, because the Proxmox host has no render node).
 Stock Waydroid 1.6.3 from its official repository (`repo.waydro.id`, `trixie main`, key
 `7CE0331F71E0A238BB1002D70E406D181DCEE19C`). Only F-Droid was installed in Android (its APK checked with F-Droid's
@@ -215,7 +215,7 @@ Part 2: the same images in an unprivileged user-namespace container, §9.2.
 **Result: yes.** Waydroid's VANILLA LineageOS 20 images boot to the home screen (Trebuchet focused, user 0
 `RUNNING_UNLOCKED`, `sys.boot_completed=1`) in a user-namespace container started by our own launcher, with no LXC,
 no Waydroid Python and no privileged container. Code: `android/launcher/` (C, libc and kernel headers only), tests in
-`tests/droid_test.c`, how to run it in [docs/proto/droid-howto.md](proto/droid-howto.md). Test VM: PROXMOX_HOST VM 148
+`tests/droid_test.c`, how to run it in [docs/proto/droid-howto.md](proto/droid-howto.md). Test VM: Proxmox VM 148
 `lbr-droid` (4 vCPU, 6 GB, LordOS 0.8.10~ws231, kernel 6.12.117+deb13, headless lord-server 1280x800, no GPU).
 
 How it is built (docs/ANDROID.md §7, as implemented):

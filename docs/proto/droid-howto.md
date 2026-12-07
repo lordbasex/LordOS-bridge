@@ -5,11 +5,12 @@ For agents and people working on the test VM only. `lord-droid` is the prototype
 
 ## The VM
 
-- PROXMOX_HOST VM **148 `lbr-droid`** (4 vCPU, 6 GB, balloon min 2 GB): a clone of VM 128's snapshot `base-08963` with
+- Proxmox VM **148 `lbr-droid`** on your Proxmox host (`PROXMOX_HOST`) (4 vCPU, 6 GB, balloon min 2 GB): a clone of VM 128's snapshot `base-08963` with
   the ws231 test packages (`lordos 0.8.10~ws231`). LordOS runs a **headless** lord-server session (1280x800) for user
   `prueba` (uid 1000); there is no physical screen in this VM, so `qm monitor ... screendump` shows nothing.
-- `ssh lbr-droid` (192.168.0.40, user `prueba`, key login, passwordless sudo for this test VM only, in
-  `/etc/sudoers.d/90-lbr-droid-test`).
+- `ssh "$LBR_VM"`: set `LBR_VM` to the VM's ssh destination, e.g. `LBR_VM=prueba@192.168.0.40` (an example
+  address) or an ssh alias such as `lbr-droid` in `~/.ssh/config` (user `prueba`, key login, passwordless sudo for
+  this test VM only, in `/etc/sudoers.d/90-lbr-droid-test`).
 - Source copy: `~/lbr` (rsync of the worktree); installed binary: `/usr/local/sbin/lord-droid`.
 - Images: `/var/lib/lordos/android/images/{system,vendor}.img` (root 0644), Waydroid's official VANILLA
   `lineage-20.0-20260927` system and MAINLINE `lineage-20.0-20261022` vendor, SHA-256 checked against
@@ -18,7 +19,7 @@ For agents and people working on the test VM only. `lord-droid` is the prototype
 ## Start, stop, look
 
 ```sh
-ssh lbr-droid
+ssh "$LBR_VM"
 sudo modprobe binder_linux devices=binder,hwbinder,vndbinder   # once per boot (future admin.c X1)
 sudo sh -c 'for m in ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy; do modprobe $m; done'  # once per boot
 sudo lord-droid start 1000              # add --multiwin for one Wayland window per Android app, --mic to allow the mic
@@ -37,8 +38,8 @@ Android: `sudo lord-droid stop 1000 && sudo rm -rf /var/lib/lordos/android/1000/
 Rebuilding after a change in the worktree (from the development machine):
 
 ```sh
-rsync -a --delete --exclude build --exclude .git ./ lbr-droid:lbr/
-ssh lbr-droid 'cd lbr && make build/lord-droid && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid'
+rsync -a --delete --exclude build --exclude .git ./ "$LBR_VM":lbr/
+ssh "$LBR_VM" 'cd lbr && make build/lord-droid && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid'
 ```
 
 ## Windows (for the window-management work)

@@ -28,7 +28,7 @@ working), with the wall-clock time at our usual pace of several agents in parall
 ## A0 · Android spike (prototype)
 
 Deliverables: a page of screenshots and findings (docs/ANDROID.md, "Prototype"), a yes/no on each piece, and the
-exact list of LordOS hooks. Runs only on a throwaway PROXMOX_HOST test VM with LordOS test packages; stock Waydroid
+exact list of LordOS hooks. Runs only on a throwaway Proxmox test VM with LordOS test packages; stock Waydroid
 from its official repository is acceptable there only to measure. Only F-Droid is installed; GApps, libhoudini and
 libndk are not downloaded.
 
@@ -57,7 +57,7 @@ Deliverables:
 8. `lordos-bridge`: `doctor` reports binder, pasta and images; `detect app.apk` (ABIs, min SDK) feeds the Store's "will it
    run" label; `lordos-bridge android install <apk>` for the terminal.
 9. Tests: launcher plan tests, admin refusal tests, binder client fuzz, F-Droid index parser tests and fuzz, a headless
-   lord-server test with a fake `waydroid.*` client, e2e on a PROXMOX_HOST test VM with screenshots, a Claude Security
+   lord-server test with a fake `waydroid.*` client, e2e on a Proxmox test VM with screenshots, a Claude Security
    review per feature.
 
 LordOS hooks (each to be approved; details in docs/ANDROID.md §6):
@@ -209,8 +209,8 @@ and a separate fail-closed signing step (sanitised target-files, sandboxed signe
 (Android 16)** first with Waydroid's `dev/lineage-23.2` tree, then our own port to 24.x; fall back to 23.2 if 24 needs a
 host-kernel feature Debian's 6.12 lacks. A monthly patch cadence is a standing cost.
 
-**Pending decisions:** a build host (PROXMOX_HOST has no room today: ~300–400 GB disk, 32 GB RAM, 16+ cores per base;
-options: a dedicated SSD + RAM on PROXMOX_HOST, or a separate build machine) and **where the signing keys live** (a
+**Pending decisions:** a build host (our Proxmox host has no room today: ~300–400 GB disk, 32 GB RAM, 16+ cores per base;
+options: a dedicated SSD + RAM on the Proxmox host, or a separate build machine) and **where the signing keys live** (a
 separate signing VM or machine, chosen by the maintainer). Nothing is built or signed until he decides.
 
 ## A6 · VM-grade isolation

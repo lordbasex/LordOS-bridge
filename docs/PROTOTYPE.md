@@ -12,10 +12,10 @@ container, docs/ANDROID.md §7) takes its place once the LordOS hooks are approv
 
 | | |
 |---|---|
-| Where | PROXMOX_HOST, VM **149 `lbr-mvp`** |
-| Address | `192.168.0.41` (DHCP; check `ip neigh` on PROXMOX_HOST if it changes) |
+| Where | your Proxmox host (`PROXMOX_HOST`), VM **149 `lbr-mvp`** |
+| Address | `$LBR_VM`, e.g. `192.168.0.41` (example address; DHCP: check `ip neigh` on the Proxmox host if it changes) |
 | System | LordOS 0.8.9 install, updated to the 0.8.10~ws231 test packages; 4 cores, 6 GB RAM, virtio-gpu without 3D |
-| User | `prueba`; the password is in the maintainer's private file a private file on the maintainer's machine, and the maintainer's ssh key works. sudo needs no password on this VM (test only). |
+| User | `prueba`; the password is kept privately by the maintainer, outside the repository, and key login works. sudo needs no password on this VM (test only). |
 | Already done | Waydroid 1.6.3 installed and initialised (VANILLA image), `lordos-bridge` built in `~/lordos-bridge`, Catima installed from F-Droid |
 
 Open the VM's console in Proxmox (or use the `screendump` helper), sign in on the LordOS lock screen if it is locked.
