@@ -58,8 +58,30 @@ Every surface the person sees is LordOS's; Android is never shown as a desktop o
 Image side (docs/ANDROID-IMAGE.md §4, §7): LordOS's crown boot animation, Royal Flow wallpaper, accent #0A84FF and the
 dark theme for Android's own dialogs, no setup wizard, no launcher and no store client in the image. LordOS side (still
 to build): the loading window, the badge and the launcher section, window titles and icons from the app's label and
-icon (never "Waydroid"), and the Store section. Third-party apps keep their own names and logos (F-Droid's included);
+icon (never "Waydroid"; icons as in §3.2), and the Store section. Third-party apps keep their own names and logos (F-Droid's included);
 they are never re-skinned as LordOS's.
+
+### 3.2 Android app icons (maintainer's rule, 2026-12-07)
+
+Each Android app shows its own icon, reshaped to LordOS's native icon format, with a small green "A" badge, in the
+launcher, Search, the Dock and the window's title bar (multi-window: the same composed icon for the window as for its
+Dock entry).
+
+- **Source**: the app's own icon. For an adaptive icon, compose the background and foreground layers full-bleed
+  (ignore the monochrome layer); for a legacy icon, use its bitmap.
+- **Shape**: LordOS's native app icon format, the same as LordOS's own apps: the squircle (corner radius 0.225 of the
+  size, as `LetterIcon` in LordOS `sdk/apps.js` and the bundled app icons), the same size grid, inner padding/safe
+  zone and shadow. An adaptive icon's full-bleed layers fill the squircle (Android's own mask is not used); a legacy
+  bitmap sits inside the safe zone on a plate. The badge is drawn like LordOS's other corner marks
+  (`withTerminalMark`, `webProfileIcon`): bottom end corner, about 0.42 of the size, mirrored in right-to-left.
+- **Untrusted data**: APKs and their resources are untrusted. Icons are never parsed or rendered in `lord-server`.
+  The preferred path needs no new host parser: Android's own PackageManager, inside the container (already the
+  untrusted, sandboxed side), resolves the icon and an image-side agent draws the composed layers to a PNG of a fixed
+  size; the host then accepts only that PNG through the existing checked path (`lord-droid-wm`: size and dimension
+  limits, re-encoded by a sandboxed decoder that receives fds only, lord-media style) before LordOS applies its mask
+  and badge. The image-side agent replaces Waydroid's icon export (its `WayDroidService`, which the 23.2 image lacks).
+  **Needs the maintainer's approval** if the icon must instead come from the APK on the host (a new parsing capability:
+  resources.arsc, binary XML and adaptive-icon drawables in a sandboxed helper such as lordos-bridge-store's).
 
 ## 4. Stores
 
