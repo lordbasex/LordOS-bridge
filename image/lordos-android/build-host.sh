@@ -4,6 +4,7 @@
 # test build needs. Every step is idempotent and can be re-run after an interruption.
 #
 #   build-host.sh deps         check the host tools; prints the apt command for what is missing (never runs sudo)
+#   build-host.sh swap PATH... replace files of a TEST image copy with freshly built ones (hot swap, see swap_)
 #   build-host.sh repo-tool    fetch Google's `repo` launcher, verify its signature and pinned sha256
 #   build-host.sh bootstrap    repo init + Waydroid fragments (sha256 from manifests/waydroid.lock) + sync,
 #                              then write manifests/$BASE.pinned.xml (read it and commit it before `sync`)
@@ -404,6 +405,58 @@ fdroid_apk() {
     mv "$d/F-Droid.apk.new" "$d/F-Droid.apk"
 }
 
+# Hot swap for TEST iterations: copy the latest TEST images to $DIST/hotswap-$BASE-TEST (once, or again with
+# SWAP_FRESH=1) and replace files in that copy with the ones the last `make <module>` left in $OUT, keeping each
+# file's mode, owner and extended attributes (SELinux label, file capabilities). debugfs edits the ext4 image as a
+# file: no root, no loop device. Then: IMAGES=$DIST/hotswap-$BASE-TEST build-host.sh test-boot. TEST images only;
+# the full build stays the confirmation.
+#   build-host.sh swap system/bin/netd vendor/lib64/foo.so ...     (paths as under $OUT)
+swap_() {
+    local OUT dfs=$TOP/out/host/linux-x86/bin/debugfs_static src=$DIST/latest-$BASE-TEST hs=$DIST/hotswap-$BASE-TEST
+    local p f img inimg st mode uid gid ea cmds tmp
+    [ $# -gt 0 ] || die "swap: name the files, as paths under the product out dir (system/bin/netd ...)"
+    OUT=$(sed -n 's/^OUT=//p' "$STATE/out.env")
+    [ -x "$dfs" ] || die "no $dfs (build debugfs_static first)"
+    if [ ! -f "$hs/lordos-android-TEST-system.img" ] || [ "${SWAP_FRESH:-0}" = 1 ]; then
+        mkdir -p "$hs"
+        for f in system vendor; do cp --sparse=always --reflink=auto "$src/lordos-android-TEST-$f.img" "$hs/"; done
+        cp "$src/SHA256SUMS" "$hs/" 2>/dev/null || true
+        echo "TEST — not for release (hot-swapped copy of $(readlink -f "$src"))" > "$hs/TEST-NOT-FOR-RELEASE.txt"
+    fi
+    tmp=$(mktemp -d)
+    for p in "$@"; do
+        f=$OUT/$p
+        [ -f "$f" ] || die "swap: $f is not a file"
+        case $p in
+            system/*) img=system; inimg=/$p ;;
+            vendor/*) img=vendor; inimg=/${p#vendor/} ;;
+            *) die "swap: $p is neither under system/ nor vendor/" ;;
+        esac
+        img=$hs/lordos-android-TEST-$img.img
+        st=$("$dfs" -R "stat $inimg" "$img" 2>/dev/null) || true
+        echo "$st" | grep -q '^Inode:' || die "swap: $inimg is not in $(basename "$img") (only existing files are swapped)"
+        mode=$(echo "$st" | sed -n 's/.*Mode: *\([0-7]*\).*/\1/p' | head -1)
+        uid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1/p')
+        gid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\2/p')
+        cmds=$tmp/cmds; : > "$cmds"
+        echo "rm $inimg" >> "$cmds"
+        echo "write $f $inimg" >> "$cmds"
+        echo "sif $inimg mode 0100$mode" >> "$cmds"
+        echo "sif $inimg uid $uid" >> "$cmds"
+        echo "sif $inimg gid $gid" >> "$cmds"
+        for ea in $(echo "$st" | sed -n 's/^  \([a-z.]*\) (.*/\1/p'); do
+            "$dfs" -R "ea_get -f $tmp/$ea $inimg $ea" "$img" >/dev/null 2>&1 || die "swap: cannot read $ea of $inimg"
+            echo "ea_set -f $tmp/$ea $inimg $ea" >> "$cmds"
+        done
+        "$dfs" -w -f "$cmds" "$img" >/dev/null 2>"$tmp/err" || die "swap: debugfs failed on $inimg: $(cat "$tmp/err")"
+        st=$("$dfs" -R "stat $inimg" "$img" 2>/dev/null)
+        echo "$st" | grep -q "Size: *$(stat -c %s "$f")\$" || die "swap: $inimg has the wrong size after the write (image full?)"
+        echo "swapped $inimg in $(basename "$img") (mode $mode, $uid:$gid, $(echo "$st" | grep -c '^  [a-z]') xattrs)"
+    done
+    ( cd "$hs" && sha256sum lordos-android-TEST-system.img lordos-android-TEST-vendor.img > SHA256SUMS )
+    echo "images: $hs (IMAGES=$hs build-host.sh test-boot)"
+}
+
 # The test VM keeps Waydroid's images and /data for the other agents: boot-check.sh moves them aside under the
 # VM's lock and puts them back. lord-droid from this branch (it has --native-route) is installed beside the
 # others as /usr/local/sbin/lord-droid-image; the shared /usr/local/sbin/lord-droid is not touched.
@@ -560,6 +613,7 @@ case ${1:-} in
     build) deps >/dev/null && step build build_ ;;
     collect) step collect collect ;;
     make) shift; deps >/dev/null && step make make_ "$@" ;;
+    swap) shift; swap_ "$@" ;;
     test-boot) step test-boot test_boot ;;
     vm-import) step vm-import vm_import ;;
     vm-start) vm_start ;;
