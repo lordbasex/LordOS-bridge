@@ -54,8 +54,9 @@ fi
 say "3. rendering"
 soft=0
 if ! ls /dev/dri/renderD* >/dev/null 2>&1; then soft=1
-elif [ "$(basename "$(readlink -f /sys/class/drm/renderD128/device/driver 2>/dev/null)")" = virtio-pci ] &&
-     ! sudo sh -c 'grep -qs virgl /sys/kernel/debug/dri/*/virtio-gpu-features'; then soft=1
+# a virtio GPU (virtual machines) has 3D only with virgl: debugfs says "virgl : yes"
+elif sudo sh -c 'ls /sys/kernel/debug/dri/*/virtio-gpu-features' >/dev/null 2>&1 &&
+     ! sudo sh -c 'grep -Eqs "^virgl +: yes" /sys/kernel/debug/dri/*/virtio-gpu-features'; then soft=1
 fi
 P=/var/lib/waydroid/waydroid_base.prop
 if [ $soft = 1 ] && ! grep -q '^ro.hardware.egl=swiftshader' $P; then
