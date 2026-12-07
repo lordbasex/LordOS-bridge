@@ -249,6 +249,14 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
         lshot fdroid
         sh_ logcat -d > "$RES/logcat-fdroid.txt" || true
         if [ -n "$(sh_ pidof org.fdroid.fdroid)" ]; then log "PASS F-Droid: running"; else log "FAIL F-Droid: not running"; fi
+        if [ -n "$MW" ]; then   # its own normal-size LordOS window: a freeform task with bounds smaller than the display
+            sh_ dumpsys activity activities > "$RES/activities.txt" || true
+            FT=$(grep -m1 -E '^ *\* Task\{.*org\.fdroid\.fdroid' "$RES/activities.txt" || true)
+            FB=$(grep -A3 -E '^ *\* Task\{.*org\.fdroid\.fdroid' "$RES/activities.txt" | grep -o 'mBounds=Rect([^)]*)' | head -1 || true)
+            case $FT in *mode=freeform*) log "PASS F-Droid window: freeform task, $FB" ;; *) log "FAIL F-Droid window: not freeform (${FT:-no task})" ;; esac
+            grep -c 'creating toplevel' "$RES/logcat-fdroid.txt" 2>/dev/null | sed 's/^/  hwcomposer toplevels: /' | tee -a "$RES/summary.txt" || true
+            if grep -q 'host resized .*display' "$RES/logcat-fdroid.txt" 2>/dev/null; then log "FAIL display: the host resized Android's display"; fi
+        fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
         grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
     else log "FAIL F-Droid: pm install"; fi

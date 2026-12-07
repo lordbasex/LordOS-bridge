@@ -245,7 +245,9 @@ int main(int argc, char **argv) {
     if (!strcmp(cmd, "app")) {
         /* app <uid> launch <package>: open an app as its own LordOS window. In multi-window mode Waydroid's
          * hwcomposer gives tasks their own windows only once waydroid.active_apps names an app (unset, it stays
-         * in closed mode and shows nothing), so set it, then start the app's launcher activity. The package is
+         * in closed mode and shows nothing), so set it, then start the app's launcher activity in freeform windowing (5):
+         * Android 16 puts it in the display's desk as a task of its own size, which the hwcomposer shows as a normal-size
+         * LordOS window (a plain start lands fullscreen until a desk is active). The package is
          * checked (letters, digits, '_' and dots) before it goes into the shell command. */
         if (i + 3 != argc || strcmp(argv[i + 1], "launch") || !pkg_ok(argv[i + 2])) return usage();
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
@@ -256,7 +258,7 @@ int main(int argc, char **argv) {
                  "setprop waydroid.active_apps %s && "
                  "a=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
                  "-c android.intent.category.LAUNCHER %s | tail -1) && "
-                 "case $a in */*) exec am start -W -n \"$a\" ;; *) echo \"no launcher activity\" >&2; exit 1 ;; esac",
+                 "case $a in */*) exec am start -W --windowingMode 5 -n \"$a\" ;; *) echo \"no launcher activity\" >&2; exit 1 ;; esac",
                  p, p);
         char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/sh", "-c", sh, NULL };
         execv(av[0], av);
