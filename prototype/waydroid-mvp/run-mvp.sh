@@ -107,6 +107,7 @@ if ! waydroid app list 2>/dev/null | grep -q "packageName: $APP\$"; then
 fi
 waydroid app list | grep -B1 "packageName: $APP\$"
 echo "opening $APP"
+sleep 4   # Android finishes registering a just-installed app before its launcher intent resolves
 waydroid app launch "$APP"
 
 if [ "${MVP_FDROID_APP:-0}" = 1 ]; then
