@@ -146,7 +146,11 @@ static int wd_start(void) {
     if (run(a, NULL, 0)) return -1;
     char *const b[] = {"waydroid", "prop", "set", "persist.waydroid.multi_windows", "true", NULL};
     run(b, NULL, 0);
-    char *const c[] = {"systemd-run", "--user", "--unit=lordos-bridge-waydroid-session", "/usr/bin/waydroid", "session", "start", NULL};
+    /* the user manager does not always have the session's Wayland variables: pass the caller's (--setenv=NAME
+     * without a value copies it); --collect so a failed run does not block the unit name next time */
+    char *const c[] = {"systemd-run", "--user", "--collect", "--unit=lordos-bridge-waydroid-session",
+                       "--setenv=WAYLAND_DISPLAY", "--setenv=XDG_RUNTIME_DIR",
+                       "/usr/bin/waydroid", "session", "start", NULL};
     return run(c, NULL, 0);
 }
 static int wd_stop(void) { const char *hook = "X3:android-stop"; RUN("waydroid", "session", "stop"); }
