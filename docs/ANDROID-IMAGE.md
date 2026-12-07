@@ -184,21 +184,46 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the
   maintainer's machine or another host; the SHA-256 fingerprints are printed and go into this document after the
   first build. Backups (encrypted, offline) are the maintainer's call; losing the platform key forces a `/data` wipe.
-- **`sign.sh`** stops before writing any image if: a base key or any APEX's container/payload key is missing; the
-  passphrase does not open them; after `sign_target_files_apks -o -d <keys> --extra_apks/--extra_apex_payload_key
-  <each APEX>`, **any** APK, APEX or CAPEX in the signed target-files has a signer certificate that is not one of
-  ours (allowlist of our certificates plus `signing/presigned-allow.txt`, empty on purpose), any APEX payload public
-  key differs from ours, `ro.build.tags` is not `release-keys`, `test-keys` appears in a build.prop, or an OTA
-  certificate is not ours. Only then `img_from_target_files` writes `lordos-android-system.img` and
-  `lordos-android-vendor.img` and their SHA256SUMS.
+- **`sign.sh <dist dir> <base>`** (signing user only) treats everything from the build side as data, never as code:
+  - **Tools:** `sign_target_files_apks`, `avbtool` and `img_from_target_files` come from the signing side's own
+    `otatools.zip` (`/home/lordos-sign/otatools/<base>/otatools.zip`), built from the same reviewed, committed
+    pinned manifest on the signing VM, or by a tools user with no key access. It must match the sha256 the signing
+    user recorded out of band in `/home/lordos-sign/trusted/otatools-<base>.sha256` (owned by the signing user,
+    0700 directory). A tools zip inside the build's dist directory is refused. The build's own `otatools.zip` is
+    never run. The passphrase file sits in a private tmpfs directory, is read only by these trusted tools, and is
+    deleted as soon as signing ends.
+  - **No TOCTOU:** the unsigned target-files and the tools are copied into a private work directory (mode 0700, in
+    the signing user's home) first. Signing, verification and image creation use only those copies, and the
+    build's dist directory is only read. Zips are extracted by a small Python extractor that refuses `..` and
+    absolute paths and writes symlink entries as plain files.
+  - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is
+    missing; if the passphrase does not open them; or if, after `sign_target_files_apks -o -d <keys>
+    --extra_apks/--extra_apex_payload_key <each APEX>`, any APK, APEX or CAPEX has a signer certificate that is not
+    ours (allowlist of our certificates plus `signing/presigned-allow.txt`, empty on purpose), any APEX payload
+    public key differs from ours, `ro.build.tags` is not `release-keys`, `test-keys` appears in a build.prop, or an
+    OTA certificate is not ours.
+  - **Outputs** go only into a new directory `/home/lordos-sign/out/<base>-<time>/` (created with `mkdir`, so it
+    fails if the directory already exists; parent 0700 and the signing user's). Files are written with `install`:
+    `lordos-android-system.img`, `lordos-android-vendor.img`, the signed target-files, `SHA256SUMS` and `INPUTS`
+    (the hashes of the unsigned input and of the tools). Publishing reads from there.
 - **`BoardConfig.mk`** refuses (`$(error …)`) a `user` build that does not declare
   `LORDOS_ANDROID_SIGNING=target-files` (the normal path, signed later by `sign.sh`) or `inline` with every base key
   present in `LORDOS_ANDROID_KEYS`. There is no silent fallback to the AOSP test keys. `userdebug`/`eng` builds may
   use test keys and are never published.
-- **Residual risk.** `sign.sh` runs `sign_target_files_apks`, `avbtool` and `img_from_target_files` from the
-  `otatools.zip` the build produced, so it trusts the pinned sources (below) that built them; a compromised source
-  tree could still produce a malicious image that we then sign. That is why sources are pinned and reviewed (§8),
-  and why a separate signing VM that builds its own `otatools` from the same pinned manifest is the next step.
+- **Remaining trust assumptions** (accepted, written down):
+  1. The pinned manifest is the root of trust. Whoever reviews and commits `manifests/<base>.pinned.xml` vouches
+     for the sources. Both the image and the signing side's `otatools` are built from them, so a malicious
+     upstream commit inside the pin reaches both.
+  2. The build user decides what goes into the image. `sign.sh` checks who signed what, not what the code does. A
+     compromised build user can produce a harmful image that verifies and gets our signature; only review and
+     a reproducible rebuild (a second, independent build of the same pin compared file by file, planned) catch
+     that.
+  3. The trusted `otatools` hash is only as good as how it was recorded: from a build on the signing VM or by a
+     user with no access to the build user's files, never copied from the build's dist directory.
+  4. `apksigner` (Debian's package) and `openssl` parse untrusted APKs and certificates during verification.
+  5. The APEX payload keys are unencrypted `.pem` files (avbtool needs them that way). They rely on the 0700
+     directory and the encrypted volume.
+  6. The passphrase is typed by a person at each signing run. The signing host's root can read it and the keys.
 
 ## 7. Branding and the Android trademark
 
@@ -224,7 +249,7 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   `build.sh bootstrap` (the only step that follows branches) → review the diff of the new
   `manifests/<base>.pinned.xml` (every project at a commit SHA) and commit it → `build.sh sync` (refuses an
   uncommitted pin or a project without a SHA) → `build.sh patch` (our patches must apply cleanly; a failure is fixed the same day)
-  → `build.sh build` (unsigned target-files) → `sign.sh` as the signing user (§6) → boot test in the container (§9) → publish `lordos-android-system.img`/`-vendor.img` in the
+  → `build.sh build` (unsigned target-files) → `sign.sh <dist> <base>` as the signing user (§6) → boot test in the container (§9) → publish `lordos-android-system.img`/`-vendor.img` in the
   LordOS APT repository as a package (`lordos-android-image`, signed with the APT key as every other package, by the
   maintainer). lord-droid swaps images on the next Android start; `/data` stays.
 - Supply chain: Waydroid's manifest generator script is **not** run. `build.sh bootstrap` downloads only its three

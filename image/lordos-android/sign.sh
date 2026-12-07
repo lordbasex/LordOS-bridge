@@ -1,63 +1,117 @@
 #!/bin/bash
-# Signs a lordos-android build and verifies it. Run ONLY as the signing user (docs/ANDROID-IMAGE.md §6),
-# never as the build user. Fails closed: a missing key, a test key or a certificate that is not ours stops it
-# before any image is written.
-#   sign.sh <dist dir from build.sh>          KEYS (default /home/lordos-sign/keys)
+# Signs a lordos-android build and verifies it. Run ONLY as the signing user (docs/ANDROID-IMAGE.md §6), never as
+# the build user. Fails closed: a missing key, an untrusted tool, a test key or a certificate that is not ours
+# stops it before any image is written.
+#
+#   sign.sh <dist dir from build.sh> <base>
+#
+# Trust rules:
+# - Nothing executable comes from the build side. The tools (sign_target_files_apks, avbtool,
+#   img_from_target_files) come from the SIGNING side's own otatools.zip ($OTATOOLS), built from the reviewed,
+#   committed pinned manifest on the signing VM (or by a tools user that has no key access), and checked against a
+#   sha256 the signing user recorded out of band in $TRUST/otatools-<base>.sha256 (0600, 0700 directory).
+# - The build side's dist dir is only read: inputs are copied into a private tmpfs work dir and everything is
+#   signed, verified and imaged from those copies.
+# - Results go only into a new directory owned by the signing user ($OUTROOT/<name>), never into the dist dir.
 set -euo pipefail
 umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
-DIR=$(cd "${1:?dist dir}" && pwd)
-KEYS=${KEYS:-/home/lordos-sign/keys}
+DIR=${1:?usage: sign.sh <dist dir> <base>}
+BASE=${2:?usage: sign.sh <dist dir> <base>}
+SIGNHOME=${SIGNHOME:-/home/lordos-sign}
+KEYS=${KEYS:-$SIGNHOME/keys}
+TRUST=${TRUST:-$SIGNHOME/trusted}
+OTATOOLS=${OTATOOLS:-$SIGNHOME/otatools/$BASE/otatools.zip}
+OUTROOT=${OUTROOT:-$SIGNHOME/out}
 BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth"
 die() { echo "sign.sh: $*" >&2; exit 1; }
 command -v apksigner >/dev/null || die "missing apksigner (Debian package apksigner)"
+case $BASE in *[!A-Za-z0-9._-]*) die "bad base name" ;; esac
 
-[ "$(stat -c %U:%a "$KEYS")" = "$(id -un):700" ] || die "$KEYS must be the signing user's, mode 0700"
-(cd "$DIR" && sha256sum -c --quiet unsigned.sha256) || die "unsigned target-files changed since the build"
-TF=$DIR/unsigned-target_files.zip
+me=$(id -un)
+private_dir() { [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %U:%a "$1")" = "$me:700" ] || die "$1 must be a real directory of $me, mode 0700"; }
+private_dir "$KEYS"; private_dir "$TRUST"; private_dir "$OUTROOT"
+[ -f "$TRUST/otatools-$BASE.sha256" ] && [ ! -L "$TRUST/otatools-$BASE.sha256" ] || die "no trusted otatools hash for $BASE"
+[ "$(stat -c %U "$TRUST/otatools-$BASE.sha256")" = "$me" ] || die "trusted hash file not owned by $me"
+case $(cd "$(dirname "$OTATOOLS")" && pwd -P)/ in "$(cd "$DIR" && pwd -P)"/*) die "otatools must not come from the build dist dir" ;; esac
+
+# Work dir in the signing user's own home (images are GBs, too big for tmpfs); passphrase file in tmpfs.
+WORK=$(mktemp -d "$SIGNHOME/work.XXXXXX")
+PWDIR=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
+trap 'rm -rf "$WORK" "$PWDIR"' EXIT
+
+# Copy inputs first; from here on only the copies are used (no TOCTOU with the build user).
+cp --no-dereference -- "$DIR/unsigned-target_files.zip" "$WORK/unsigned.zip"
+[ -f "$WORK/unsigned.zip" ] && [ ! -L "$WORK/unsigned.zip" ] || die "unsigned target-files is not a regular file"
+cp --no-dereference -- "$OTATOOLS" "$WORK/otatools.zip"
+[ -f "$WORK/otatools.zip" ] && [ ! -L "$WORK/otatools.zip" ] || die "otatools is not a regular file"
+want=$(awk '{print $1; exit}' "$TRUST/otatools-$BASE.sha256")
+have=$(sha256sum "$WORK/otatools.zip" | cut -d' ' -f1)
+[ -n "$want" ] && [ "$want" = "$have" ] || die "otatools.zip does not match the trusted hash"
+UNSIGNED_SHA=$(sha256sum "$WORK/unsigned.zip" | cut -d' ' -f1)
+echo "input unsigned target-files sha256 $UNSIGNED_SHA (content is checked after signing, not trusted)"
+
+# Extract zips without creating symlinks or leaving the target directory (entries become regular files).
+extract() {
+    python3 -I - "$1" "$2" <<'PY'
+import os, shutil, sys, zipfile
+src, dest = sys.argv[1], os.path.realpath(sys.argv[2])
+os.makedirs(dest, exist_ok=True)
+with zipfile.ZipFile(src) as z:
+    for i in z.infolist():
+        p = os.path.realpath(os.path.join(dest, i.filename))
+        if not (p == dest or p.startswith(dest + os.sep)):
+            sys.exit("unsafe path in zip: " + i.filename)
+        if i.is_dir():
+            os.makedirs(p, exist_ok=True); continue
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with z.open(i) as r, open(p, "xb") as w:
+            shutil.copyfileobj(r, w, 1 << 20)
+PY
+}
 
 # 1. Every key we need must exist: the APK keys and one container + payload key per APEX in the build.
 missing=()
 for k in $BASE_KEYS; do
     [ -f "$KEYS/$k.pk8" ] && [ -f "$KEYS/$k.x509.pem" ] || missing+=("$k")
 done
-mapfile -t APEXES < <(unzip -p "$TF" META/apexkeys.txt | sed -n 's/^name="\([^"]*\)".*/\1/p')
+mapfile -t APEXES < <(unzip -p "$WORK/unsigned.zip" META/apexkeys.txt | sed -n 's/^name="\([^"]*\)".*/\1/p')
 [ ${#APEXES[@]} -gt 0 ] || die "no APEX list in META/apexkeys.txt"
 for a in "${APEXES[@]}"; do
+    case $a in *[!A-Za-z0-9._-]*) die "odd APEX name: $a" ;; esac
     n=${a%.apex}; n=${n%.capex}
     for f in "$n.pk8" "$n.x509.pem" "$n.pem"; do [ -f "$KEYS/apex/$f" ] || missing+=("apex/$f"); done
 done
 [ ${#missing[@]} -eq 0 ] || die "missing keys (keys/make-keys.sh base|apex): ${missing[*]}"
 
-WORK=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
-trap 'rm -rf "$WORK"' EXIT
-unzip -q "$DIR/otatools.zip" -d "$WORK/otatools"
-export PATH=$WORK/otatools/bin:$PATH
+extract "$WORK/otatools.zip" "$WORK/otatools"
+chmod -R u+x "$WORK/otatools/bin"
+export PATH=$WORK/otatools/bin:/usr/bin:/bin
 
-# 2. Passphrase once, into a tmpfs password file sign_target_files_apks reads (deleted on exit).
+# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools.
 read -rsp "lordos-android key passphrase: " PASS; echo
 {
     for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/$k"; done
     for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apex/$n"; done
-} > "$WORK/pw"
+} > "$PWDIR/pw"
 unset PASS
-export ANDROID_PW_FILE=$WORK/pw
+export ANDROID_PW_FILE=$PWDIR/pw
 
 args=(-o -d "$KEYS")
 for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
     args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
 done
-SIGNED=$DIR/signed-target_files.zip
-sign_target_files_apks "${args[@]}" "$TF" "$SIGNED"
+sign_target_files_apks "${args[@]}" "$WORK/unsigned.zip" "$WORK/signed.zip"
+rm -f "$PWDIR/pw"; unset ANDROID_PW_FILE
 
-# 3. Verify: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed presigned).
+# 3. Verify the signed copy: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed).
 ours=$WORK/ours
 for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
     openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
 done > "$ours"
 grep -v '^#' "$HERE/signing/presigned-allow.txt" | awk 'NF{print $1}' >> "$ours"
-mkdir -p "$WORK/tf" && unzip -q "$SIGNED" -d "$WORK/tf"
+extract "$WORK/signed.zip" "$WORK/tf"
 bad=0 count=0
 while IFS= read -r -d '' f; do
     count=$((count + 1))
@@ -65,11 +119,11 @@ while IFS= read -r -d '' f; do
     if [ -z "$digest" ] || ! grep -qx "$digest" "$ours"; then
         echo "NOT OURS: ${f#$WORK/tf/} (${digest:-unsigned})" >&2; bad=1
     fi
-done < <(find "$WORK/tf" \( -name '*.apk' -o -name '*.apex' -o -name '*.capex' \) -print0)
+done < <(find "$WORK/tf" -type f \( -name '*.apk' -o -name '*.apex' -o -name '*.capex' \) -print0)
 [ "$count" -gt 0 ] || die "no APK found in the signed target-files"
 for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
-    f=$(find "$WORK/tf" -name "$a" -print -quit)
+    f=$(find "$WORK/tf" -type f -name "$a" -print -quit)
     [ -n "$f" ] || continue          # listed but not installed in this image
     if [ "${a##*.}" = capex ]; then unzip -p "$f" original_apex > "$WORK/a.apex"; f=$WORK/a.apex; fi
     avbtool extract_public_key --key "$KEYS/apex/$n.pem" --output "$WORK/want"
@@ -77,18 +131,24 @@ for a in "${APEXES[@]}"; do
     cmp -s "$WORK/want" "$WORK/have" || { echo "APEX payload key not ours: $a" >&2; bad=1; }
 done
 grep -qx 'ro.build.tags=release-keys' "$WORK/tf/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
-if grep -rqs 'test-keys' "$WORK/tf/SYSTEM/build.prop" "$WORK/tf/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
-mkdir -p "$WORK/ota" && unzip -q "$WORK/tf/SYSTEM/etc/security/otacerts.zip" -d "$WORK/ota"
+if grep -qs 'test-keys' "$WORK/tf/SYSTEM/build.prop" "$WORK/tf/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
+extract "$WORK/tf/SYSTEM/etc/security/otacerts.zip" "$WORK/ota"
 for c in "$WORK"/ota/*; do
     d=$(openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1)
     grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c##*/}" >&2; bad=1; }
 done
-[ "$bad" -eq 0 ] || { rm -f "$SIGNED"; die "verification failed; no image written"; }
+[ "$bad" -eq 0 ] || die "verification failed; no image written"
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
 
-# 4. Images only from the verified target-files.
-img_from_target_files "$SIGNED" "$WORK/img.zip"
-unzip -q -o "$WORK/img.zip" system.img vendor.img -d "$WORK/img"
-mv "$WORK/img/system.img" "$DIR/lordos-android-system.img"
-mv "$WORK/img/vendor.img" "$DIR/lordos-android-vendor.img"
-(cd "$DIR" && sha256sum lordos-android-*.img > SHA256SUMS && cat SHA256SUMS)
+# 4. Images only from the verified copy, then out into a NEW directory owned by the signing user.
+img_from_target_files "$WORK/signed.zip" "$WORK/img.zip"
+extract "$WORK/img.zip" "$WORK/img"
+for i in system vendor; do [ -f "$WORK/img/$i.img" ] || die "no $i.img"; done
+OUT=$OUTROOT/$BASE-$(date +%Y%m%d-%H%M%S)
+mkdir -m 700 -- "$OUT"            # fails if it exists: never write into something we did not just create
+install -m 0644 -T "$WORK/img/system.img" "$OUT/lordos-android-system.img"
+install -m 0644 -T "$WORK/img/vendor.img" "$OUT/lordos-android-vendor.img"
+install -m 0600 -T "$WORK/signed.zip" "$OUT/signed-target_files.zip"
+printf 'unsigned-target_files %s\notatools %s\n' "$UNSIGNED_SHA" "$have" > "$OUT/INPUTS"
+(cd "$OUT" && sha256sum lordos-android-*.img > SHA256SUMS && cat SHA256SUMS)
+echo "signed images in $OUT"

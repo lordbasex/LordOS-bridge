@@ -11,6 +11,7 @@
 #   BASE=lineage-23.2 ./build.sh patch       apply Waydroid's and our patches
 #   BASE=lineage-23.2 ./build.sh build       m target-files-package -> $DIST/<base>-<date>/unsigned-target_files.zip
 #
+# The otatools.zip in the dist dir is for reference only; sign.sh never runs it (it uses the signing side's own).
 # BASE: lineage-20 (patch-validation only), lineage-23.2, lineage-24.x (our port; needs its lock entries).
 # Environment: TOP (default /srv/lordos-android/src-$BASE), DIST (default /srv/lordos-android/dist),
 # LORDOS (LordOS checkout for branding), JOBS (default nproc).
@@ -117,7 +118,7 @@ build() {
     cp "$OUT/otatools.zip" "$out/otatools.zip" || die "no otatools.zip in \$OUT"
     cp "$PINNED" "$out/manifest.xml"
     (cd "$out" && sha256sum unsigned-target_files.zip otatools.zip > unsigned.sha256)
-    echo "unsigned target-files in $out; the signing user runs: sign.sh $out"
+    echo "unsigned target-files in $out; the signing user runs: sign.sh $out $BASE"
 }
 
 case ${1:-} in
