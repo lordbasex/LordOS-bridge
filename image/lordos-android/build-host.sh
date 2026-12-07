@@ -178,6 +178,9 @@ build_() {
         # Android 14+ lunch takes <product>-<release>-<variant>; LineageOS names its release config here.
         source vendor/lineage/vars/aosp_target_release
         lunch $PRODUCT-\$aosp_target_release-$VARIANT
+        # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
+        # lineage_*; ours is not, so say it is a Lineage build of this device.
+        export LINEAGE_BUILD=lordos_android_x86_64
         m -j$JOBS systemimage vendorimage simg2img
         echo \"OUT=\$OUT\" > '$STATE/out.env'
     "

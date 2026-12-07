@@ -141,6 +141,9 @@ build() {
     [ -f vendor/lineage/vars/aosp_target_release ] && source vendor/lineage/vars/aosp_target_release
     # Android 14+ lunch takes <product>-<release>-<variant> (LineageOS 20 still takes <product>-<variant>)
     lunch lordos_android_x86_64${aosp_target_release:+-$aosp_target_release}-user
+    # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
+    # lineage_*; ours is not, so say it is a Lineage build of this device.
+    export LINEAGE_BUILD=lordos_android_x86_64
     local t0 out
     t0=$(date +%s)
     m -j"$JOBS" target-files-package otatools-package
