@@ -33,12 +33,13 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 T0=$(date +%s.%N)   # set again just before Android starts
 RES=$(mktemp -d /var/tmp/lordos-image-test.XXXXXX)
 # Android's own screenshot of its display (screencap inside the container), into the results
-shot() { "$LD" shell "$U" 'screencap -p' > "$RES/$1.png" 2>/dev/null && [ -s "$RES/$1.png" ] && log "screenshot $1.png" || rm -f "$RES/$1.png"; }
+# (screencap waits for SurfaceFlinger, which may not be up yet during boot: bounded by a timeout)
+shot() { timeout -k 5 20 "$LD" shell "$U" 'screencap -p' > "$RES/$1.png" 2>/dev/null && [ -s "$RES/$1.png" ] && log "screenshot $1.png" || rm -f "$RES/$1.png"; }
 log() { echo "$(date '+%F %T') $*" | tee -a "$RES/summary.txt"; }
 # The LordOS session's own screenshot (what the person sees: Android apps as LordOS windows), over the headless
 # session's remote.sock with the root-owned copy of LordOS's e2e ui.py that build-host.sh test-boot installs
 UI=/usr/local/lib/lordos-android-test/lordos-ui.py LSOCK=/run/user/$U/lordos/remote.sock
-lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && python3 -I "$UI" "$LSOCK" "grab:$RES/lordos-$1.png" >/dev/null 2>&1 \
+lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$LSOCK" "grab:$RES/lordos-$1.png" >/dev/null 2>&1 \
           && log "LordOS screenshot lordos-$1.png" || true; }
 coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
 sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
@@ -234,7 +235,12 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
     "$LD" shell "$U" 'cat > /data/local/tmp/F-Droid.apk' < "$RES/F-Droid.apk"   # shell joins its args into sh -c
     if sh_ pm install -r /data/local/tmp/F-Droid.apk | grep -q Success; then
         sh_ logcat -c || true
-        sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 >/dev/null || true
+        # its launcher activity, started the way LordOS's launcher does (am start of the component), output kept
+        ACT=$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER org.fdroid.fdroid | tr -d '\r' | tail -1)
+        log "F-Droid launcher activity: ${ACT:-none}"
+        case $ACT in */*) sh_ am start -W -n "$ACT" > "$RES/fdroid-start.txt" 2>&1 || true ;;
+                     *) sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 > "$RES/fdroid-start.txt" 2>&1 || true ;; esac
+        sed 's/^/  am: /' "$RES/fdroid-start.txt" | head -8 | tee -a "$RES/summary.txt" || true
         sleep 45
         shot fdroid
         lshot fdroid
