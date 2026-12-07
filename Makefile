@@ -1,5 +1,7 @@
-# LordBridge — make (the lordos-bridge command), make test (with AddressSanitizer and UBSan), make clean.
-# Needs libcurl (Debian: libcurl4-openssl-dev) for the Android image downloads; python3 for the CLI test's fixture server.
+# LordOS Bridge — make (the lordos-bridge command and the store backend), make test (with AddressSanitizer and UBSan),
+# make fuzz (a mutation driver over the F-Droid reader; fuzz-libfuzzer with clang), make clean.
+# Needs libcurl (Debian: libcurl4-openssl-dev) for the Android image downloads; python3 for the CLI test's fixture
+# server; node for the store model test.
 CC ?= cc
 CFLAGS ?= -O2 -g
 WARN := -Wall -Wextra -Wpedantic -Wshadow -Wformat=2
@@ -7,9 +9,14 @@ CORE := src/detect.c src/runtimes.c src/sha256.c src/catalog.c src/fetch.c src/f
 SRC := src/main.c src/doctor.c $(CORE)
 LIB := src/detect.c src/runtimes.c
 CURL_LIBS := $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
-TESTCC = $(CC) -O1 -g $(WARN) -std=c11 -D_GNU_SOURCE -fsanitize=address,undefined -fno-omit-frame-pointer
+SAN := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+TESTCC = $(CC) $(SAN) $(WARN) -std=c11 -D_GNU_SOURCE
+# store/: the F-Droid reader (runs only inside the sandboxed helper) and the store backend
+FDLIB := store/fdroid/fdindex.c store/fdroid/json.c store/fdroid/jar.c store/fdroid/inflate.c store/fdroid/crypto.c
+FDHDR := $(wildcard store/fdroid/*.h)
+STORESRC := store/src/store.c store/src/droid.c store/fdroid/fdindex.c store/fdroid/json.c store/fdroid/crypto.c
 
-all: build/lordos-bridge
+all: build/lordos-bridge build/lordos-bridge-fdroid build/lordos-bridge-store
 build/lordos-bridge: $(SRC) $(wildcard src/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(SRC) $(CURL_LIBS)
@@ -17,17 +24,48 @@ build/lordos-bridge: $(SRC) $(wildcard src/*.h)
 build/lordos-bridge-test: $(SRC) $(wildcard src/*.h)
 	@mkdir -p build
 	$(TESTCC) -DLB_TESTING -o $@ $(SRC) $(CURL_LIBS)
-test: build/detect-test build/android-test build/lordos-bridge-test build/lordos-bridge
+build/lordos-bridge-fdroid: store/fdroid/fdhelper.c $(FDLIB) $(FDHDR)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ store/fdroid/fdhelper.c $(FDLIB)
+build/lordos-bridge-store: $(STORESRC) $(FDHDR) $(wildcard store/src/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(STORESRC)
+
+test: build/detect-test build/android-test build/lordos-bridge-test build/lordos-bridge build/fdroid-test \
+      build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd
 	./build/detect-test
 	./build/android-test
 	sh tests/android_cli_test.sh
 	sh tests/clean_key_test.sh 2>/dev/null
+	./build/fdroid-test
+	sh store/tests/store_cli_test.sh
+	node store/tests/androidstoremodel_test.mjs
 build/detect-test: tests/detect_test.c $(LIB) $(wildcard src/*.h)
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/detect_test.c $(LIB)
 build/android-test: tests/android_test.c $(CORE) $(wildcard src/*.h)
 	@mkdir -p build
 	$(TESTCC) -DLB_TESTING -o $@ tests/android_test.c $(CORE) $(CURL_LIBS)
+build/fdroid-test: store/tests/fdroid_test.c $(FDLIB) $(FDHDR)
+	@mkdir -p build
+	$(TESTCC) -o $@ store/tests/fdroid_test.c $(FDLIB)
+
+# the store with waydroid looked up in store/tests/fakebin (store_cli_test.sh only; never installed)
+build/lordos-bridge-store-fakewd: $(STORESRC) $(FDHDR) $(wildcard store/src/*.h)
+	@mkdir -p build
+	$(TESTCC) -DLB_DROID_BIN_DIR='"$(CURDIR)/store/tests/fakebin"' -o $@ $(STORESRC)
+
+# make fuzz: gcc + a small mutation driver (always available); make fuzz-libfuzzer: clang's libFuzzer
+# (needs libclang-rt-19-dev). Seeds: store/tests/make-seeds.sh
+fuzz: build/fdroid-fuzz-gcc
+build/fdroid-fuzz-gcc: store/tests/fdroid_fuzz.c store/tests/fuzz_driver.c $(FDLIB) $(FDHDR)
+	@mkdir -p build
+	$(TESTCC) -o $@ store/tests/fdroid_fuzz.c store/tests/fuzz_driver.c $(FDLIB)
+fuzz-libfuzzer: build/fdroid-fuzz
+build/fdroid-fuzz: store/tests/fdroid_fuzz.c $(FDLIB) $(FDHDR)
+	@mkdir -p build
+	clang -O1 -g -fsanitize=fuzzer,address,undefined -std=c11 -D_GNU_SOURCE -o $@ store/tests/fdroid_fuzz.c $(FDLIB)
+
 clean:
 	rm -rf build
-.PHONY: all test clean
+.PHONY: all test fuzz fuzz-libfuzzer clean
