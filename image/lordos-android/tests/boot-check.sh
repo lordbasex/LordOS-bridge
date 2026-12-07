@@ -1,0 +1,121 @@
+#!/bin/sh
+# boot-check.sh: boot a TEST lordos-android image under lord-droid on the shared test VM and check it.
+# Run as root (sudo) from the directory holding lordos-android-TEST-{system,vendor}.img, inside
+# `flock /tmp/lbr-droid.lock` (build-host.sh test-boot does both). Never on a person's computer.
+#
+#   boot-check.sh <uid> [--keep] [--warm]
+#     --warm  keep the previous test /data (second boot timing); default is a first boot on an empty /data
+#     --keep  leave our image running afterwards (default: put Waydroid's images and /data back as they were)
+#
+# The VM is shared: Waydroid's images and the person's Android /data are moved aside and restored on exit,
+# whatever happens, and a line goes to ~/COORD-droid.txt of the VM's person. It refuses to run while
+# ~/COORD-droid-busy exists (another agent's run).
+set -eu
+U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
+KEEP=0 WARM=0
+for a; do case $a in --keep) KEEP=1 ;; --warm) WARM=1 ;; *) echo "unknown $a" >&2; exit 2 ;; esac; done
+HERE=$(pwd)
+LD=${LORD_DROID:-/usr/local/sbin/lord-droid-image}     # lord-droid built from the image branch (--native-route)
+A=/var/lib/lordos/android
+IMG=$A/images SAVE=$A/images.waydroid-saved
+D=$A/$U
+HOMEDIR=$(getent passwd "$U" | cut -d: -f6)
+COORD=$HOMEDIR/COORD-droid.txt
+RES=$HERE/results-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$RES"
+log() { echo "$(date '+%F %T') $*" | tee -a "$RES/summary.txt"; }
+coord() { echo "$(date) image-build: $*" >> "$COORD"; }
+sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
+[ ! -e "$HOMEDIR/COORD-droid-busy" ] || { echo "another agent holds $HOMEDIR/COORD-droid-busy; not touching Android" >&2; exit 3; }
+[ -x "$LD" ] || { echo "$LD missing (build-host.sh test-boot installs it)" >&2; exit 2; }
+
+WAS_RUNNING=0
+systemctl is-active -q "lordos-android-$U.service" && WAS_RUNNING=1
+restore() {
+    [ $KEEP -eq 1 ] && { log "left our TEST image running (--keep)"; coord "left the lordos-android TEST image running (--keep); restore: rerun boot-check.sh without --keep"; return; }
+    "$LD" stop "$U" >/dev/null 2>&1 || true
+    if [ -f "$SAVE/system.img" ]; then
+        mv -f "$SAVE/system.img" "$SAVE/vendor.img" "$IMG/" && rmdir "$SAVE"
+    fi
+    if [ -d "$D/data.waydroid-saved" ]; then
+        rm -rf "$D/data.lordos-image-test"; mv "$D/data" "$D/data.lordos-image-test"; mv "$D/data.waydroid-saved" "$D/data"
+    fi
+    if [ $WAS_RUNNING -eq 1 ]; then lord-droid start --multiwin "$U" >/dev/null 2>&1 || true; fi
+    log "restored Waydroid's images and /data$( [ $WAS_RUNNING -eq 1 ] && echo '; Android restarted with --multiwin')"
+    coord "done: Waydroid images + /data restored$( [ $WAS_RUNNING -eq 1 ] && echo ', Android restarted with lord-droid start --multiwin')"
+}
+
+modprobe binder_linux devices=binder,hwbinder,vndbinder
+for m in ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy; do modprobe $m; done
+coord "stopping Android to boot the lordos-android TEST image (Waydroid images + /data moved aside, restored after)"
+"$LD" stop "$U" >/dev/null 2>&1 || true
+sleep 2
+trap restore EXIT INT TERM
+if [ ! -f "$SAVE/system.img" ]; then
+    mkdir -p "$SAVE" && mv "$IMG/system.img" "$IMG/vendor.img" "$SAVE/"
+fi
+install -m 0644 -o root -g root "$HERE/lordos-android-TEST-system.img" "$IMG/system.img"
+install -m 0644 -o root -g root "$HERE/lordos-android-TEST-vendor.img" "$IMG/vendor.img"
+if [ -d "$D/data" ] && [ ! -d "$D/data.waydroid-saved" ]; then mv "$D/data" "$D/data.waydroid-saved"; fi
+if [ $WARM -eq 1 ] && [ -d "$D/data.lordos-image-test" ]; then mv "$D/data.lordos-image-test" "$D/data"; else rm -rf "$D/data.lordos-image-test" "$D/data"; fi
+log "images: $(sha256sum "$IMG/system.img" | cut -c1-16) system, $(sha256sum "$IMG/vendor.img" | cut -c1-16) vendor; $( [ $WARM -eq 1 ] && echo warm || echo first) boot"
+
+T0=$(date +%s.%N)
+"$LD" start --native-route "$U"
+BOOT=""
+i=0
+while [ $i -lt 300 ]; do
+    if [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOT=$(echo "$(date +%s.%N) - $T0" | bc); break; fi
+    systemctl is-active -q "lordos-android-$U.service" || break
+    sleep 1; i=$((i + 1))
+done
+if [ -z "$BOOT" ]; then
+    log "FAIL boot: sys.boot_completed not set after ${i}s"
+    "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
+    sh_ logcat -d > "$RES/logcat.txt" || true
+    exit 1
+fi
+log "PASS boot: sys.boot_completed after ${BOOT} s"
+sh_ getprop ro.build.fingerprint | sed 's/^/  fingerprint: /' | tee -a "$RES/summary.txt"
+sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | tee -a "$RES/summary.txt"
+
+# HOME: our empty LordOSHome activity resumed
+sleep 5
+if sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; then
+    log "PASS home: org.lordos.home resumed"
+else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+
+# Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
+sleep 10
+sh_ ip rule > "$RES/ip-rule.txt"; sh_ ip route show table all > "$RES/ip-route.txt"
+sh_ dumpsys connectivity > "$RES/connectivity.txt" || true
+if grep -q 'pref 9000\|^9000:' "$RES/ip-rule.txt"; then log "FAIL net: supervisor rule 9000 present"; fi
+grep -q 'table eth0' "$RES/ip-route.txt" && log "PASS net: netd filled table eth0" || log "FAIL net: no 'table eth0' route ($(wc -l < "$RES/ip-route.txt") routes)"
+if sh_ ping -c 3 -W 3 1.1.1.1 > "$RES/ping-ip.txt"; then log "PASS net: ping 1.1.1.1"; else log "FAIL net: ping 1.1.1.1 ($(tail -1 "$RES/ping-ip.txt"))"; fi
+if sh_ ping -c 2 -W 3 f-droid.org > "$RES/ping-dns.txt"; then log "PASS net: DNS + ping f-droid.org"; else log "FAIL net: f-droid.org ($(head -1 "$RES/ping-dns.txt"))"; fi
+"$LD" logs "$U" 2>/dev/null | grep -c 'default route for Android set' | sed 's/^/  supervisor route re-applies: /' | tee -a "$RES/summary.txt"
+
+# F-Droid (the APK, gpg-checked on the build host, travels with the images)
+if [ -f "$HERE/F-Droid.apk" ]; then
+    "$LD" shell "$U" 'cat > /data/local/tmp/F-Droid.apk' < "$HERE/F-Droid.apk"   # shell joins its args into sh -c
+    if sh_ pm install -r /data/local/tmp/F-Droid.apk | grep -q Success; then
+        sh_ logcat -c || true
+        sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 >/dev/null || true
+        sleep 45
+        sh_ logcat -d > "$RES/logcat-fdroid.txt" || true
+        if [ -n "$(sh_ pidof org.fdroid.fdroid)" ]; then log "PASS F-Droid: running"; else log "FAIL F-Droid: not running"; fi
+        grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
+        grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
+    else log "FAIL F-Droid: pm install"; fi
+fi
+
+# RAM idle: container cgroup after 60 s of quiet
+sleep 60
+"$LD" status "$U" > "$RES/status.txt" 2>&1 || true
+MEM=$(systemctl show -p MemoryCurrent --value "lordos-android-$U.service")
+log "RAM idle: $((MEM / 1048576)) MiB (service cgroup memory.current, 60 s after checks)"
+sh_ dumpsys meminfo | sed -n '/Total RAM/,/Lost RAM/p' > "$RES/meminfo.txt" || true
+"$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
+sh_ logcat -d > "$RES/logcat.txt" || true
+chown -R "$U" "$RES"
+log "results in $RES"

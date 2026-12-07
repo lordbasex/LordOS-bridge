@@ -167,6 +167,44 @@ corrupts every VM on it; and there is no RAM for a 16–32 GB VM. **The build ca
    on that machine only (§6); the maintainer decides which machine holds them.
 3. Not recommended: stopping most test VMs and building on `local-lvm`; the thin pool stays the problem.
 
+### 5.1 Test builds on a shared machine (`build-host.sh`)
+
+Approved 2026-12-06: TEST images (`userdebug`, AOSP/LineageOS test-keys, labelled "TEST — not for release") may be
+built on the maintainer's desktop, under hard limits, until the build host above exists. Release builds keep the
+build.sh + sign.sh path. `image/lordos-android/build-host.sh` is the one entry point, and every step is idempotent:
+
+```sh
+cd image/lordos-android
+./build-host.sh deps          # checks tools; prints `sudo apt install …` for what is missing (never runs sudo)
+./build-host.sh repo-tool     # Google's repo launcher: signature by 8BB9AD79…920F5C65 + pinned sha256
+./build-host.sh bootstrap     # repo init + Waydroid fragments (waydroid.lock) + sync, writes manifests/$BASE.pinned.xml
+git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remotes, new projects)
+./build-host.sh sync          # exactly the committed pin
+./build-host.sh patch         # Waydroid's patches + patches/$BASE/
+./build-host.sh build         # bootanimation, lunch lordos_android_x86_64-userdebug, system + vendor images,
+                              # raw ext4 copies + BUILD-RECORD.txt + SHA256SUMS in $DIST/<base>-userdebug-<date>-TEST
+./build-host.sh test-boot     # VM 148 lbr-droid: tests/boot-check.sh under /tmp/lbr-droid.lock
+./build-host.sh status        # steps, durations, disk, running scopes, load
+```
+
+- **Limits.** Every heavy step runs in a transient systemd user scope (`CPUQuota=1200%`, `MemoryHigh=56G`,
+  `MemoryMax=64G`, `IOWeight=20`, nice 19, ionice idle) with `-j12`. A guard freezes the scope
+  (`systemctl --user freeze`) while the 1-minute load is above 16 or available RAM is below 24 GB, and thaws it
+  under load 12. All of these are env variables (see the script header).
+- **Logs and record.** Each step writes `$BUILD_ROOT/logs/<time>-<step>.log` with a timestamp on every line and a
+  `state/<base>/<step>.done` marker. The build record next to the images lists the recipe commit, the pinned
+  manifest's and patches' hashes, the fingerprint and security patch, host, limits, tool and package versions,
+  per-step durations, output sizes and sha256s.
+- **Host packages** (Debian 13): `git git-lfs python3 curl zip unzip rsync gnupg imagemagick librsvg2-bin
+  libxml2-utils openssh-client`. The tree brings its own JDK, clang, make/ninja and flex/bison/m4. On 2026-12-06
+  `zip`, `imagemagick` and `libxml2-utils` were the ones missing on the maintainer's machine (installed with his OK).
+- **test-boot** moves Waydroid's images and the VM person's Android `/data` aside and always puts them back (also
+  on failure). If Android was running, it is restarted with `--multiwin`. The step writes to `~/COORD-droid.txt` and
+  refuses to run while `~/COORD-droid-busy` exists. It installs this branch's lord-droid as
+  `/usr/local/sbin/lord-droid-image` and starts it with `--native-route` (no supervisor route fixup). It checks
+  boot, HOME, netd's own routing, ping/DNS, F-Droid (its APK is gpg-checked against F-Droid's key
+  37D2C987…1DBA2E89) and idle RAM.
+
 ## 6. Signing keys and the signing step
 
 Signing **fails closed** and the keys never sit where fetched code runs unprotected:

@@ -1,6 +1,7 @@
 #!/bin/bash
-# Reproducible lordos-android build. Runs ONLY on the dedicated build VM (docs/ANDROID-IMAGE.md §5),
-# never on the maintainer's machine. It runs as an unprivileged build user that NEVER has the signing keys:
+# Reproducible lordos-android build. Release builds run ONLY on the dedicated build VM (docs/ANDROID-IMAGE.md §5).
+# TEST builds (userdebug, test-keys) on a shared machine go through build-host.sh (§5.1), which calls this script's
+# bootstrap/sync/patch steps under resource limits. It runs as an unprivileged build user that NEVER has the signing keys:
 # it produces an unsigned target-files zip, and sign.sh (run as the separate signing user, §6) signs it,
 # verifies that no AOSP/LineageOS test key is left, and only then writes the images.
 #

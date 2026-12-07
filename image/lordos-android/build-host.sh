@@ -1,0 +1,279 @@
+#!/bin/bash
+# build-host.sh: build a TEST lordos-android image on a shared machine (a person's desktop), with hard resource
+# limits, per-step logs and a build record. It drives build.sh's steps for the source side and adds the steps a
+# test build needs. Every step is idempotent and can be re-run after an interruption.
+#
+#   build-host.sh deps         check the host tools; prints the apt command for what is missing (never runs sudo)
+#   build-host.sh repo-tool    fetch Google's `repo` launcher, verify its signature and pinned sha256
+#   build-host.sh bootstrap    repo init + Waydroid fragments (sha256 from manifests/waydroid.lock) + sync,
+#                              then write manifests/$BASE.pinned.xml (read it and commit it before `sync`)
+#   build-host.sh sync         sync exactly the committed pinned manifest
+#   build-host.sh patch        apply Waydroid's patches and patches/$BASE/ (build.sh patch)
+#   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record
+#   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
+#   build-host.sh status       steps done, durations, disk, running scopes, load
+#   build-host.sh clean        remove $TOP/out (CLEAN_ALL=1 also removes the source tree and the dist dir)
+#
+# Only VARIANT=userdebug (test-keys) is built here. Its outputs are named and labelled "TEST — not for release";
+# a release build is VARIANT=user through build.sh + sign.sh on the signing side (docs/ANDROID-IMAGE.md §5–6).
+# This script never creates, reads or stores signing keys.
+#
+# Environment (defaults in brackets):
+#   BUILD_ROOT [/srv/lordos-android-build]   BASE [lineage-23.2]   VARIANT [userdebug]
+#   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
+#   JOBS [12] SYNC_JOBS [8]                       parallel build / network jobs
+#   CPU_QUOTA [1200%] MEM_HIGH [56G] MEM_MAX [64G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
+#   MAX_LOAD [16] MIN_AVAIL_GB [24] RESUME_LOAD [12]   guard: freeze the scope while the 1-min load is above
+#                                                    MAX_LOAD or available RAM is under MIN_AVAIL_GB; thaw below RESUME_LOAD
+#   TEST_VM [lbr-droid] TEST_UID [1000]           test-boot target (ssh host with passwordless sudo, lord-droid installed)
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO_TOP=$(cd "$HERE/../.." && pwd)
+BASE=${BASE:-lineage-23.2}
+BUILD_ROOT=${BUILD_ROOT:-/srv/lordos-android-build}
+TOP=${TOP:-$BUILD_ROOT/src-$BASE}
+DIST=${DIST:-$BUILD_ROOT/dist}
+LOGS=${LOGS:-$BUILD_ROOT/logs}
+STATE=$BUILD_ROOT/state/$BASE
+LORDOS=${LORDOS:-$(cd "$REPO_TOP/../LordOS" 2>/dev/null && pwd || echo /srv/lordos-android/LordOS)}
+VARIANT=${VARIANT:-userdebug}
+PRODUCT=lordos_android_x86_64
+JOBS=${JOBS:-12}
+SYNC_JOBS=${SYNC_JOBS:-8}
+CPU_QUOTA=${CPU_QUOTA:-1200%}
+MEM_HIGH=${MEM_HIGH:-56G}
+MEM_MAX=${MEM_MAX:-64G}
+IO_WEIGHT=${IO_WEIGHT:-20}
+MAX_LOAD=${MAX_LOAD:-16}
+RESUME_LOAD=${RESUME_LOAD:-12}
+MIN_AVAIL_GB=${MIN_AVAIL_GB:-24}
+TEST_VM=${TEST_VM:-lbr-droid}
+TEST_UID=${TEST_UID:-1000}
+LABEL="TEST — not for release"
+
+# Google's repo launcher. A move is a reviewed commit: fetch the new one, check the signature, record its sha256.
+REPO_VERSION=2.71
+REPO_SHA256=05f571deafd6ed6da0d20fa707dde29aa5624dbf35553d697a40dbdd4c8d178a
+REPO_KEY_FPR=8BB9AD793E8E6153AF0F9A4416530D5E920F5C65     # "Repo Maintainer <repo@android.kernel.org>"
+
+# Host packages (Debian 13). The AOSP tree brings its own JDK, clang, flex/bison/m4, make and ninja.
+DEPS_PKGS="git git-lfs python3 curl zip unzip rsync gnupg imagemagick librsvg2-bin libxml2-utils openssh-client"
+DEPS_CMDS="git git-lfs python3 curl zip unzip rsync gpg convert rsvg-convert xmllint ssh scp systemd-run"
+
+export PATH=$BUILD_ROOT/bin:$PATH
+mkdir -p "$LOGS" "$STATE"
+
+die() { echo "build-host.sh: $*" >&2; exit 1; }
+say() { printf '%(%F %T)T %s\n' -1 "$*"; }
+
+# Run one step: a log under $LOGS with a timestamp on every line, a .done marker with start/end/rc.
+step() {
+    local name=$1; shift
+    local log=$LOGS/$(date +%Y%m%d-%H%M%S)-$name.log t0 rc
+    t0=$(date +%s)
+    say "step $name: log $log"
+    set +e
+    ( "$@" ) 2>&1 | while IFS= read -r l; do printf '%(%F %T)T %s\n' -1 "$l"; done > "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf 'start=%s end=%s rc=%s log=%s\n' "$t0" "$(date +%s)" "$rc" "$log" > "$STATE/$name.last"
+    [ "$rc" -eq 0 ] && cp "$STATE/$name.last" "$STATE/$name.done"
+    say "step $name: rc=$rc in $(( ($(date +%s) - t0) / 60 )) min"
+    [ "$rc" -eq 0 ] || { tail -30 "$log" >&2; die "step $name failed (rc=$rc), see $log"; }
+}
+
+# A heavy command inside a transient user scope with the limits, plus the load/RAM guard watching it.
+scoped() {
+    local unit=lordos-android-$1-$$; shift
+    guard "$unit" &
+    local g=$!
+    set +e
+    systemd-run --user --scope -q --unit="$unit" -p CPUQuota="$CPU_QUOTA" -p MemoryHigh="$MEM_HIGH" \
+        -p MemoryMax="$MEM_MAX" -p IOWeight="$IO_WEIGHT" nice -n 19 ionice -c3 "$@"
+    local rc=$?
+    set -e
+    kill "$g" 2>/dev/null; wait "$g" 2>/dev/null || true
+    return $rc
+}
+guard() {
+    local unit=$1.scope frozen=0 load avail
+    while sleep 30; do
+        systemctl --user is-active -q "$unit" 2>/dev/null || { [ $frozen -eq 0 ] && continue; }
+        load=$(cut -d' ' -f1 /proc/loadavg)
+        avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
+        if [ $frozen -eq 0 ] && { awk -v l="$load" -v m="$MAX_LOAD" 'BEGIN{exit !(l>m)}' || [ "$avail" -lt "$MIN_AVAIL_GB" ]; }; then
+            systemctl --user freeze "$unit" 2>/dev/null && frozen=1 && echo "guard: FROZE $unit (load $load, ${avail} GB available)"
+        elif [ $frozen -eq 1 ] && awk -v l="$load" -v m="$RESUME_LOAD" 'BEGIN{exit !(l<m)}' && [ "$avail" -ge "$MIN_AVAIL_GB" ]; then
+            systemctl --user thaw "$unit" 2>/dev/null; frozen=0; echo "guard: thawed $unit (load $load, ${avail} GB available)"
+        fi
+    done
+}
+
+deps() {
+    local miss=0 c
+    for c in $DEPS_CMDS; do
+        if command -v "$c" >/dev/null; then printf '  ok       %s\n' "$c"; else printf '  MISSING  %s\n' "$c"; miss=1; fi
+    done
+    echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
+    if [ $miss -ne 0 ]; then
+        echo "install with (needs the machine owner's OK; this script never runs sudo):"
+        echo "  sudo apt install $DEPS_PKGS"
+        return 1
+    fi
+    local mem disk
+    mem=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
+    mkdir -p "$BUILD_ROOT"
+    disk=$(df -BG --output=avail "$BUILD_ROOT" | tail -1 | tr -dc 0-9)
+    echo "host: $(nproc) threads, ${mem} GB RAM, ${disk} GB free in $BUILD_ROOT; limits: $CPU_QUOTA CPU, $MEM_MAX RAM, -j$JOBS"
+    [ "$disk" -ge 300 ] || die "need >= 300 GB free in $BUILD_ROOT"
+}
+
+repo_tool() {
+    local bin=$BUILD_ROOT/bin gh=$BUILD_ROOT/gnupg
+    mkdir -p "$bin" && install -d -m 0700 "$gh"
+    if [ -x "$bin/repo" ] && echo "$REPO_SHA256  $bin/repo" | sha256sum -c --quiet - 2>/dev/null; then
+        echo "repo $REPO_VERSION already in $bin (sha256 ok)"; return 0
+    fi
+    curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$bin/repo.new"
+    curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo.asc -o "$bin/repo.asc"
+    # The key is the one the launcher itself carries; we accept it only by its full fingerprint.
+    python3 -I -c 'import re,sys; print("\n".join(re.findall(r"-----BEGIN PGP PUBLIC KEY BLOCK-----.*?-----END PGP PUBLIC KEY BLOCK-----", open(sys.argv[1]).read(), re.S)))' \
+        "$bin/repo.new" | GNUPGHOME=$gh gpg -q --import 2>/dev/null
+    GNUPGHOME=$gh gpg --status-fd 1 --verify "$bin/repo.asc" "$bin/repo.new" 2>/dev/null | grep -q "VALIDSIG $REPO_KEY_FPR" \
+        || { rm -f "$bin/repo.new"; die "repo launcher: no valid signature by $REPO_KEY_FPR"; }
+    echo "$REPO_SHA256  $bin/repo.new" | sha256sum -c --quiet - \
+        || die "repo launcher: signature ok but sha256 is not the pinned one (a new release?): $(sha256sum "$bin/repo.new" | cut -d' ' -f1); review and move REPO_SHA256"
+    chmod 0755 "$bin/repo.new" && mv "$bin/repo.new" "$bin/repo"
+    echo "repo $REPO_VERSION installed in $bin (signature + sha256 ok)"
+}
+
+# build.sh with this host's paths; its preflight checks disk and that no signing key is readable.
+bsh() { env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$1" "$HERE/build.sh" "${@:2}"; }
+
+bootstrap() { scoped bootstrap env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$SYNC_JOBS" "$HERE/build.sh" bootstrap; }
+sync_() { scoped sync env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$SYNC_JOBS" "$HERE/build.sh" sync; }
+patch_() { bsh "$JOBS" patch; }
+
+build_() {
+    [ "$VARIANT" = userdebug ] || die "build-host.sh builds TEST images only (VARIANT=userdebug); release builds use build.sh + sign.sh"
+    [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host never uses signing keys"
+    "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
+    scoped build bash -c "
+        set -eo pipefail
+        cd '$TOP'
+        source build/envsetup.sh >/dev/null
+        lunch $PRODUCT-$VARIANT
+        m -j$JOBS systemimage vendorimage simg2img
+        echo \"OUT=\$OUT\" > '$STATE/out.env'
+    "
+    collect
+}
+
+# Raw ext4 images (lord-droid loop-mounts them), the TEST label and the build record next to them.
+collect() {
+    local OUT out f
+    OUT=$(sed -n 's/^OUT=//p' "$STATE/out.env")
+    out=$DIST/$BASE-$VARIANT-$(date +%Y%m%d)-TEST
+    mkdir -p "$out"
+    for f in system vendor; do
+        if file -b "$OUT/$f.img" | grep -qi "android sparse"; then
+            "$TOP/out/host/linux-x86/bin/simg2img" "$OUT/$f.img" "$out/lordos-android-TEST-$f.img"
+        else
+            cp --sparse=always "$OUT/$f.img" "$out/lordos-android-TEST-$f.img"
+        fi
+        file -b "$out/lordos-android-TEST-$f.img" | grep -q ext4 || die "$f.img is not ext4 (lord-droid needs ext4)"
+    done
+    echo "$LABEL: $PRODUCT-$VARIANT, test-keys, built on a shared host by build-host.sh" > "$out/README-TEST.txt"
+    record "$out" "$OUT"
+    ln -sfn "$out" "$DIST/latest-$BASE-TEST"
+    echo "images in $out"
+}
+
+record() {
+    local out=$1 OUT=$2 r=$1/BUILD-RECORD.txt s
+    {
+        echo "# lordos-android build record — $LABEL"
+        echo "date: $(date -Is)"
+        echo "product: $PRODUCT-$VARIANT  base: $BASE  keys: AOSP/LineageOS test-keys"
+        echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$(git -C "$REPO_TOP" diff --quiet || echo ' +uncommitted changes')"
+        echo "pinned manifest: $(sha256sum "$HERE/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
+        echo "waydroid.lock: $(sha256sum "$HERE/manifests/waydroid.lock" | cut -d' ' -f1)"
+        echo "patches/$BASE: $( (cd "$HERE/patches/$BASE" 2>/dev/null && find . -name '*.patch' | sort | xargs -r sha256sum) | sha256sum | cut -d' ' -f1)"
+        echo "build fingerprint: $(grep -h '^ro.system.build.fingerprint=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
+        echo "security patch: $(grep -h '^ro.build.version.security_patch=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
+        echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"
+        echo "limits: CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard load>$MAX_LOAD / avail<${MIN_AVAIL_GB}G"
+        echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
+        echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
+        echo "durations (min):"
+        for s in "$STATE"/*.done; do
+            [ -f "$s" ] || continue
+            . <(sed 's/ /\n/g' "$s" | grep -E '^(start|end)=')
+            echo "  $(basename "$s" .done): $(( (end - start) / 60 ))"
+        done
+        echo "source tree: $(du -sh --exclude=out "$TOP" 2>/dev/null | cut -f1); out/: $(du -sh "$TOP/out" 2>/dev/null | cut -f1)"
+        echo "outputs:"
+        (cd "$out" && for f in *.img; do echo "  $f  $(stat -c %s "$f") bytes  $(du -h "$f" | cut -f1) on disk"; done)
+    } > "$r"
+    (cd "$out" && sha256sum *.img > SHA256SUMS)
+    cat "$r" "$out/SHA256SUMS"
+}
+
+# F-Droid's own APK, accepted only with a valid signature by F-Droid's release key (primary fingerprint).
+FDROID_KEY_FPR=37D2C98789D8311948394E3E41E7044E1DBA2E89
+fdroid_apk() {
+    local d=$BUILD_ROOT/fdroid gh=$BUILD_ROOT/gnupg
+    mkdir -p "$d" && install -d -m 0700 "$gh"
+    curl -fsSL https://f-droid.org/F-Droid.apk -o "$d/F-Droid.apk.new"
+    curl -fsSL https://f-droid.org/F-Droid.apk.asc -o "$d/F-Droid.apk.asc"
+    curl -fsSL "https://keys.openpgp.org/vks/v1/by-fingerprint/$FDROID_KEY_FPR" | GNUPGHOME=$gh gpg -q --import 2>/dev/null
+    GNUPGHOME=$gh gpg --status-fd 1 --verify "$d/F-Droid.apk.asc" "$d/F-Droid.apk.new" 2>/dev/null \
+        | grep -qE "VALIDSIG .* $FDROID_KEY_FPR\$" || die "F-Droid.apk: no valid signature by $FDROID_KEY_FPR"
+    mv "$d/F-Droid.apk.new" "$d/F-Droid.apk"
+}
+
+# The test VM keeps Waydroid's images and /data for the other agents: boot-check.sh moves them aside under the
+# VM's lock and puts them back. lord-droid from this branch (it has --native-route) is installed beside the
+# others as /usr/local/sbin/lord-droid-image; the shared /usr/local/sbin/lord-droid is not touched.
+test_boot() {
+    local img=${IMAGES:-$DIST/latest-$BASE-TEST}
+    [ -f "$img/lordos-android-TEST-system.img" ] || die "no TEST images in $img"
+    fdroid_apk
+    ssh "$TEST_VM" 'mkdir -p ~/lordos-android-test ~/lbr-image'
+    rsync -a --delete --exclude build --exclude .git "$REPO_TOP/" "$TEST_VM:lbr-image/"
+    ssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image'
+    rsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
+        "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
+    ssh "$TEST_VM" "cd ~/lordos-android-test && sha256sum -c --quiet SHA256SUMS && flock /tmp/lbr-droid.lock sudo sh boot-check.sh $TEST_UID ${TEST_ARGS:-}" \
+        | tee "$img/boot-check-$(date +%Y%m%d-%H%M%S).txt"
+    rsync -a "$TEST_VM:lordos-android-test/results-*" "$img/" || true
+}
+
+status() {
+    echo "base $BASE  tree $TOP  dist $DIST"
+    for s in "$STATE"/*.last; do [ -f "$s" ] && echo "  $(basename "$s" .last): $(cat "$s")"; done
+    df -h --output=used,avail "$BUILD_ROOT" | tail -1 | sed 's/^/  disk used\/free: /'
+    du -sh "$BUILD_ROOT" 2>/dev/null | sed 's/^/  build root: /'
+    systemctl --user list-units --no-legend 'lordos-android-*' 2>/dev/null | sed 's/^/  running: /'
+    echo "  load: $(cut -d' ' -f1-3 /proc/loadavg); available RAM: $(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo) GB"
+}
+
+clean() {
+    rm -rf "$TOP/out" "$STATE"/build.* "$STATE/out.env"
+    if [ "${CLEAN_ALL:-0}" = 1 ]; then rm -rf "$TOP" "$DIST" "$STATE"; fi
+    status
+}
+
+case ${1:-} in
+    deps) deps ;;
+    repo-tool) step repo-tool repo_tool ;;
+    bootstrap) deps >/dev/null && step bootstrap bootstrap ;;
+    sync) deps >/dev/null && step sync sync_ ;;
+    patch) step patch patch_ ;;
+    build) deps >/dev/null && step build build_ ;;
+    collect) step collect collect ;;
+    test-boot) step test-boot test_boot ;;
+    status) status ;;
+    clean) clean ;;
+    *) sed -n '2,30p' "$0" >&2; exit 2 ;;
+esac
