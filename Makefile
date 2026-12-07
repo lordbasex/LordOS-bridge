@@ -35,9 +35,10 @@ build/lordos-bridge-store: $(STORESRC) $(FDHDR) $(wildcard store/src/*.h)
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(STORESRC)
 
 test: all build/detect-test build/android-test build/lordos-bridge-test build/lordos-bridge build/fdroid-test \
-      build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/droidwm-test build/pulse-test
+      build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/droidwm-test build/pulse-test build/droidhal-test
 	./build/detect-test
 	./build/droid-test
+	./build/droidhal-test
 	./build/droidwm-test
 	./build/pulse-test
 	./build/android-test
@@ -52,6 +53,9 @@ build/lord-droid: $(DROID) android/launcher/droid.h android/launcher/pulse.h
 build/droidhal: android/hal/droidhal.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -pthread -o $@ android/hal/droidhal.c -lm
+build/droidhal-test: tests/droidhal_test.c android/hal/droidhal.c
+	@mkdir -p build
+	$(TESTCC) -pthread -o $@ tests/droidhal_test.c -lm
 build/droid-test: tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/droid.h
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c
@@ -75,7 +79,11 @@ build/lordos-bridge-store-fakewd: $(STORESRC) $(FDHDR) $(wildcard store/src/*.h)
 
 # make fuzz: gcc + a small mutation driver (always available); make fuzz-libfuzzer: clang's libFuzzer
 # (needs libclang-rt-19-dev). Seeds: store/tests/make-seeds.sh
-fuzz: build/fdroid-fuzz-gcc
+fuzz: build/fdroid-fuzz-gcc build/droidhal-fuzz-gcc
+# droidhal's parcels: build/droidhal-fuzz-gcc 60 tests/droidhal-seeds/*
+build/droidhal-fuzz-gcc: tests/droidhal_fuzz.c store/tests/fuzz_driver.c android/hal/droidhal.c
+	@mkdir -p build
+	$(TESTCC) -pthread -o $@ tests/droidhal_fuzz.c store/tests/fuzz_driver.c -lm
 build/fdroid-fuzz-gcc: store/tests/fdroid_fuzz.c store/tests/fuzz_driver.c $(FDLIB) $(FDHDR)
 	@mkdir -p build
 	$(TESTCC) -o $@ store/tests/fdroid_fuzz.c store/tests/fuzz_driver.c $(FDLIB)
