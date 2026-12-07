@@ -325,6 +325,9 @@ static int fetch_verified(const Repo *r, const char *path, const char *sha, long
 
 /* ---- the helper ---- */
 
+/* the last helper run's exit status, or -1 when it didn't run or exit (fork, exec, a signal) */
+static int helper_exit = -1;
+
 /* runs lordos-bridge-fdroid (next to this program) with the given fds; its stdout into a file; → 0 and the output
  * (malloc'd) or -1 with why (the helper's own words) */
 static int helper(char *const args[], int jar_fd, int idx_fd, char **out, size_t *outlen, char *why, size_t why_n) {
@@ -352,6 +355,7 @@ static int helper(char *const args[], int jar_fd, int idx_fd, char **out, size_t
     }
     int st;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    helper_exit = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     struct stat sb;
     if (!WIFEXITED(st) || WEXITSTATUS(st)) {
         char e[400] = "";
@@ -393,10 +397,10 @@ static long long ts_file_at(int at, const char *name) {
     if (got <= 0) return 0;
     b[got] = 0;
     if (b[got - 1] == '\n') b[--got] = 0;
-    if (!got || got > 18) return 0;
+    if (!got || got > 19) return 0;
     long long ts = 0;
     for (ssize_t i = 0; i < got; i++) {
-        if (b[i] < '0' || b[i] > '9') return 0;
+        if (b[i] < '0' || b[i] > '9' || ts > (LLONG_MAX - (b[i] - '0')) / 10) return 0;
         ts = ts * 10 + (b[i] - '0');
     }
     return ts;
@@ -440,9 +444,11 @@ typedef struct { long long ts; char sha[65]; } RepoState;
 /* what an older store kept in the flat layout (repos/<id>/state and entry.jar), counted only when that entry.jar
  * still verifies under the key pinned now (the sandboxed helper, --entry): → 0 and the larger of the old state's
  * timestamp and the entry's, with the entry's index SHA-256; -1 when there is none or it isn't this key's (a link,
- * not a regular file, unparseable, another key: all ignored, and the floor then starts from what floors/ holds) */
-static int flat_state(const Repo *r, RepoState *s) {
-    char base[PATH_MAX], why[300];
+ * not a regular file, over the size cap, unparseable, another key: all ignored, and the floor then starts from what
+ * floors/ holds); -2 (why set) when a flat entry.jar is there but the helper gave no verdict on it (missing, killed,
+ * out of resources): the caller then forgets nothing, so the floor is never lost to a helper that couldn't run */
+static int flat_state(const Repo *r, RepoState *s, char *why, size_t why_n) {
+    char base[PATH_MAX];
     memset(s, 0, sizeof *s);
     repo_base(r->id, base, sizeof base);
     int bd = open(base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -467,15 +473,19 @@ static int flat_state(const Repo *r, RepoState *s) {
     close(bd);
     if (jf < 0) return -1;
     struct stat jb;
-    if (fstat(jf, &jb) || !S_ISREG(jb.st_mode)) { close(jf); return -1; }
+    if (fstat(jf, &jb) || !S_ISREG(jb.st_mode) || jb.st_size > (1 << 20)) { close(jf); return -1; }
     char *args[] = { "lordos-bridge-fdroid", "--entry", (char *)r->fp, NULL };
     char *out = NULL;
     size_t n = 0;
-    int rc = helper(args, jf, -1, &out, &n, why, sizeof why);
+    helper_exit = -1;
+    int rc = helper(args, jf, -1, &out, &n, why, why_n);
     close(jf);
-    if (rc) return -1;
+    /* the helper's own refusals: 3 the input (over the cap), 5 the jar (signature, another key), 6 entry.json */
+    if (rc) return helper_exit == 3 || helper_exit == 5 || helper_exit == 6 ? -1 : -2;
     FdLine *l = malloc(sizeof *l);
-    int ok = l && n >= 2 && out[n - 1] == '\n' && !fdline_parse(out, n - 1, l) && l->type == 'N' && !strcmp(l->f[0], r->fp);
+    if (!l) { free(out); snprintf(why, why_n, "out of memory"); return -2; }
+    int ok = n >= 2 && out[n - 1] == '\n' && !fdline_parse(out, n - 1, l) && l->type == 'N' && !strcmp(l->f[0], r->fp);
+    if (!ok) snprintf(why, why_n, "the helper's entry answer is malformed");
     if (ok) {
         long long ets = atoll(l->f[1]);
         s->ts = ets > old ? ets : old;
@@ -483,17 +493,22 @@ static int flat_state(const Repo *r, RepoState *s) {
     }
     free(l);
     free(out);
-    return ok && s->ts > 0 ? 0 : -1;
+    if (!ok) return -2;
+    return s->ts > 0 ? 0 : -1;
 }
 
 /* before anything kept for r->id is forgotten: the floor it held under the pinned key goes into floors/, from the
  * flat layout (flat: already read by flat_state, or NULL to read it here) and from repos/<id>/<fp>/state → 0, or -1
- * when floors/ couldn't be written */
-static int floor_keep(const Repo *r, const RepoState *flat) {
+ * (why set) when the flat entry.jar couldn't be checked or floors/ couldn't be written: then nothing may be forgotten */
+static int floor_keep(const Repo *r, const RepoState *flat, char *why, size_t why_n) {
     RepoState fs;
     long long hi = 0;
     if (flat) hi = flat->ts;
-    else if (!flat_state(r, &fs)) hi = fs.ts;
+    else {
+        int f = flat_state(r, &fs, why, why_n);
+        if (f == -2) return -1;
+        if (!f) hi = fs.ts;
+    }
     char p[PATH_MAX];
     if (snprintf(p, sizeof p, "%s/repos/%s/%s", O.root, r->id, r->fp) < (int)sizeof p) {
         int dfd = open(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -512,7 +527,8 @@ static int floor_keep(const Repo *r, const RepoState *flat) {
             }
         }
     }
-    return hi > 0 ? floor_raise(r->id, r->fp, hi) : 0;
+    if (hi > 0 && floor_raise(r->id, r->fp, hi)) { snprintf(why, why_n, "can't record the anti-replay floor"); return -1; }
+    return 0;
 }
 
 
@@ -591,8 +607,10 @@ static int refresh_repo(const Repo *r, RefreshInfo *ri, char *why, size_t why_n)
     /* the old flat layout's floor is carried over when its entry.jar verifies under the key pinned now (and so is
      * the pinned key's own); then state read under another key (or the old flat layout) goes */
     RepoState fs;
-    int flat = !flat_state(r, &fs);
-    if (floor_keep(r, flat ? &fs : NULL)) { snprintf(why, why_n, "can't record the anti-replay floor"); return -1; }
+    char fwhy[300];
+    int fr = flat_state(r, &fs, fwhy, sizeof fwhy), flat = !fr;
+    if (fr == -2) { snprintf(why, why_n, "can't check the earlier version's entry.jar, kept for now: %s", fwhy); return -1; }
+    if (floor_keep(r, flat ? &fs : NULL, why, why_n)) return -1;
     mkdirs(dir);
     if (flat) {
         RepoState cur;
@@ -1144,7 +1162,7 @@ int main(int argc, char **argv) {
         snprintf(r.name, sizeof r.name, "%s", nargs > 3 && strlen(args[3]) <= 128 && fd_utf8_text_ok(args[3], 0) && !strchr(args[3], '\t') ? args[3] : args[0]);
         r.enabled = 1;
         /* leftovers of an earlier r.id: a floor read under this same key is kept in floors/, the rest goes */
-        if (floor_keep(&r, NULL)) fail("io", "can't record the anti-replay floor of %s", r.id);
+        if (floor_keep(&r, NULL, why, sizeof why)) fail("io", "%s: %s", r.id, why);
         if (repo_forget(r.id, NULL)) fail("io", "can't clear what was kept for an earlier %s", r.id);
         R[nR++] = r;
         repos_save();
@@ -1168,7 +1186,7 @@ int main(int argc, char **argv) {
         char gone[33];
         snprintf(gone, sizeof gone, "%s", r->id);
         /* its anti-replay floor under this key stays in floors/ (a re-add under the same key keeps it) */
-        if (floor_keep(r, NULL)) fail("io", "can't record the anti-replay floor of %s", gone);
+        if (floor_keep(r, NULL, why, sizeof why)) fail("io", "%s: %s", gone, why);
         *r = R[--nR];
         repos_save();
         /* its entry, index, state and catalogs go: a later repo with this id starts with an empty catalog */

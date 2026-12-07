@@ -76,7 +76,7 @@ person's Google credentials.
 APK and PE headers, the F-Droid index, Android's binder transactions and replies and engine catalogs are untrusted.
 They are parsed in C with bounds checks, in sandboxed helpers that receive file descriptors (never paths), and each
 parser has unit tests and a fuzz target. The F-Droid index is accepted only with a valid signature from the key
-pinned for that repository; what was read under one key (catalog, anti-replay state) is kept per id and key, removed
+pinned for that repository; what was read under one key (entry, index, catalog) is kept per id and key, removed
 with the repository, and a cached catalog is used only when it names the key pinned now. The anti-replay floor of
 each id under each key (`floors/<id>.<fp>`) outlives the repository, so removing and re-adding it under the same key
 doesn't reset it; the flat state of earlier versions is carried over when its cached entry still verifies under the

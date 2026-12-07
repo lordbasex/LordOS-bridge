@@ -199,6 +199,16 @@ check "upgrade: remove before a refresh" "j['ok']" $S4 repo-remove test
 check "upgrade: re-add" "j['ok']" $S4 repo-add test https://test.example/repo "$fp"
 check "upgrade: the removed flat floor is kept" "not j['ok'] and 'older' in j['repos'][0]['detail']" $S4 refresh test
 cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
+# no helper to check the flat entry.jar with: nothing is forgotten, and a later run still carries the floor
+mkdir -p "$tmp/nohelper"; cp "$bin" "$tmp/nohelper/"
+flat "$st4" "$fx/jars/good.jar" "$good_ts $good_sha"
+cp "$fx/jars/older.jar" "$tmp/off/test/entry.jar"
+check "upgrade: no helper, refresh fails" "not j['ok']" "$tmp/nohelper/lordos-bridge-store" --root "$st4" --offline "$tmp/off" refresh test
+check "upgrade: no helper, the flat state stays" "j['e']" exists "$st4/repos/test/state"
+check "upgrade: no helper, the flat entry.jar stays" "j['e']" exists "$st4/repos/test/entry.jar"
+check "upgrade: no helper, repo-remove refused" "not j['ok']" "$tmp/nohelper/lordos-bridge-store" --root "$st4" --offline "$tmp/off" repo-remove test
+check "upgrade: with the helper back, the floor is carried" "not j['ok'] and 'older' in j['repos'][0]['detail']" $S4 refresh test
+cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
 
 echo "store-cli-test: $ok ok, $bad failed"
 [ "$bad" -eq 0 ]
