@@ -150,6 +150,61 @@ A research project after the MVP, measured before it is estimated.
 - One shared folder: `~/Android` bind-mounted to `/sdcard/LordOS`; nothing else of the home folder.
 - Binder is global in Debian's kernel (no binderfs): one Android per computer; a user switch freezes or stops it.
 
-## 8. Prototype (stage A0)
+## 8. Prior art (reading references only)
 
-Filled in from the test VM run; see below.
+These projects are **read for ideas only**. No code, scripts or assets are copied from them: their licences are not
+compatible with this MIT repository, and the WSA images they build on belong to Microsoft.
+
+| Project | Ideas taken (not code) |
+|---|---|
+| [MustardChef/WSABuilds](https://github.com/MustardChef/WSABuilds) | Google added only as a separate variant on the person's request (the "NoGApps" build is the default); start on first use and suspend when idle; one launcher entry and one window per Android app |
+| [wesmar/wsa-next](https://github.com/wesmar/wsa-next) | components fetched by the installer and verified by hash, nothing proprietary in the repository; Google's parts obtained by a step the person runs; a guided one-time "register this device with Google" notice with the id ready to copy; per-app windows, Start menu entries, notifications and clipboard integration; host services talking to Android over one narrow channel; no root offered to apps |
+| [Waydroid](https://waydro.id) ([source](https://github.com/waydroid/waydroid)) | its Android images and Android-side HALs are used as-is (approach A); its root side (privileged LXC, `chmod 777` on host nodes, NAT bridge) is used only on throwaway test VMs (the `waydroid` backend, §9) |
+
+## 9. Prototype (stage A0, part 1: stock Waydroid on lord-server)
+
+Run on 2026-12-06 on a throwaway PROXMOX_HOST VM (VM 147, clone of a clean LordOS 0.8.9 install updated to the
+0.8.10~ws231 test packages; 4 cores, 4 GB RAM; virtio-gpu **without 3D**, because the Proxmox host has no render node).
+Stock Waydroid 1.6.3 from its official repository (`repo.waydro.id`, `trixie main`, key
+`7CE0331F71E0A238BB1002D70E406D181DCEE19C`). Only F-Droid was installed in Android (its APK checked with F-Droid's
+GPG key `37D2C98789D8311948394E3E41E7044E1DBA2E89`). No GApps, libhoudini or libndk were downloaded. Screenshots:
+`~/Pictures/LordOS QA/lordos-bridge-mvp/` on the maintainer's machine.
+
+| Area | Result |
+|---|---|
+| binder | Debian's `binder_linux` loads with `devices=binder,hwbinder,vndbinder`; nodes created root 0600. No binderfs. |
+| Images | VANILLA (LineageOS 20) download: 847 MB system + 190 MB vendor (2 min 17 s); on disk 1.83 GB + 0.56 GB. |
+| GPU | Default `ro.hardware.gralloc=gbm` + `egl=mesa` on a virtio-gpu without 3D: **surfaceflinger aborts** ("output buffer not gpu writeable"). With `ro.hardware.gralloc=default` and `ro.hardware.egl=swiftshader` (software rendering) Android boots in **~38 s**. Real GPUs (AMD/Intel) not tested yet. |
+| Windows | Multi-window mode (`persist.waydroid.multi_windows=true`): **each Android app is its own window on lord-server**, with a Dock entry and the app's name in the menu bar. No compositor change was needed. |
+| Frames | The window has Android's own caption bar (back, minimise, maximise, close), not LordOS's traffic lights; in some apps it overlaps the app's own header (Catima's banner). Maximise works and the app reflows. |
+| Dock icons | Calculator showed a generic letter icon; F-Droid and Catima showed their real icons. |
+| `.desktop` entries | Waydroid writes `~/.local/share/applications/waydroid.<package>.desktop` with **`NoDisplay=true`**, `Icon=` an absolute path in the home folder, `Exec=waydroid app launch <package>`. LordOS's launcher and Search hide them. |
+| Pointer | Clicks work (Calculator 7 − 8 = −1). |
+| Keyboard | Hardware keys work (9 × 6 = 54, typing in F-Droid search). Android's on-screen keyboard first opened **as its own window** over the desktop; `settings put secure show_ime_with_hard_keyboard 0` fixes it. |
+| Clipboard | LordOS → Android works (pasted into F-Droid's search). Android → LordOS not tested yet. |
+| Audio | Works: Android's stream appears in PipeWire as one client "Waydroid" through the bind-mounted `pulse/native` socket. |
+| Network | Works (ping, F-Droid index) through Waydroid's `waydroid0` bridge with NAT: LordOS's per-app firewall does not see it as an app. |
+| F-Droid | `waydroid app install` of the verified APK; the index loads (slow under software rendering); installing an app needs "install unknown apps" for F-Droid (`appops set org.fdroid.fdroid REQUEST_INSTALL_PACKAGES allow`, then Android's own confirmation). Catima installed, appeared in `waydroid app list`, launched as a LordOS window with its icon in the Dock. |
+| Memory | Container cgroup ~3.0 GB (1.5 GB anonymous) with three apps open; the VM had 1.5 GB available of 3.8 GB. |
+
+Security findings (why Waydroid's root side stays test-only, docs/SECURITY.md §3):
+
+- After `waydroid container start`, `/dev/binder` became **0666** and `/dev/dri/renderD128` **0777**, host-wide.
+- The LXC config keeps `sys_admin`, `net_admin`, `sys_ptrace`, `mknod`, `dac_override` and others, with no idmap; it
+  relies on an AppArmor profile (`lxc-waydroid`), and installing Waydroid pulled in AppArmor and LXC.
+- Network goes through a root-managed bridge with NAT, outside LordOS's per-app firewall rows.
+
+What LordOS would need (proposals; each a hook to review, §6):
+
+1. Show Android apps in the launcher, Search and the Dock with their icons: either accept Waydroid-style entries
+   (`waydroid.*`, `NoDisplay=true`, absolute icon path) through a LordBridge-specific rule, or have `lord-droidd`
+   write normal entries with icons copied into a protected folder (X12). Match windows by app id `waydroid.<package>`.
+2. LordOS frames for Android windows: ask Android to drop its caption (Waydroid's `persist.waydroid.*` window
+   properties or a patched composer in our image builds) and let the theme draw traffic lights; map close to Android's
+   "finish task".
+3. Turn off Android's on-screen keyboard when a hardware keyboard exists (set at first boot by the agent).
+4. Rendering choice at first boot: GPU (gbm/mesa) when a 3D render node exists, software (swiftshader) otherwise.
+5. The rest is the A1 list: binder load (X1), the unprivileged container (X6) instead of Waydroid's chmod and
+   capabilities, network through `pasta` so the firewall sees "Android" (X13), audio already works through PipeWire.
+
+Part 2 (still open): the same images in an unprivileged user-namespace container (the `droid` prototype branch).
