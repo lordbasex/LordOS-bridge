@@ -92,6 +92,18 @@ sync() {
     repo sync -c -j"$JOBS" --no-clone-bundle --no-tags --optimized-fetch --force-sync
 }
 
+# Our device tree is copied into the source tree, not symlinked: the build's product lookup does not follow a
+# symlinked directory ("Cannot locate config makefile for product"). Re-run before each build.
+copy_device() {
+    [ -L "$TOP/device/lordos" ] && rm -f "$TOP/device/lordos"
+    mkdir -p "$TOP/device/lordos"
+    rsync -a --delete "$HERE/device/lordos/" "$TOP/device/lordos/"
+    if [ -f "$HERE/bootanimation/out/bootanimation.zip" ]; then
+        mkdir -p "$TOP/device/lordos/lordos_android_x86_64/media"
+        cp "$HERE/bootanimation/out/bootanimation.zip" "$TOP/device/lordos/lordos_android_x86_64/media/"
+    fi
+}
+
 patch() {
     cd "$TOP"
     set +u; source build/envsetup.sh >/dev/null; set -u
@@ -108,7 +120,7 @@ patch() {
     if grep -q '^error: project .* not found' "$wlog"; then echo "Waydroid patches name a project that is not checked out" >&2; bad=1; fi
     rm -f "$wlog"
     [ $bad -eq 0 ] || die "Waydroid patches: see above"
-    ln -sfn "$HERE/device/lordos" device/lordos
+    copy_device
     local dir=$HERE/patches/$BASE
     [ -d "$dir" ] || { echo "no patches for $BASE yet" >&2; return 0; }
     for p in $(cd "$dir" && find . -name '*.patch' | sort); do
@@ -120,6 +132,7 @@ patch() {
 
 build() {
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
+    copy_device
     cd "$TOP"
     set +u; source build/envsetup.sh >/dev/null; set -u
     # Signing happens only in sign.sh; BoardConfig.mk refuses a user build that does not say so.
@@ -145,6 +158,7 @@ case ${1:-} in
     bootstrap) preflight; bootstrap ;;
     sync) preflight; sync ;;
     patch) patch ;;
+    copy-device) copy_device ;;
     build) preflight; build ;;
     *) echo "usage: $0 bootstrap|sync|patch|build" >&2; exit 2 ;;
 esac

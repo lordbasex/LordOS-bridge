@@ -160,6 +160,7 @@ build_() {
     [ "$VARIANT" = userdebug ] || die "build-host.sh builds TEST images only (VARIANT=userdebug); release builds use build.sh + sign.sh"
     [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host never uses signing keys"
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
+    bsh "$JOBS" copy-device       # after the art: the overlay's wallpaper is generated into device/
     scoped build bash -c "
         set -eo pipefail
         cd '$TOP'

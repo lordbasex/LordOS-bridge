@@ -30,10 +30,12 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.config.low_ram=false \
     persist.waydroid.multi_windows=true
 
-DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
+# LOCAL_PATH is not set while product makefiles are read; the path is spelled out.
+DEVICE_PACKAGE_OVERLAYS += device/lordos/lordos_android_x86_64/overlay
 
-# Boot animation made by bootanimation/make-bootanimation.sh from LordOS's crown (original LordOS art).
-ifneq ($(wildcard $(LOCAL_PATH)/../../../bootanimation/out/bootanimation.zip),)
+# Boot animation made by bootanimation/make-bootanimation.sh from LordOS's crown (original LordOS art); build.sh
+# copy-device puts it next to this file in the source tree (never committed).
+ifneq ($(wildcard device/lordos/lordos_android_x86_64/media/bootanimation.zip),)
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/../../../bootanimation/out/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip
+    device/lordos/lordos_android_x86_64/media/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip
 endif
