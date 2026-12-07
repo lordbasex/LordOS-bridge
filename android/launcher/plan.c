@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysmacros.h>
 
 int droid_uid_ok(unsigned long uid) {
     return uid >= DROID_UID_MIN && uid <= DROID_UID_MAX;
@@ -131,4 +132,31 @@ const char *const *droid_device_allow(void) {
         "DeviceAllow=/dev/fuse rwm", "DeviceAllow=char-pts rw", "DeviceAllow=/dev/net/tun rw",
         "DeviceAllow=/dev/loop-control rw", "DeviceAllow=block-loop r", NULL };
     return list;
+}
+
+/* The camera lease's file name for a loopback (devices.c): camera-<major>-<minor>.lease */
+int droid_lease_name(char *buf, size_t n, dev_t rdev) {
+    int w = snprintf(buf, n, "camera-%u-%u.lease", major(rdev), minor(rdev));
+    return w < 0 || (size_t)w >= n ? -1 : 0;
+}
+/* "uid=<n>\n" with a person's uid; 0 and *uid, or -1 */
+int droid_lease_parse(const char *s, uid_t *uid) {
+    if (strncmp(s, "uid=", 4)) return -1;
+    char *end;
+    unsigned long u = strtoul(s + 4, &end, 10);
+    if (end == s + 4 || (*end && strcmp(end, "\n")) || !droid_uid_ok(u)) return -1;
+    *uid = (uid_t)u;
+    return 0;
+}
+/* Does systemd's DeviceAllow value (lines "<path> <rwm>") name hostp? Unparseable = yes (fail closed). */
+int droid_allow_names(const char *out, const char *hostp) {
+    size_t hl = strlen(hostp);
+    for (const char *l = out; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        if (len > hl && !strncmp(l, hostp, hl) && l[hl] == ' ') return 1;
+        if (len >= 512) return 1;
+        l += len + (e ? 1 : 0);
+    }
+    return 0;
 }

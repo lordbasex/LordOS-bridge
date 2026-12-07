@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/sysmacros.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -71,6 +72,23 @@ int main(void) {
     CHECK(!droid_cam_caps_ok("uvcvideo", "LordOS Android", 1000));
     CHECK(!droid_cam_caps_ok("v4l2 loopback", "LordOS Android ", 1000));
     CHECK(!droid_cam_caps_ok(NULL, "LordOS Android", 1000));
+    /* camera leases */
+    CHECK(droid_lease_name(b, sizeof b, makedev(81, 48)) == 0 && !strcmp(b, "camera-81-48.lease"));
+    CHECK(droid_lease_name(b, 8, makedev(81, 48)) < 0);
+    uid_t lu = 0;
+    CHECK(droid_lease_parse("uid=1000\n", &lu) == 0 && lu == 1000);
+    CHECK(droid_lease_parse("uid=1001", &lu) == 0 && lu == 1001);
+    CHECK(droid_lease_parse("uid=0\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=1000x\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=1000\n\n", &lu) < 0);
+    CHECK(droid_lease_parse("pid=1000\n", &lu) < 0);
+    CHECK(droid_lease_parse("uid=99999\n", &lu) < 0);
+    /* another unit's DeviceAllow naming the loopback */
+    CHECK(droid_allow_names("/dev/binder rwm\n/dev/video48 rw\n", "/dev/video48"));
+    CHECK(!droid_allow_names("/dev/binder rwm\n/dev/video480 rw\n", "/dev/video48"));
+    CHECK(!droid_allow_names("/dev/binder rwm\nchar-pts rw\n", "/dev/video48"));
+    CHECK(!droid_allow_names("", "/dev/video48"));
     /* the baseline filter never names a camera */
     for (const char *const *d = droid_device_allow(); *d; d++) CHECK(!strstr(*d, "video"));
     strcpy(c.render, "renderD129"); c.multiwin = 1;
