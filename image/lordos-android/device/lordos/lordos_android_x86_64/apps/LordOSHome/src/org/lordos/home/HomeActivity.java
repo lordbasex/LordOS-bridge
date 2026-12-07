@@ -9,7 +9,7 @@ import android.util.Log;
 
 /**
  * An empty HOME. In multi-window mode each Android app is its own LordOS window; this one is never shown.
- * On its first start it also gives Android LordOS's look: the dark theme and LordOS's accent (#0A84FF) as the
+ * On its first start it marks the device set up (there is no setup wizard) and gives Android LordOS's look: the dark theme and LordOS's accent (#0A84FF) as the
  * Material You seed, so dialogs, permission prompts and notifications match LordOS instead of following the
  * wallpaper's colours. A choice already saved is never overwritten.
  */
@@ -30,6 +30,14 @@ public final class HomeActivity extends Activity {
     private void applyLordOSLook() {
         try {
             ContentResolver cr = getContentResolver();
+            // No setup wizard in the container: LordOS sets the device up, so Android is set up from the start
+            // (notifications, heads-up and app starts behave as on a set-up device).
+            if (Settings.Global.getInt(cr, Settings.Global.DEVICE_PROVISIONED, 0) == 0) {
+                Settings.Global.putInt(cr, Settings.Global.DEVICE_PROVISIONED, 1);
+            }
+            if (Settings.Secure.getInt(cr, "user_setup_complete", 0) == 0) {
+                Settings.Secure.putInt(cr, "user_setup_complete", 1);
+            }
             if (Settings.Secure.getString(cr, THEME_KEY) == null) {
                 Settings.Secure.putString(cr, THEME_KEY, LORDOS_THEME);
             }

@@ -6,7 +6,9 @@ android_app {
     platform_apis: true,
     certificate: "platform",
     privileged: true,
-    // No first-run wizard in the container: LordOS sets the device up; AOSP's Provision (in the product) marks
-    // it provisioned on first boot instead of LineageOS's SetupWizard, which blocked HOME and every app start.
-    overrides: ["Trebuchet", "Launcher3", "Launcher3QuickStep", "LineageSetupWizard"],
+    // No first-run wizard in the container: LordOS sets the device up and LordOSHome marks it provisioned on its
+    // first start (LineageOS's SetupWizard blocked HOME and every app start; AOSP's Provision cannot stand in, as the
+    // wizard's own overrides still remove it). DeviceAsWebcam: no USB gadget in a container (LordOSSlim's Make
+    // overrides do not reach this Soong module).
+    overrides: ["Trebuchet", "Launcher3", "Launcher3QuickStep", "LineageSetupWizard", "DeviceAsWebcam"],
 }

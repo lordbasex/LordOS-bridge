@@ -170,9 +170,9 @@ delete its name there and rebuild. Module names were re-checked against LineageO
 | PrintSpooler, PrintRecommendationService, BuiltInPrintService | printing goes through LordOS; Android's print stack is idle code | an app that must print from Android (first check that PrintManager tolerates its absence on the first boot) |
 | LatinIME | LordOS provides input (hardware keyboard and the LordOS IME); the MVP already had to disable it | if an Android app needs an on-screen IME before the LordOS IME bridge exists |
 | LineageCustomizer, Profiles, Seedvault, SpareParts, Terminal | setup wizard, profiles, backup and debug tools not used in a container | never (backup is LordOS's) |
-| LineageSetupWizard (overridden by `LordOSHome`; AOSP's `Provision` marks the device set up on first boot) | LordOS sets the device up; the wizard's "Welcome to LineageOS" blocked HOME and every app start | never |
+| LineageSetupWizard (overridden by `LordOSHome`, which marks the device set up on its first start; AOSP's `Provision` cannot stand in, the wizard's own overrides remove it too) | LordOS sets the device up; the wizard's "Welcome to LineageOS" blocked HOME and every app start | never |
 | DeskClock, ExactCalculator, Twelve (music), Camelot (PDF), PhotoTable, BasicDreams, EasterEgg, AvatarPicker | LineageOS 23.2 user apps and screensavers; LordOS has its own clock, calculator, music, PDF and photo apps | an app that needs the stock intent handler |
-| WaydroidUpdater, DeviceAsWebcam | the image is updated by LordOS (§8); a container has no USB gadget to act as a webcam | never |
+| WaydroidUpdater, DeviceAsWebcam (overridden by `LordOSHome`: a Soong module LordOSSlim's Make overrides do not reach) | the image is updated by LordOS (§8); a container has no USB gadget to act as a webcam | never |
 
 Kept: framework, SystemUI (needed for windows and notifications), Settings, PackageInstaller and
 PermissionController, WebView, DocumentsUI and the external storage provider, MediaProvider, Calendar/Contacts
@@ -389,7 +389,7 @@ The target experience, with the approved mockups, is docs/ANDROID.md §3.1.
   `theme_customization_overlay_packages` (with the dark theme), so Material You does not derive it from the
   wallpaper and Android's own dialogs, permission prompts and notifications use LordOS's accent. A choice already
   saved is kept.
-- No setup wizard (LineageSetupWizard is overridden, AOSP's Provision marks the device set up) and no app client in
+- No setup wizard (LineageSetupWizard is overridden, LordOSHome marks the device set up) and no app client in
   the image: no launcher, no F-Droid client. Apps come from the LordOS Store's "Apps de Android" section
   (`store/`, docs/ANDROID.md §4); the boot test installs F-Droid's client only as a test app.
 - Trademark (Google's brand guidelines): "Android" is Google's trademark. `lordos-android` stays a technical name
