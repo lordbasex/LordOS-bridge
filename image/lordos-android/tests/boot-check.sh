@@ -21,10 +21,15 @@ IMG=$A/images SAVE=$A/images.waydroid-saved
 D=$A/$U
 HOMEDIR=$(getent passwd "$U" | cut -d: -f6)
 COORD=$HOMEDIR/COORD-droid.txt
-RES=$HERE/results-$(date +%Y%m%d-%H%M%S)
-mkdir -p "$RES"
+PERSON=$(getent passwd "$U" | cut -d: -f1)
+# Everything in $HERE and $HOMEDIR belongs to the person: root only reads and writes there as that person
+# (runuser), so a symlink planted there cannot make root read or write another file. Results are written to a
+# root-owned temporary directory and handed over at the end the same way.
+as_person() { runuser -u "$PERSON" -- "$@"; }
+STAMP=$(date +%Y%m%d-%H%M%S)
+RES=$(mktemp -d /var/tmp/lordos-image-test.XXXXXX)
 log() { echo "$(date '+%F %T') $*" | tee -a "$RES/summary.txt"; }
-coord() { echo "$(date) image-build: $*" >> "$COORD"; }
+coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
 sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
 [ ! -e "$HOMEDIR/COORD-droid-busy" ] || { echo "another agent holds $HOMEDIR/COORD-droid-busy; not touching Android" >&2; exit 3; }
 [ -x "$LD" ] || { echo "$LD missing (build-host.sh test-boot installs it)" >&2; exit 2; }
@@ -50,12 +55,24 @@ for m in ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy; do modpr
 coord "stopping Android to boot the lordos-android TEST image (Waydroid images + /data moved aside, restored after)"
 "$LD" stop "$U" >/dev/null 2>&1 || true
 sleep 2
-trap restore EXIT INT TERM
+# On every exit: Waydroid's images and /data back first, then the results go to the person.
+finish() {
+    set +e
+    restore
+    rm -f "$RES/F-Droid.apk"
+    echo "results in $HERE/results-$STAMP" | tee -a "$RES/summary.txt"
+    tar -C "$RES" -cf - . | as_person sh -c 'mkdir -p "$1" && tar -C "$1" -xf -' _ "$HERE/results-$STAMP"
+    rm -rf "$RES"
+}
+trap finish EXIT
+trap 'exit 1' INT TERM
 if [ ! -f "$SAVE/system.img" ]; then
     mkdir -p "$SAVE" && mv "$IMG/system.img" "$IMG/vendor.img" "$SAVE/"
 fi
-install -m 0644 -o root -g root "$HERE/lordos-android-TEST-system.img" "$IMG/system.img"
-install -m 0644 -o root -g root "$HERE/lordos-android-TEST-vendor.img" "$IMG/vendor.img"
+for f in system vendor; do
+    as_person cat "$HERE/lordos-android-TEST-$f.img" > "$IMG/$f.img.new"
+    chmod 0644 "$IMG/$f.img.new" && mv -f "$IMG/$f.img.new" "$IMG/$f.img"
+done
 if [ -d "$D/data" ] && [ ! -d "$D/data.waydroid-saved" ]; then mv "$D/data" "$D/data.waydroid-saved"; fi
 if [ $WARM -eq 1 ] && [ -d "$D/data.lordos-image-test" ]; then mv "$D/data.lordos-image-test" "$D/data"; else rm -rf "$D/data.lordos-image-test" "$D/data"; fi
 log "images: $(sha256sum "$IMG/system.img" | cut -c1-16) system, $(sha256sum "$IMG/vendor.img" | cut -c1-16) vendor; $( [ $WARM -eq 1 ] && echo warm || echo first) boot"
@@ -96,8 +113,8 @@ if sh_ ping -c 2 -W 3 f-droid.org > "$RES/ping-dns.txt"; then log "PASS net: DNS
 "$LD" logs "$U" 2>/dev/null | grep -c 'default route for Android set' | sed 's/^/  supervisor route re-applies: /' | tee -a "$RES/summary.txt"
 
 # F-Droid (the APK, gpg-checked on the build host, travels with the images)
-if [ -f "$HERE/F-Droid.apk" ]; then
-    "$LD" shell "$U" 'cat > /data/local/tmp/F-Droid.apk' < "$HERE/F-Droid.apk"   # shell joins its args into sh -c
+if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > "$RES/F-Droid.apk"; then
+    "$LD" shell "$U" 'cat > /data/local/tmp/F-Droid.apk' < "$RES/F-Droid.apk"   # shell joins its args into sh -c
     if sh_ pm install -r /data/local/tmp/F-Droid.apk | grep -q Success; then
         sh_ logcat -c || true
         sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 >/dev/null || true
@@ -117,5 +134,4 @@ log "RAM idle: $((MEM / 1048576)) MiB (service cgroup memory.current, 60 s after
 sh_ dumpsys meminfo | sed -n '/Total RAM/,/Lost RAM/p' > "$RES/meminfo.txt" || true
 "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
 sh_ logcat -d > "$RES/logcat.txt" || true
-chown -R "$U" "$RES"
-log "results in $RES"
+log "checks done"
