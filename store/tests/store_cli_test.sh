@@ -32,10 +32,10 @@ check "repo-add refuses a short fingerprint" "not j['ok']" $S repo-add t3 https:
 check "fdroid off for the test" "j['ok']" $S repo-enable fdroid off
 check "refresh" "j['ok'] and j['repos'][0]['changed'] and j['failed']==0" $S refresh
 check "refresh again: nothing changed" "j['ok'] and not j['repos'][0]['changed']" $S refresh test
-check "list" "j['total']==6 and j['apps'][0]['id']=='org.example.hello' and j['apps'][0]['name']=='Hola'" $S list
+check "list" "j['total']==7 and j['apps'][0]['id']=='org.example.hello' and j['apps'][0]['name']=='Hola'" $S list
 check "list paged" "len(j['apps'])==2 and j['offset']==2" $S --offset 2 --limit 2 list
-check "category filter" "[a['id'] for a in j['apps']]==['org.example.armgame']" $S --category Games list
-check "categories" "{c['id']:c['count'] for c in j['categories']}=={'Games':1,'Internet':1,'System':5}" $S categories
+check "category filter" "[a['id'] for a in j['apps']]==['org.example.armgame','org.example.huge']" $S --category Games list
+check "categories" "{c['id']:c['count'] for c in j['categories']}=={'Games':2,'Internet':1,'System':5}" $S categories
 check "search" "[a['id'] for a in j['apps']]==['org.example.hello']" $S search hola
 check "search by package" "j['total']==1 and j['apps'][0]['id']=='com.aurora.store' and j['apps'][0]['note']=='aurora-tos'" $S search aurora
 check "show" "j['app']['description'].startswith('Hola mundo') and len(j['app']['screenshots'])==2 and j['app']['versionCode']==2" $S show org.example.hello
@@ -51,6 +51,10 @@ check "asset not in the index" "not j['ok'] and j['error']=='no-asset'" $S asset
 check "download" "j['ok'] and j['versionCode']==2 and j['size']==40000" $S download org.example.hello
 check "tampered APK refused" "not j['ok'] and j['error']=='download' and 'match' in j['detail']" $S download org.example.x86app
 check "install refuses what can't run" "not j['ok'] and j['error']=='needs-translation'" $S install org.example.armgame
+check "huge APK listed as too-big" "j['app']['compat']=='too-big' and j['app']['versions'][0]['size']==3<<30" $S show org.example.huge
+check "huge APK never downloaded" "not j['ok'] and j['error']=='too-big'" $S download org.example.huge
+check "huge APK never installed" "not j['ok'] and j['error']=='too-big'" $S install org.example.huge
+check "huge APK by version too" "not j['ok'] and j['error']=='too-big'" $S --version 1 download org.example.huge
 check "install refuses too new" "not j['ok'] and j['error']=='too-new'" $S install org.example.toonew
 check "install (stub)" "j['ok'] and j['backend']=='stub'" $S --version 2 install org.example.hello
 check "installed" "[a['id'] for a in j['apps']]==['org.example.hello'] and j['apps'][0]['versionCode']==2 and j['apps'][0]['fromStore']" $S installed
@@ -74,15 +78,32 @@ rm -rf "$tmp/state2"
 S2="$bin --root $tmp/state2 --offline $tmp/off"
 $S2 repo-add test https://test.example/repo "$fp" >/dev/null
 check "index not matching the entry refused" "not j['ok']" $S2 refresh test
-check "the catalog stays as it was" "j['total']==6" $S list
+check "the catalog stays as it was" "j['total']==7" $S list
 
 # the waydroid backend, against store/tests/fakebin/waydroid (the test build looks there instead of /usr/bin)
 W="env HOME=$tmp ./build/lordos-bridge-store-fakewd --root $tmp/state --offline $tmp/off --lang es-AR --backend waydroid"
 check "waydroid: nothing installed" "j['ok'] and j['apps']==[]" $W installed
-check "waydroid: Android refused it silently" "not j['ok'] and 'app list' in j['detail']" $W --version 2 install org.example.hello
-echo org.example.hello > "$tmp/fake-next-package"
-check "waydroid: install" "j['ok'] and j['backend']=='waydroid'" $W --version 2 install org.example.hello
+check "waydroid: Android refused it silently" "not j['ok'] and 'refused' in j['detail']" $W --version 2 install org.example.hello
+echo "org.example.hello 2" > "$tmp/fake-next-package"
+check "waydroid: install" "j['ok'] and j['backend']=='waydroid' and j['versionCode']==2" $W --version 2 install org.example.hello
 check "waydroid: installed" "[a['id'] for a in j['apps']]==['org.example.hello'] and j['apps'][0]['versionCode']==2" $W installed
+# a refused upgrade: the old version stays in Android, so the store must not report or record the new one
+echo "org.example.hello 3" > "$tmp/fake-next-package"
+touch "$tmp/fake-refuse"
+check "waydroid: refused upgrade fails" "not j['ok'] and 'at versionCode 2, not 3' in j['detail']" $W --version 3 install org.example.hello
+check "waydroid: refused upgrade not recorded" "[u['to'] for u in j['updates']]==[3]" $W --beta updates
+rm -f "$tmp/fake-refuse"
+check "waydroid: upgrade" "j['ok'] and j['versionCode']==3" $W --version 3 install org.example.hello
+# a downgrade: Android keeps 3
+echo "org.example.hello 2" > "$tmp/fake-next-package"
+check "waydroid: downgrade refused" "not j['ok'] and 'at versionCode 3, not 2' in j['detail']" $W --version 2 install org.example.hello
+check "waydroid: still 3 in the records" "j['apps'][0]['versionCode']==3" $W installed
+# no root for waydroid shell: nothing can be confirmed, so nothing is reported or recorded
+touch "$tmp/fake-noshell"
+echo "org.example.armgame 7" > "$tmp/fake-next-package"
+check "waydroid: unconfirmable install refused" "not j['ok'] and 'confirmed' in j['detail']" $W --translation general install org.example.armgame
+check "waydroid: unconfirmed not recorded" "{a['id']:a['fromStore'] for a in j['apps']}=={'org.example.hello':True,'org.example.armgame':False}" $W installed
+rm -f "$tmp/fake-noshell"
 check "waydroid: remove" "j['ok']" $W remove org.example.hello
 check "waydroid: remove again fails with waydroid's words" "not j['ok'] and 'not installed' in j['detail']" $W remove org.example.hello
 

@@ -23,6 +23,7 @@ const COMPAT = {
   'needs-translation': { key: 'android.compat.needsTranslation', tone: 'warn', installable: false },
   'wont-run': { key: 'android.compat.wontRun', tone: 'bad', installable: false },
   'too-new': { key: 'android.compat.tooNew', tone: 'bad', installable: false },
+  'too-big': { key: 'android.compat.tooBig', tone: 'bad', installable: false },
 };
 export const compatOf = (c) => COMPAT[c] || COMPAT['wont-run'];
 

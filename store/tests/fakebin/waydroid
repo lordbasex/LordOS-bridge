@@ -1,20 +1,35 @@
 #!/bin/sh
-# A stand-in for `waydroid app …` in store/tests (the test build of lordos-bridge-store runs it instead of
-# /usr/bin/waydroid). Android "accepts" the package named in $HOME/fake-next-package; without it, it exits 0 and
-# installs nothing, like Waydroid does when Android refuses an APK.
+# A stand-in for `waydroid app …` and `waydroid shell -- dumpsys package` in store/tests (the test build of
+# lordos-bridge-store runs it instead of /usr/bin/waydroid). State in $HOME:
+#   fake-next-package  "<package> <versionCode>": what the next APK "contains"
+#   fake-refuse        present: Android refuses every APK (Waydroid still exits 0, as it does)
+#   fake-noshell       present: `waydroid shell` fails, as it does without root
+# Android also refuses a downgrade (a lower versionCode than the installed one), silently.
 db="$HOME/fake-waydroid.list"
+touch "$db"
 case "$1 $2" in
 "app install")
     [ -f "$3" ] || { echo "Error: file not found" >&2; exit 1; }
-    pkg=$(cat "$HOME/fake-next-package" 2>/dev/null)
-    [ -n "$pkg" ] && echo "$pkg" >> "$db"
+    set -- $(cat "$HOME/fake-next-package" 2>/dev/null)
+    [ $# -eq 2 ] || exit 0
+    [ -e "$HOME/fake-refuse" ] && exit 0
+    old=$(awk -v p="$1" '$1 == p { print $2 }' "$db")
+    [ -n "$old" ] && [ "$old" -gt "$2" ] && exit 0
+    awk -v p="$1" '$1 != p' "$db" > "$db.t"; echo "$1 $2" >> "$db.t"; mv "$db.t" "$db"
     exit 0 ;;
 "app list")
-    [ -f "$db" ] && while read -r p; do printf 'Name: %s\npackageName: %s\ncategories:\n\tandroid.intent.category.LAUNCHER\n\n' "$p" "$p"; done < "$db"
+    while read -r p c; do printf 'Name: %s\npackageName: %s\ncategories:\n\tandroid.intent.category.LAUNCHER\n\n' "$p" "$p"; done < "$db"
     exit 0 ;;
 "app remove")
-    grep -qx "$3" "$db" 2>/dev/null || { echo "Error: not installed" >&2; exit 1; }
-    grep -vx "$3" "$db" > "$db.t"; mv "$db.t" "$db"
+    grep -q "^$3 " "$db" || { echo "Error: not installed" >&2; exit 1; }
+    awk -v p="$3" '$1 != p' "$db" > "$db.t"; mv "$db.t" "$db"
+    exit 0 ;;
+"shell --")
+    [ -e "$HOME/fake-noshell" ] && { echo "Error: must be run as root" >&2; exit 1; }
+    [ "$3 $4" = "dumpsys package" ] || exit 1
+    c=$(awk -v p="$5" '$1 == p { print $2 }' "$db")
+    printf 'Activity Resolver Table:\n  Non-Data Actions:\n\n'
+    [ -n "$c" ] && printf 'Packages:\n  Package [%s] (1a2b3c):\n    userId=10080\n    versionCode=%s minSdk=21 targetSdk=34\n    versionName=x\n' "$5" "$c"
     exit 0 ;;
 esac
 exit 1

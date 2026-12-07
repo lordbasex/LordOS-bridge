@@ -212,7 +212,7 @@ static void test_index(void) {
     Coll c = { 0 };
     long bad = 0;
     long w = fdindex_lines(idx, n, "es-AR", collect, &c, &bad, why, sizeof why);
-    CHECK("test index read", w == 6);
+    CHECK("test index read", w == 7);
     CHECK("two packages left out (bad name, no versions)", bad == 2);
     int count;
     CHECK("every line passes the trusted check", all_lines_ok(&c, &count) && count > 10);
@@ -236,6 +236,8 @@ static void test_index(void) {
     CHECK("only the clean screenshot", find_line(&c, "S\torg.example.spoof\t0\t/ok/shot.png") && !find_line(&c, "S\torg.example.spoof\t1"));
     l = find_line(&c, "V\torg.example.spoof\t");
     field(l, 6, f, sizeof f); CHECK("unknown ABI as other", !strcmp(f, "arm64-v8a,other"));
+    l = find_line(&c, "V\torg.example.huge\t");
+    field(l, 9, f, sizeof f); CHECK("a 3 GiB APK size is carried to the store, which refuses it", !strcmp(f, "3221225472"));
     CHECK("category in es", find_line(&c, "C\tGames\tJuegos") != NULL);
     CHECK("category es-ES for es-AR", find_line(&c, "C\tInternet\tInternet (es-ES)") != NULL);
     CHECK("no comma category", find_line(&c, "C\tBad,Category") == NULL);
@@ -243,7 +245,7 @@ static void test_index(void) {
     c = (Coll){ 0 };
     w = fdindex_lines(idx, n, "de", collect, &c, &bad, why, sizeof why);
     l = find_line(&c, "A\torg.example.hello\t");
-    field(l, 2, f, sizeof f); CHECK("fallback to en-US", w == 6 && !strcmp(f, "Hello"));
+    field(l, 2, f, sizeof f); CHECK("fallback to en-US", w == 7 && !strcmp(f, "Hello"));
     free(c.buf);
     free(idx);
 
