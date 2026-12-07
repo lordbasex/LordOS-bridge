@@ -257,7 +257,7 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             grep -c 'creating toplevel' "$RES/logcat-fdroid.txt" 2>/dev/null | sed 's/^/  hwcomposer toplevels: /' | tee -a "$RES/summary.txt" || true
             if grep -q 'host resized .*display' "$RES/logcat-fdroid.txt" 2>/dev/null; then log "FAIL display: the host resized Android's display"; fi
             # a second app, DocumentsUI: its launcher activity opens the real one in a new task (a trampoline);
-            # it must get its own window too, and no freeform window may run past the display
+            # it must get its own window too, and no new freeform window may run past the display or span over 90 % of it
             "$LD" app "$U" launch com.android.documentsui > "$RES/documentsui-start.txt" 2>&1 || true
             sleep 10
             lshot documentsui
@@ -271,9 +271,9 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 /^ *\* Task\{/ { ff = ($0 ~ /mode=freeform/ && $0 ~ /type=standard/); name = $0; sub(/.*A=[0-9]+:/, "", name); sub(/ .*/, "", name); next }
                 ff && /mBounds=Rect\(/ {
                     b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - |, /, " ", b); split(b, r, " ")
-                    if (r[3] > r[1]) { n++; if (r[1] < 0 || r[2] < 0 || r[3] > d[1] || r[4] > d[2] || (r[3]-r[1] >= d[1] && r[4]-r[2] >= d[2])) bad = bad " " name "(" b ")" }
+                    if (r[3] > r[1]) { n++; if (r[1] < 0 || r[2] < 0 || r[3] > d[1] || r[4] > d[2] || (r[3]-r[1]) * 10 > d[1] * 9 || (r[4]-r[2]) * 10 > d[2] * 9) bad = bad " " name "(" b ")" }
                     ff = 0 }
-                END { if (d[1] == "") print "FAIL windows: no display size"; else if (bad != "") print "FAIL windows: past or as big as the " d[1] "x" d[2] " display:" bad; else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" }
+                END { if (d[1] == "") print "FAIL windows: no display size"; else if (bad != "") print "FAIL windows: past or over 90 % of the " d[1] "x" d[2] " display:" bad; else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
             sh_ logcat -d | grep -E 'opened at .* display: asking for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
         fi
