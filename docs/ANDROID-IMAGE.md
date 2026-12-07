@@ -191,13 +191,19 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
   `MemoryMax=64G`, `IOWeight=20`, nice 19, ionice idle) with `-j12`, pinned with `taskset` to CPUs 0-5,10-15.
   On the i9-10900, CPU n and n+10 share a core, so cores 6-9 stay entirely free for the person. A quota alone
   is not enough: soong (Go) and the JVM start one thread per host CPU, and the throttled threads pile up. A guard
-  freezes the scope (`systemctl --user freeze`) when CPU pressure (PSI `cpu some avg60`) stays above 20 % for
-  60 s, and thaws it under 10 %. It also freezes at once when available RAM is below 24 GB. These are env
-  variables (`GUARD_METRIC`, `PSI_MAX`, `PSI_RESUME`, `MIN_AVAIL_GB`, `CPUSET`; see the script header).
-  `GUARD_METRIC=loadavg` switches back to the kernel's 1-minute load (above 16 freezes, under 12 thaws). The
-  load average was the first rule, and it was dropped with the maintainer's OK (2026-12-07) because it also
-  counts tasks waiting on disk. Soong's scan of the tree on the build HDD put about 200 threads in D state and
-  the load at 73 while CPU pressure was 0.4 %, so that rule kept freezing a build that took no CPU from anyone.
+  freezes the scope (`systemctl --user freeze`) when the CPU pressure of everything except the build stays above
+  20 % for 60 s, and thaws it under 10 %. That pressure is the highest PSI `cpu some avg60` among `system.slice`
+  (the LordOS session: lordos.service, lord-server) and the person's user and session cgroups, leaving out the
+  build's own scope. Available RAM below 24 GB freezes at once. These are env variables (`GUARD_METRIC`,
+  `PSI_MAX`, `PSI_RESUME`, `MIN_AVAIL_GB`, `CPUSET`; see the script header). `GUARD_METRIC=psi-system` uses the
+  whole system's PSI and `GUARD_METRIC=loadavg` the kernel's 1-minute load (above 16 freezes, under 12 thaws).
+  Both were tried first and replaced with the maintainer's OK (2026-12-07):
+  - The load average also counts tasks waiting on disk. Soong's scan of the tree on the build HDD put about 200
+    threads in D state and the load at 73 while CPU pressure was 0.4 %.
+  - The whole-system PSI is mostly the build's own threads queueing for its 12 pinned CPUs: 12–25 % for the
+    build against 0.00–0.17 % for the person's session, sampled once a minute.
+
+  Each rule froze a build that took no CPU from anyone.
 - **Logs and record.** Each step writes `$BUILD_ROOT/logs/<time>-<step>.log` with a timestamp on every line and a
   `state/<base>/<step>.done` marker. The build record next to the images lists the recipe commit, the pinned
   manifest's and patches' hashes, the fingerprint and security patch, host, limits, tool and package versions,
@@ -362,7 +368,8 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | `Cannot locate config makefile for product "lordos_android_x86_64"` | the product lookup does not follow a symlinked `device/lordos` | `build.sh copy-device` rsyncs the device tree into the source tree (run by `patch` and before each build) |
 | `unknown variable '$(TARGET_KERNEL_PLATFORM_TARGET)'` in `vendor/lineage/build/soong/Android.bp` | LineageOS includes `BoardConfigLineage.mk` only when lunch sees a `lineage_*` product (`LINEAGE_BUILD`) | `export LINEAGE_BUILD=lordos_android_x86_64` after lunch |
 | kati: `includes non-existent modules in PRODUCT_PACKAGES: RemovePackages` | Waydroid's `device/waydroid/waydroid/Android.mk` includes its module makefiles only for `TARGET_DEVICE` `waydroid_*` | our device `Android.mk` includes `device/waydroid/waydroid/*/Android.mk` |
-| The guard freezes the build while the CPU is idle (load 73, CPU PSI 0.4 %) | the load average counts tasks waiting on disk; soong's scan of the tree on the HDD had about 200 threads in D state | the guard watches CPU pressure (PSI) and RAM, with the maintainer's OK; `GUARD_METRIC=loadavg` keeps the old rule |
+| The guard freezes the build while the CPU is idle (load 73, CPU PSI 0.4 %) | the load average counts tasks waiting on disk; soong's scan of the tree on the HDD had about 200 threads in D state | the guard watches the CPU pressure (PSI) of everything but the build, and RAM, with the maintainer's OK; `GUARD_METRIC=psi-system` / `loadavg` keep the earlier rules |
+| whole-system PSI 12–25 % while the person's session is at 0 %, so the guard froze the build | the build's own threads queue for its 12 pinned CPUs | `psi-others`: the PSI of every cgroup except the build's scope |
 | 1-minute load near 70 with `CPUQuota` alone | soong (Go) and the JVM start one thread per host CPU; throttled threads stay runnable | heavy steps run under `taskset -c 0-5,10-15` (`CPUSET`) |
 | `systemctl --user stop`: "Cannot perform operation on frozen unit" | a step was stopped while the guard had its scope frozen | `systemctl --user thaw <unit>` first; the guard now thaws on exit |
 | Waydroid's 23.2 board builds `system.img` as erofs | — | our `BoardConfig.mk` sets ext4, because lord-droid and `sign.sh` accept ext4 only |

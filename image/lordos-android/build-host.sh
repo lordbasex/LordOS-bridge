@@ -25,9 +25,10 @@
 #   JOBS [12] SYNC_JOBS [8]                       parallel build / network jobs
 #   CPUSET [0-5,10-15]                            CPUs the heavy steps are pinned to (taskset)
 #   CPU_QUOTA [1200%] MEM_HIGH [56G] MEM_MAX [64G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
-#   GUARD_METRIC [psi] PSI_MAX [20] PSI_RESUME [10] MIN_AVAIL_GB [24]   guard: freeze the scope while CPU pressure
-#                                                    (PSI cpu some avg60, %) stays above PSI_MAX for 60 s or available
-#                                                    RAM is under MIN_AVAIL_GB; thaw below PSI_RESUME
+#   GUARD_METRIC [psi-others] PSI_MAX [20] PSI_RESUME [10] MIN_AVAIL_GB [24]   guard: freeze the scope while the
+#                                                    CPU pressure (PSI cpu some avg60, %) of everything but the build
+#                                                    stays above PSI_MAX for 60 s or available RAM is under
+#                                                    MIN_AVAIL_GB; thaw below PSI_RESUME (psi-system: whole system)
 #   MAX_LOAD [16] RESUME_LOAD [12]                with GUARD_METRIC=loadavg: the same on the kernel's 1-min load
 #   TEST_VM [lbr-droid] TEST_UID [1000]           test-boot target (ssh host with passwordless sudo, lord-droid installed)
 set -euo pipefail
@@ -105,19 +106,44 @@ scoped() {
     return $rc
 }
 # What the guard measures (GUARD_METRIC):
-#   psi (default)  CPU pressure: /proc/pressure/cpu "some avg60", the share of the last minute in which some
-#                  runnable task waited for a CPU. Freeze above PSI_MAX % for 60 s, thaw below PSI_RESUME %.
+#   psi-others (default)  CPU pressure of everything but the build: the highest PSI "cpu some avg60" among
+#                  system.slice (the LordOS session: lordos.service, lord-server) and the person's own user and
+#                  session cgroups, leaving out the build's scope. Freeze above PSI_MAX % for 60 s, thaw below
+#                  PSI_RESUME %.
+#   psi-system     the same thresholds on the whole system's PSI (/proc/pressure/cpu).
 #   loadavg        the kernel's 1-min load average against MAX_LOAD / RESUME_LOAD.
-# The load average also counts tasks waiting on disk (D state). Soong's scan of the tree on the build disk (an
-# HDD here; the person's system is on NVMe) put ~200 threads in D state and the load at 73 while CPU pressure
-# was 0.4 %, so the load rule froze a build that took no CPU from anyone. Approved by the maintainer 2026-12-07:
-# real CPU pressure plus available RAM. Low RAM (< MIN_AVAIL_GB) freezes at once with either metric.
-GUARD_METRIC=${GUARD_METRIC:-psi}
+# Why: the load average also counts tasks waiting on disk. Soong's scan of the tree on the build HDD (the
+# person's system is on NVMe) put about 200 threads in D state and the load at 73 while CPU pressure was 0.4 %.
+# The whole-system PSI is mostly the build's own threads waiting for its 12 pinned CPUs: 12-25 % for the build
+# against 0.00-0.17 % for the person's session, sampled 2026-12-06. Approved by the maintainer 2026-12-07.
+# Low RAM (< MIN_AVAIL_GB) freezes at once with every metric.
+GUARD_METRIC=${GUARD_METRIC:-psi-others}
 PSI_MAX=${PSI_MAX:-20}
 PSI_RESUME=${PSI_RESUME:-10}
+psi60() { sed -n 's/^some avg10=[0-9.]* avg60=\([0-9.]*\).*/\1/p' "$1" 2>/dev/null; }
+# The cgroups whose CPU pressure counts: system.slice, then the person's cgroups one level down, except that
+# app.slice (which holds the build's scope) is replaced by its children without the build.
+others_cgroups() {
+    local skip=$1 u=/sys/fs/cgroup/user.slice/user-$(id -u).slice d s c
+    echo /sys/fs/cgroup/system.slice
+    for d in "$u"/*/; do
+        d=${d%/}
+        if [ "${d##*/}" = "user@$(id -u).service" ]; then
+            for s in "$d"/*/; do
+                s=${s%/}
+                if [ "${s##*/}" = app.slice ]; then
+                    for c in "$s"/*/; do c=${c%/}; [ "${c##*/}" = "$skip" ] || echo "$c"; done
+                else echo "$s"; fi
+            done
+        else echo "$d"; fi
+    done
+}
 guard_value() {
-    if [ "$GUARD_METRIC" = loadavg ]; then cut -d' ' -f1 /proc/loadavg
-    else sed -n 's/^some avg10=[0-9.]* avg60=\([0-9.]*\).*/\1/p' /proc/pressure/cpu; fi
+    case $GUARD_METRIC in
+        loadavg) cut -d' ' -f1 /proc/loadavg ;;
+        psi-system) psi60 /proc/pressure/cpu ;;
+        *) others_cgroups "$1" | while read -r c; do psi60 "$c/cpu.pressure"; done | sort -g | tail -1 ;;
+    esac
 }
 guard() {
     local unit=$1.scope frozen=0 high=0 v avail sp= hi lo
@@ -127,7 +153,7 @@ guard() {
     trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; [ $frozen -eq 1 ] && systemctl --user thaw "$unit" 2>/dev/null; exit 0' TERM
     while sleep 30 & sp=$!; wait "$sp"; do
         systemctl --user is-active -q "$unit" 2>/dev/null || { [ $frozen -eq 0 ] && continue; }
-        v=$(guard_value)
+        v=$(guard_value "$unit")
         avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
         # "stays" above the limit: two samples in a row (60 s); low RAM freezes at once
         if awk -v l="$v" -v m="$hi" 'BEGIN{exit !(l>m)}'; then high=$((high + 1)); else high=0; fi
