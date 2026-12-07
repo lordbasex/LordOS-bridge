@@ -225,7 +225,8 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     fresh scratch dir. The password file is deleted as soon as signing ends.
   - **Nothing a sandbox can write is run, trusted or written through afterwards** (`signing/sandbox.sh`). The
     trusted otatools are extracted outside every writable place and bound read-only into every sandbox; the
-    signing shell's own `PATH` stays `/usr/bin:/bin` and the otatools are on `PATH` only inside the sandboxes.
+    signing shell's own `PATH` stays the system directories (`/usr/bin:/bin:/usr/sbin:/sbin`) and the otatools
+    are on `PATH` only inside the sandboxes.
     The shell takes a step's output only as a regular file (never a link), writes only into paths that don't
     exist yet, and extracts zips with `signing/extract_zip.py` (no links created or followed, a link destination
     refused). The signed target-files is moved out of the signing step's dir before any no-key step runs; the

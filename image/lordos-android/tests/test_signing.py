@@ -325,7 +325,7 @@ class Sandboxes(unittest.TestCase):
     def test_sign_sh_never_runs_otatools_outside_a_sandbox(self):
         text = read(SIGN)
         paths = re.findall(r"^\s*(?:export\s+)?PATH=(\S*)", text, re.M)
-        self.assertEqual(paths, ["/usr/bin:/bin"])
+        self.assertEqual(paths, ["/usr/bin:/bin:/usr/sbin:/sbin"])
         self.assertNotIn("otatools/bin", text)
         self.assertIn('ours=$SAFE/ours', text)
         self.assertNotIn('"$WORK" "$WORK"', text)              # only signing_sandbox (sandbox.sh) binds WORK

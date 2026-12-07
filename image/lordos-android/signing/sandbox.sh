@@ -6,8 +6,8 @@
 # used by no other step and no trusted file. The shell reads a step's output only through take_file (a regular file,
 # not a link) and writes only into paths that do not exist yet (put_file). The trusted lists (our certificate
 # digests), the verified signed copy and the otatools live in directories no no-key sandbox can write. The shell's
-# own PATH stays /usr/bin:/bin; the otatools PATH exists only inside these sandboxes. Steps run one at a time and
-# each sandbox has its own pid namespace, so nothing a step starts outlives it.
+# own PATH stays the system dirs (/usr/bin:/bin:/usr/sbin:/sbin); the otatools PATH exists only inside these
+# sandboxes. Steps run one at a time and each sandbox has its own pid namespace, so nothing a step starts outlives it.
 
 # a fresh scratch dir for one sandboxed step (with tmp/ for TMPDIR); prints its path
 new_scratch() {
@@ -45,7 +45,7 @@ sandboxed() {
     bwrap --ro-bind / / --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --bind "$scratch" "$scratch" \
         --ro-bind "$TOOLS" "$TOOLS" "${ro[@]}" \
         --dev /dev --proc /proc --unshare-all --die-with-parent --new-session --clearenv \
-        --setenv PATH "$TOOLS/bin:/usr/bin:/bin" --setenv HOME "$scratch" --setenv TMPDIR "$scratch/tmp" \
+        --setenv PATH "$TOOLS/bin:/usr/bin:/bin:/usr/sbin:/sbin" --setenv HOME "$scratch" --setenv TMPDIR "$scratch/tmp" \
         --chdir "$scratch" -- "$@"
 }
 
@@ -58,7 +58,7 @@ signing_sandbox() {
     bwrap --ro-bind / / --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --bind "$WORK" "$WORK" \
         --ro-bind "$TOOLS" "$TOOLS" --ro-bind "$keys" "$keys" --ro-bind "$pw" "$pw" \
         --dev /dev --proc /proc --unshare-all --die-with-parent --new-session --clearenv \
-        --setenv PATH "$TOOLS/bin:/usr/bin:/bin" --setenv HOME "$WORK" --setenv TMPDIR "$WORK/tmp" \
+        --setenv PATH "$TOOLS/bin:/usr/bin:/bin:/usr/sbin:/sbin" --setenv HOME "$WORK" --setenv TMPDIR "$WORK/tmp" \
         --setenv ANDROID_PW_FILE "$pw/pw" --chdir "$WORK" -- "$@"
 }
 
@@ -70,6 +70,6 @@ pubkey_sandbox() {
     bwrap --ro-bind / / --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --ro-bind "$TOOLS" "$TOOLS" \
         --ro-bind "$1" "$1" --bind "$2" "$2" \
         --dev /dev --proc /proc --unshare-all --die-with-parent --new-session --clearenv \
-        --setenv PATH "$TOOLS/bin:/usr/bin:/bin" --setenv HOME "$2" --setenv TMPDIR "$2/tmp" \
+        --setenv PATH "$TOOLS/bin:/usr/bin:/bin:/usr/sbin:/sbin" --setenv HOME "$2" --setenv TMPDIR "$2/tmp" \
         --chdir "$2" -- avbtool extract_public_key --key "$1" --output "$2/pubkey"
 }

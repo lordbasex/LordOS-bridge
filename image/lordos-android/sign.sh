@@ -19,14 +19,14 @@
 #   hashes or the passphrase, then extracted and compared file by file with the verified tree.
 # - Results go only into a new directory owned by the signing user ($OUTROOT/<name>), never into the dist dir.
 # - No sandboxed step can write anything this shell later runs, trusts or writes through (signing/sandbox.sh): the
-#   otatools are extracted outside every writable place and bound read-only; this shell's PATH stays /usr/bin:/bin;
+#   otatools are extracted outside every writable place and bound read-only; this shell's PATH stays the system dirs;
 #   each no-key step gets its own fresh scratch dir; the shell reads a step's output only as a regular file (never
 #   a link) and writes only into paths that don't exist yet; our certificate digests, the verified signed copy and
 #   its extracted tree live in directories no no-key sandbox can write; that verified copy is the one installed and
 #   compared against.
 set -euo pipefail
 umask 077
-export PATH=/usr/bin:/bin
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 HERE=$(cd "$(dirname "$0")" && pwd)
 DIR=${1:?usage: sign.sh <dist dir> <base>}
 BASE=${2:?usage: sign.sh <dist dir> <base>}
@@ -132,7 +132,7 @@ ours=$SAFE/ours                       # never bound into a sandbox
 for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
     openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
 done > "$ours"
-grep -v '^#' "$HERE/signing/presigned-allow.txt" | awk 'NF{print $1}' >> "$ours"
+{ grep -v '^#' "$HERE/signing/presigned-allow.txt" || true; } | awk 'NF{print $1}' >> "$ours"   # empty on purpose: grep finds nothing
 TF=$REF/tf
 extract "$REF/signed.zip" "$TF"
 bad=0 count=0
@@ -182,6 +182,7 @@ for i in system vendor; do
     magic=$(od -An -tx1 -j1080 -N2 "$IMG/x/$i.img" | tr -d ' ')
     [ "$magic" = 53ef ] || die "$i.img is not ext4 (erofs check not written yet; fail closed)"
     s=$(new_scratch)
+    mkdir "$s/check"                  # rdump writes into an existing directory
     sandboxed "$s" --ro "$IMG" debugfs -R "rdump / $s/check" "$IMG/x/$i.img" 2>&1 | grep -v 'changing ownership' || true
     [ -d "$s/check" ] && [ ! -L "$s/check" ] || die "debugfs gave no tree for $i.img"
     tree=$TF/${i^^}
