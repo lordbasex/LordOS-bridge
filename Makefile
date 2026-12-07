@@ -16,9 +16,9 @@ FDLIB := store/fdroid/fdindex.c store/fdroid/json.c store/fdroid/jar.c store/fdr
 FDHDR := $(wildcard store/fdroid/*.h)
 STORESRC := store/src/store.c store/src/droid.c store/fdroid/fdindex.c store/fdroid/json.c store/fdroid/crypto.c
 
-DROID := android/launcher/main.c android/launcher/container.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/wlctx.c
+DROID := android/launcher/main.c android/launcher/container.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/wlctx.c android/launcher/devices.c
 
-all: build/lordos-bridge build/lordos-bridge-fdroid build/lordos-bridge-store build/lord-droid build/lord-droid-wm
+all: build/lordos-bridge build/lordos-bridge-fdroid build/lordos-bridge-store build/lord-droid build/lord-droid-wm build/droidhal
 build/lordos-bridge: $(SRC) $(wildcard src/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(SRC) $(CURL_LIBS)
@@ -47,6 +47,9 @@ test: build/detect-test build/android-test build/lordos-bridge-test build/lordos
 build/lord-droid: $(DROID) android/launcher/droid.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(DROID)
+build/droidhal: android/hal/droidhal.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -pthread -o $@ android/hal/droidhal.c -lm
 build/droid-test: tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/droid.h
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c

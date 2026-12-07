@@ -38,6 +38,8 @@ typedef struct {
     char test_display[200];     /* test only: bind this Wayland socket (owned by the person) instead of lord-server's */
     int multiwin;               /* persist.waydroid.multi_windows */
     int net;                    /* pasta networking */
+    int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
+    int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
     unsigned long mem_max_mb;   /* service MemoryMax */
 } DroidCfg;
 
@@ -62,6 +64,16 @@ int droid_seccomp_install(void);
 
 /* wlctx.c: as the person, hand lord-server a listening socket tagged engine "lordos.android" */
 int droid_wlctx(const char *display_path, int listen_fd, int close_fd, const char *instance);
+
+/* devices.c: lending a device to Android by the person's decision (stage A3) */
+#define DROID_CAM_CARD          "LordOS Android"   /* v4l2loopback card LordOS writes Android's camera into */
+#define DROID_CAM_NODE          "video0"           /* its name in the container's /dev */
+#define DROID_CAM_TMP           ".lord-camera"     /* staging name the camera HAL ignores */
+#define DROID_AID_CAMERASERVER  1047u
+#define DROID_AID_CAMERA        1006u
+int droid_cam_caps_ok(const char *driver, const char *card);
+int droid_cam_find(dev_t *rdev, char *path, size_t n);
+int droid_camera(const DroidCfg *c, pid_t pid, int on);
 
 /* container.c */
 int droid_run(DroidCfg *c);         /* the supervisor: builds the container, waits, cleans up */

@@ -135,6 +135,21 @@ From `a1/gpu` (docs/ANDROID.md §9.3): `lord-droid start --gpu renderD<n> <uid>`
 offscreen GPU test on the maintainer's computer (UHD 630 `renderD128`, RX 580 `renderD129`) was approved but needs
 root for every step; `prototype/android/gpu-test.sh` waits for his sudo OK, and the numbers go into §9.3.
 
+From `a3/devices` (camera lend/return, sensors and GNSS over hwbinder; `docs/proto/droid-devices.md`), **pending
+approval**. Status: the camera lend/return through a dedicated v4l2loopback and the sensors (`lord-droidhal`,
+ISensors) work end to end on the test VM; GNSS (IGnss) binds but no app location fix was verified yet.
+
+| # | Hook | Kind |
+|---|---|---|
+| X19 | admin.c `android-camera lend\|return` (uid from the session): runs `lord-droid camera <uid> lend\|return` with argv built in C; lend checks the loopback by QUERYCAP (driver + card "LordOS Android" + major 81), `DeviceAllow` for that node only, node created in the container's `/dev` as cameraserver:camera 0660; never a host node bound, never a permission change on a host node | root action |
+| X20 | a third v4l2loopback device **"LordOS Android"** (e.g. `video_nr=50,49,48`, `devices=3`) in `lordos-studio-camera`'s conffile or its own Store item; LordOS opens it only after checking driver, card and major like `loopback_open` | package / module config |
+| X21 | v4l2loopback's MJPEG `sizeimage` (w×h×4 → w×h×2): carry a one-line patch (own DKMS build on x86, the Pi build already from source) or upstream it, or patch the HAL in our own images (A5) | kernel module patch |
+| X22 | lord-media job "android camera": the real camera's fd from lord-server (after the `camera` permission for app `android`, the "no camera" restriction, `capgate_video_open`), the loopback's fd, MJPEG out with `write()`; ioctls V4L2 class only; writes only while v4l2loopback reports a reader (Studio's hub pattern) | helper job (existing helper, new job) |
+| X23 | Android as a **capture app**: the camera, sensors and location lend switches in Settings → Android are person-only and `'never'` for Hands (`CAPTURE_APPS` rules, `hands_capture_on_refused` for each switch, refused while an agent drives input); `--hands-qa` desktops never lend (capgate) | Hands / capture rules |
+| X24 | capture indicator: a camera row when Android's cameraserver holds the loopback (`camera_scan_holders` already names readers by cgroup: `lordos-android-<uid>` → "Android"), a location row while Android's GNSS runs with a place lent, a "Turn off" on both that returns the device | indicator |
+| X25 | **`lord-droidhal`**, a new sandboxed helper: hwbinder fd from admin.c (X4 extended to `hwbinder`), a socket to lord-server; seccomp allows only `BINDER_WRITE_READ`, `BINDER_VERSION`, `BINDER_SET_MAX_THREADS` (X8's filter), no paths, no network; parcels parsed as untrusted (parser tests + fuzz) | new helper |
+| X26 | lord-server sends readings to `lord-droidhal` only while lent: accelerometer from `hw/accel.c`, ambient light from a new sysfs read (`in_illuminance_*` of an IIO light sensor, same rules as accel.c: sysfs only, no library), the lent place from `geo_lookup` of the chosen city (coarse, never a GPS or network lookup) | lord-server feature |
+
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
 SHA-256 from the signed index pins the exact file and Android refuses an update signed by another key.
@@ -161,6 +176,11 @@ Vulkan; (4) games and general profiles; (5) the default when it passes the compa
 A multi-month research project, estimated with measurements after A1 ships. Details: docs/ANDROID.md §5.2.
 
 ## A3 · Devices and privacy
+
+Prototype 2026-12-06 (docs/proto/droid-devices.md): the camera lent as a node of LordOS's own "LordOS Android"
+v4l2loopback in Android's private `/dev` (listed, opened, evicted on return; preview needs a GPU gralloc), host-side
+`ISensors@1.0` and `IGnss@1.0` HALs over hwbinder (`android/hal/droidhal.c`: sensors live in sensorservice; GNSS bound
+by the framework, a fix to an app not yet verified). Proposed hooks X19–X26.
 
 Camera through a proxy with LordOS's `camera` permission (never the device node in the container), mic indicator,
 location from LordOS's own provider, sensors, per-app network rules mapped to firewall rows, per-app permission mirror
