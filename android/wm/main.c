@@ -4,6 +4,7 @@
  *   lord-droid-wm watch [--interval SECONDS]   sync again whenever Android's app list or icons change
  *   lord-droid-wm launch PACKAGE               start an app (package grammar checked, fixed argv, no shell)
  *   lord-droid-wm props                        the Android properties LordOS wants (multi-window etc.)
+ *   lord-droid-wm settings                     the Android settings LordOS wants (no on-screen keyboard with a real one)
  *
  * Prototype back end: stock Waydroid (`/usr/bin/waydroid app list|launch`, icons in
  * $XDG_DATA_HOME/waydroid/data/icons). In the product the same code takes the list and icon bytes from lord-droidd
@@ -144,7 +145,9 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
     data_home(dh, sizeof dh);
     snprintf(appdir, sizeof appdir, "%s/applications", dh);
     snprintf(icondir, sizeof icondir, "%s/lordos/android/icons", dh);
-    snprintf(srcdir, sizeof srcdir, "%s/waydroid/data/icons", dh);
+    const char *ie = getenv("LORD_DROID_ICONS");       /* where Android's icon exports are (default: Waydroid's) */
+    if (ie && ie[0] == '/') snprintf(srcdir, sizeof srcdir, "%.4000s", ie);
+    else snprintf(srcdir, sizeof srcdir, "%s/waydroid/data/icons", dh);
     if (mkdirs(appdir) || mkdirs(icondir)) die("cannot create the applications or icon folder");
     int srcfd = open(srcdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 
@@ -238,14 +241,23 @@ static int cmd_props(void) {
     return 0;
 }
 
+/* Android settings LordOS wants (measured on the test VM, docs/proto/wm-lordos-needs.md): with a hardware keyboard
+ * the on-screen keyboard must not open, or it maps as its own "waydroid.InputMethod" window over the screen and
+ * takes the focus. Printed as `namespace key value` for `settings put`; lord-droidd applies them in the product. */
+static int cmd_settings(void) {
+    puts("secure show_ime_with_hard_keyboard 0");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *e = getenv("LORD_DROID_PROG");
     if (e && e[0] == '/') prog = e;
     if (argc < 2) {
-        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--interval S] | launch PACKAGE | props\n");
+        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--interval S] | launch PACKAGE | props | settings\n");
         return 2;
     }
     if (!strcmp(argv[1], "props")) return cmd_props();
+    if (!strcmp(argv[1], "settings")) return cmd_settings();
     if (!strcmp(argv[1], "launch")) {
         if (argc != 3 || !dw_pkg_ok(argv[2])) die("launch: not a package name");
         char *av[] = { (char *)prog, "app", "launch", argv[2], NULL };
