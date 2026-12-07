@@ -69,6 +69,15 @@ int droid_render_dev_ok(const char *name, unsigned major, unsigned minor);   /* 
 const char *droid_vulkan_for_driver(const char *kdriver);   /* amdgpu -> radeon, i915/xe -> intel, else NULL */
 int droid_gralloc_ok(const char *g);               /* the gralloc HALs Waydroid's vendor image ships for Mesa */
 
+/* pasta's command line (docs/ANDROID.md §6). Out only: no port forwarded in, and the gateway address is never the
+ * host's loopback (--no-map-gw, --map-host-loopback none), so an Android app can't reach a service listening on the
+ * host's 127.0.0.1. DNS: queries to DROID_DNS_ADDR (announced by DHCP) go to the host's first nameserver, loopback
+ * resolvers included; that one port is the only way into the host's loopback. argv gets at most DROID_PASTA_ARGS
+ * entries, NULL-terminated, pointing into ids/userns/netns. Returns the count, or -1. */
+#define DROID_DNS_ADDR    "169.254.0.53"
+#define DROID_PASTA_ARGS  40
+int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char *userns, const char *netns);
+
 /* seccomp.c */
 int droid_seccomp_install(void);
 

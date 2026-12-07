@@ -738,9 +738,9 @@ static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
         cgroup_put("lordos-net-android.scope", 0);
         int nul = open("/dev/null", O_RDONLY);
         if (nul >= 0) dup2(nul, 0);
-        /* --dhcp-dns: in pasta mode DHCP carries no DNS servers unless asked (Android reads them only from DHCP) */
-        execl("/usr/bin/pasta", "pasta", "-f", "-q", "--runas", ids, "--config-net", "-I", "eth0", "--ipv4-only",
-              "--dhcp-dns", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--userns", u, "--netns", n, (char *)NULL);
+        const char *argv[DROID_PASTA_ARGS];             /* out only, gateway never the host's loopback (plan.c) */
+        if (droid_pasta_argv(argv, DROID_PASTA_ARGS, ids, u, n) < 0) _exit(127);
+        execv("/usr/bin/pasta", (char *const *)argv);
         _exit(127);
     }
     return p;

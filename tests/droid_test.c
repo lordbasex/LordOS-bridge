@@ -176,6 +176,26 @@ int main(void) {
     int st = 0;
     waitpid(p, &st, 0);
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    /* pasta: the gateway is not the host's loopback; DNS only through the forwarded address (F1) */
+    {
+        const char *pa[DROID_PASTA_ARGS];
+        int pn = droid_pasta_argv(pa, DROID_PASTA_ARGS, "1073741824:1073741824", "/run/x/ns/user", "/run/x/ns/net");
+        CHECK(pn > 0 && pa[pn] == NULL && !strcmp(pa[0], "pasta"));
+        int nogw = 0, hostlo = 0, dnsfw = 0, ports = 0, ns = 0;
+        for (int i = 0; i < pn; i++) {
+            if (!strcmp(pa[i], "--no-map-gw")) nogw++;
+            if (i + 1 < pn && !strcmp(pa[i], "--map-host-loopback") && !strcmp(pa[i + 1], "none")) hostlo++;
+            if (i + 1 < pn && !strcmp(pa[i], "--dns-forward") && !strcmp(pa[i + 1], DROID_DNS_ADDR)) dnsfw++;
+            if (i + 1 < pn && (!strcmp(pa[i], "-t") || !strcmp(pa[i], "-u") || !strcmp(pa[i], "-T") || !strcmp(pa[i], "-U")))
+                ports += !strcmp(pa[i + 1], "none");
+            if (i + 1 < pn && !strcmp(pa[i], "--netns") && !strcmp(pa[i + 1], "/run/x/ns/net")) ns++;
+            CHECK(strcmp(pa[i], "--map-gw") && strcmp(pa[i], "--dns") && strcmp(pa[i], "-D") && strcmp(pa[i], "--map-guest-addr"));
+        }
+        CHECK(nogw == 1 && hostlo == 1 && dnsfw == 1 && ports == 4 && ns == 1);
+        CHECK(droid_pasta_argv(pa, 5, "a", "b", "c") < 0);
+        CHECK(droid_pasta_argv(pa, DROID_PASTA_ARGS, "", "b", "c") < 0);
+        CHECK(droid_pasta_argv(pa, DROID_PASTA_ARGS, "a", NULL, "c") < 0);
+    }
     if (fails) return 1;
     puts("droid-test: ok");
     return 0;

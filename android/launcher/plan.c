@@ -180,3 +180,16 @@ int droid_dev_input(int devdir, uid_t owner, gid_t group) {
     close(d);
     return r ? -1 : 0;
 }
+
+int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char *userns, const char *netns) {
+    /* --dhcp-dns: in pasta mode DHCP carries no DNS servers unless asked (Android reads them only from DHCP) */
+    const char *const a[] = { "pasta", "-f", "-q", "--runas", ids, "--config-net", "-I", "eth0", "--ipv4-only",
+                              "--no-map-gw", "--map-host-loopback", "none", "--dns-forward", DROID_DNS_ADDR,
+                              "--dhcp-dns", "-t", "none", "-u", "none", "-T", "none", "-U", "none",
+                              "--userns", userns, "--netns", netns };
+    size_t n = sizeof a / sizeof a[0];
+    if (!argv || !ids || !userns || !netns || !*ids || !*userns || !*netns || max < n + 1) return -1;
+    for (size_t i = 0; i < n; i++) argv[i] = a[i];
+    argv[n] = NULL;
+    return (int)n;
+}
