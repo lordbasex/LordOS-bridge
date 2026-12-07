@@ -6,14 +6,16 @@
 #   boot-check.sh <uid> [--keep] [--warm]
 #     --warm  keep the previous test /data (second boot timing); default is a first boot on an empty /data
 #     --keep  leave our image running afterwards (default: put Waydroid's images and /data back as they were)
+#     --route-fixup  start without --native-route (the supervisor adds its route), to tell a routing failure
+#             apart from the rest of the checks
 #
 # The VM is shared: Waydroid's images and the person's Android /data are moved aside and restored on exit,
 # whatever happens, and a line goes to ~/COORD-droid.txt of the VM's person. It refuses to run while
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0
-for a; do case $a in --keep) KEEP=1 ;; --warm) WARM=1 ;; *) echo "unknown $a" >&2; exit 2 ;; esac; done
+KEEP=0 WARM=0 NATIVE=--native-route
+for a; do case $a in --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; *) echo "unknown $a" >&2; exit 2 ;; esac; done
 HERE=$(pwd)
 LD=${LORD_DROID:-/usr/local/sbin/lord-droid-image}     # lord-droid built from the image branch (--native-route)
 A=/var/lib/lordos/android
@@ -34,8 +36,16 @@ sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
 [ ! -e "$HOMEDIR/COORD-droid-busy" ] || { echo "another agent holds $HOMEDIR/COORD-droid-busy; not touching Android" >&2; exit 3; }
 [ -x "$LD" ] || { echo "$LD missing (build-host.sh test-boot installs it)" >&2; exit 2; }
 
-WAS_RUNNING=0
-systemctl is-active -q "lordos-android-$U.service" && WAS_RUNNING=1
+# What was running is restarted the same way afterwards: the unit's own binary (another agent may run its own
+# lord-droid build) and flags, from the transient unit's ExecStart ("<lord-droid> run [flags] <uid>").
+WAS_RUNNING=0 PREV_BIN= PREV_FLAGS=
+if systemctl is-active -q "lordos-android-$U.service"; then
+    WAS_RUNNING=1
+    set -- $(systemctl show -p ExecStart --value "lordos-android-$U.service" | sed -n 's/.*argv\[\]=\([^;]*\) ;.*/\1/p')
+    case ${1:-} in /usr/local/sbin/lord-droid*) PREV_BIN=$1 ;; esac
+    if [ -n "$PREV_BIN" ] && [ "${2:-}" = run ]; then shift 2; while [ $# -gt 1 ]; do PREV_FLAGS="$PREV_FLAGS $1"; shift; done
+    else PREV_BIN=lord-droid PREV_FLAGS=" --multiwin"; fi
+fi
 restore() {
     [ $KEEP -eq 1 ] && { log "left our TEST image running (--keep)"; coord "left the lordos-android TEST image running (--keep); restore: rerun boot-check.sh without --keep"; return; }
     "$LD" stop "$U" >/dev/null 2>&1 || true
@@ -45,9 +55,9 @@ restore() {
     if [ -d "$D/data.waydroid-saved" ]; then
         rm -rf "$D/data.lordos-image-test"; mv "$D/data" "$D/data.lordos-image-test"; mv "$D/data.waydroid-saved" "$D/data"
     fi
-    if [ $WAS_RUNNING -eq 1 ]; then lord-droid start --multiwin "$U" >/dev/null 2>&1 || true; fi
-    log "restored Waydroid's images and /data$( [ $WAS_RUNNING -eq 1 ] && echo '; Android restarted with --multiwin')"
-    coord "done: Waydroid images + /data restored$( [ $WAS_RUNNING -eq 1 ] && echo ', Android restarted with lord-droid start --multiwin')"
+    if [ $WAS_RUNNING -eq 1 ]; then "$PREV_BIN" start $PREV_FLAGS "$U" >/dev/null 2>&1 || true; fi
+    log "restored Waydroid's images and /data$( [ $WAS_RUNNING -eq 1 ] && echo "; Android restarted: $PREV_BIN start$PREV_FLAGS $U")"
+    coord "done: Waydroid images + /data restored$( [ $WAS_RUNNING -eq 1 ] && echo ", Android restarted as before: $PREV_BIN start$PREV_FLAGS $U")"
 }
 
 modprobe binder_linux devices=binder,hwbinder,vndbinder
@@ -78,7 +88,8 @@ if [ $WARM -eq 1 ] && [ -d "$D/data.lordos-image-test" ]; then mv "$D/data.lordo
 log "images: $(sha256sum "$IMG/system.img" | cut -c1-16) system, $(sha256sum "$IMG/vendor.img" | cut -c1-16) vendor; $( [ $WARM -eq 1 ] && echo warm || echo first) boot"
 
 T0=$(date +%s.%N)
-"$LD" start --native-route "$U"
+"$LD" start $NATIVE "$U"
+log "started: $LD start $NATIVE $U"
 BOOT=""
 i=0
 while [ $i -lt 300 ]; do

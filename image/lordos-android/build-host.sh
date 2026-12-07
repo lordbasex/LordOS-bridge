@@ -11,6 +11,7 @@
 #   build-host.sh patch        apply Waydroid's patches and patches/$BASE/ (build.sh patch)
 #   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record
 #   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
+#   build-host.sh stop         thaw and stop a running step's scope (never kill build processes by name)
 #   build-host.sh status       steps done, durations, disk, running scopes, load
 #   build-host.sh clean        remove $TOP/out (CLEAN_ALL=1 also removes the source tree and the dist dir)
 #
@@ -274,14 +275,28 @@ test_boot() {
     local img=${IMAGES:-$DIST/latest-$BASE-TEST}
     [ -f "$img/lordos-android-TEST-system.img" ] || die "no TEST images in $img"
     fdroid_apk
-    ssh "$TEST_VM" 'mkdir -p ~/lordos-android-test ~/lbr-image'
+    local need
+    need=$(( ( $(stat -c %s "$img/lordos-android-TEST-system.img") + $(stat -c %s "$img/lordos-android-TEST-vendor.img") ) * 2 / 1073741824 + 2 ))
+    ssh "$TEST_VM" "mkdir -p ~/lordos-android-test ~/lbr-image && a=\$(df -BG --output=avail / | tail -1 | tr -dc 0-9) && [ \$a -ge $need ] || { echo \"test VM: \${a} GB free, need $need GB (images in ~ and in the images dir)\" >&2; exit 1; }"
     rsync -a --delete --exclude build --exclude .git "$REPO_TOP/" "$TEST_VM:lbr-image/"
     ssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image'
     rsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
         "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
-    ssh "$TEST_VM" "cd ~/lordos-android-test && sha256sum -c --quiet SHA256SUMS && flock /tmp/lbr-droid.lock sudo sh boot-check.sh $TEST_UID ${TEST_ARGS:-}" \
-        | tee "$img/boot-check-$(date +%Y%m%d-%H%M%S).txt"
+    # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure
+    # does not hide the other results, the same image with the supervisor's route (second boot). TEST_ARGS
+    # replaces both with one run.
+    local runs=${TEST_ARGS:-"|--warm --route-fixup"} r rc=0
+    local IFS_=$IFS; IFS='|'
+    for r in $runs; do
+        IFS=$IFS_
+        echo "== boot-check $r"
+        ssh "$TEST_VM" "cd ~/lordos-android-test && sha256sum -c --quiet SHA256SUMS && flock /tmp/lbr-droid.lock sudo sh boot-check.sh $TEST_UID $r" \
+            | tee "$img/boot-check-$(date +%Y%m%d-%H%M%S).txt" || rc=1
+        IFS='|'
+    done
+    IFS=$IFS_
     rsync -a "$TEST_VM:lordos-android-test/results-*" "$img/" || true
+    return $rc
 }
 
 status() {
@@ -291,6 +306,15 @@ status() {
     du -sh "$BUILD_ROOT" 2>/dev/null | sed 's/^/  build root: /'
     systemctl --user list-units --no-legend 'lordos-android-*' 2>/dev/null | sed 's/^/  running: /'
     echo "  load: $(cut -d' ' -f1-3 /proc/loadavg); available RAM: $(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo) GB"
+}
+
+# Stop a running heavy step: thaw first (systemd refuses to stop a frozen unit), then stop the scope.
+stop_() {
+    local u
+    for u in $(systemctl --user list-units --no-legend --plain 'lordos-android-*' | awk '{print $1}'); do
+        systemctl --user thaw "$u" 2>/dev/null || true
+        systemctl --user stop "$u" && echo "stopped $u"
+    done
 }
 
 clean() {
@@ -309,6 +333,7 @@ case ${1:-} in
     collect) step collect collect ;;
     test-boot) step test-boot test_boot ;;
     status) status ;;
+    stop) stop_ ;;
     clean) clean ;;
     *) sed -n '2,30p' "$0" >&2; exit 2 ;;
 esac
