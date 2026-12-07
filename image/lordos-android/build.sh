@@ -87,9 +87,13 @@ sync() {
     rm -rf .repo/local_manifests      # the pinned manifest is complete; fragments would duplicate projects
     # The pin becomes the checkout's active manifest (not `repo sync -m`, which is for that one run): later repo
     # commands, such as `repo info` in Waydroid's apply-patches.sh, must know the Waydroid projects too.
+    # Patched projects (Waydroid's commits, our applied diffs) go back to a clean state first; the sync then
+    # moves every project to its pinned SHA, and `patch` applies everything again exactly once.
+    [ -d .repo/projects ] && repo forall -c 'git am --abort >/dev/null 2>&1; git reset -q --hard' || true
     cp "$PINNED" ".repo/manifests/lordos-pinned-$BASE.xml"
     repo init -m "lordos-pinned-$BASE.xml" >/dev/null
     repo sync -c -j"$JOBS" --no-clone-bundle --no-tags --optimized-fetch --force-sync
+    rm -f .lordos-waydroid-patched      # the sync put every project back on the pin: patch again
 }
 
 # Our device tree is copied into the source tree, not symlinked: the build's product lookup does not follow a
@@ -111,6 +115,13 @@ patch() {
     # a conflict is accepted only for a patch listed in patches/$BASE/waydroid-replaced.txt, i.e. one we carry
     # ported onto the current upstream in patches/$BASE/ (applied below).
     local wlog allowed=$HERE/patches/$BASE/waydroid-replaced.txt bad=0
+    # Waydroid's script is not idempotent: its "already applied" check matches author date + subject in a
+    # format some patches do not keep, so a second run tries them again and reports conflicts. It runs once
+    # per sync (the marker is removed by sync); our own patches below are idempotent.
+    if [ -f .lordos-waydroid-patched ]; then
+        echo "Waydroid patches already applied since the last sync"
+        copy_device; apply_ours; return 0
+    fi
     wlog=$(mktemp)
     apply-waydroid-patches 2>&1 | sed 's/\x1b\[[0-9;]*m//g; s/\x1b(B//g' | tee "$wlog" || true
     for c in $(sed -n 's/^ *Setting \(.*\) as Conflicts$/\1/p' "$wlog"); do
@@ -120,8 +131,14 @@ patch() {
     if grep -q '^error: project .* not found' "$wlog"; then echo "Waydroid patches name a project that is not checked out" >&2; bad=1; fi
     rm -f "$wlog"
     [ $bad -eq 0 ] || die "Waydroid patches: see above"
+    touch .lordos-waydroid-patched
     copy_device
-    local dir=$HERE/patches/$BASE
+    apply_ours
+}
+
+apply_ours() {
+    local dir=$HERE/patches/$BASE p proj
+    cd "$TOP"
     [ -d "$dir" ] || { echo "no patches for $BASE yet" >&2; return 0; }
     for p in $(cd "$dir" && find . -name '*.patch' | sort); do
         proj=$(dirname "${p#./}")
