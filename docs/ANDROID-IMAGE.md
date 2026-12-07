@@ -346,3 +346,24 @@ On VM 148 `lbr-droid`, honouring `/tmp/lbr-droid.lock`: replace the images under
 check `sys.boot_completed`, home focused, `ip rule`/`ip route` from netd (no supervisor route), `ping` and F-Droid's
 index from inside, per-app blocking (`cmd connectivity` / netd firewall chain for one uid) and per-uid counters, the
 boot animation, About, wallpaper and accent; then measure §4's table with `prototype/android/measure.sh`.
+
+## 10. Troubleshooting
+
+These are the failures hit on the first lineage-23.2 build (2026-12-06, `build-host.sh`) and how each was fixed.
+Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `repo` prints "A new version of repo (2.74) is available" | the launcher in `$BUILD_ROOT/bin` is pinned at 2.71; `repo` itself (in `.repo/repo`) is the current one | harmless. To move the pin, fetch the new launcher, check that its signature is by the Repo Maintainer key, and update `REPO_SHA256` in a reviewed commit |
+| Google's download page publishes no sha256 for `repo` any more | — | `repo-tool` checks `repo.asc` against the Repo Maintainer key (fingerprint `8BB9AD79…920F5C65`, carried by the launcher itself) and our recorded sha256 |
+| `apply-waydroid-patches`: `error: project external/libva-utils not found` (also llvm-project, gmmlib, media-driver) | `repo sync -m <pin>` uses the pin for that run only; `repo info` in Waydroid's script then reads LineageOS's default manifest, which lacks Waydroid's projects | `build.sh sync` installs the pin as the active manifest (`.repo/manifests/lordos-pinned-$BASE.xml` + `repo init -m`) |
+| Waydroid `system/core/0020-ashmem-Fallback-...` "Conflicts" | LineageOS's `libcutils/ashmem-dev.cpp` gained memfd seal checks (b/498720726) after Waydroid's patch was written | ported in `patches/lineage-23.2/system/core/0002-ashmem-readlink-eperm-fallback.patch` and listed in `waydroid-replaced.txt`; `build.sh patch` fails on any other Waydroid conflict |
+| `Invalid lunch combo: lordos_android_x86_64-userdebug` | Android 14+ lunch takes `<product>-<release>-<variant>` | the release comes from `vendor/lineage/vars/aosp_target_release` (`bp4a`) |
+| `Cannot locate config makefile for product "lordos_android_x86_64"` | the product lookup does not follow a symlinked `device/lordos` | `build.sh copy-device` rsyncs the device tree into the source tree (run by `patch` and before each build) |
+| `unknown variable '$(TARGET_KERNEL_PLATFORM_TARGET)'` in `vendor/lineage/build/soong/Android.bp` | LineageOS includes `BoardConfigLineage.mk` only when lunch sees a `lineage_*` product (`LINEAGE_BUILD`) | `export LINEAGE_BUILD=lordos_android_x86_64` after lunch |
+| kati: `includes non-existent modules in PRODUCT_PACKAGES: RemovePackages` | Waydroid's `device/waydroid/waydroid/Android.mk` includes its module makefiles only for `TARGET_DEVICE` `waydroid_*` | our device `Android.mk` includes `device/waydroid/waydroid/*/Android.mk` |
+| The guard freezes the build while the CPU is idle (load 73, CPU PSI 0.4 %) | the load average counts tasks waiting on disk; soong's scan of the tree on the HDD had about 200 threads in D state | the guard watches CPU pressure (PSI) and RAM, with the maintainer's OK; `GUARD_METRIC=loadavg` keeps the old rule |
+| 1-minute load near 70 with `CPUQuota` alone | soong (Go) and the JVM start one thread per host CPU; throttled threads stay runnable | heavy steps run under `taskset -c 0-5,10-15` (`CPUSET`) |
+| `systemctl --user stop`: "Cannot perform operation on frozen unit" | a step was stopped while the guard had its scope frozen | `systemctl --user thaw <unit>` first; the guard now thaws on exit |
+| Waydroid's 23.2 board builds `system.img` as erofs | — | our `BoardConfig.mk` sets ext4, because lord-droid and `sign.sh` accept ext4 only |
+| Android 16 has no `system/etc/init/bpfloader.rc`; lord-droid's edit of it failed | netbpfload runs from the Tethering APEX | lord-droid edits that file only when it exists. Waydroid's base-patches-36 already let netbpfload/netd run without `bpf(2)` |
