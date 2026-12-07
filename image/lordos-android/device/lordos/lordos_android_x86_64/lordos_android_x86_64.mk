@@ -18,7 +18,7 @@ PRODUCT_MODEL := LordOS
 PRODUCT_SYSTEM_NAME := lordos_android
 PRODUCT_SYSTEM_DEVICE := lordos_android
 
-PRODUCT_PACKAGES += LordOSSlim LordOSHome
+PRODUCT_PACKAGES += LordOSSlim LordOSHome Provision
 
 # No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,
 # and apps that only use them optionally see "not present".

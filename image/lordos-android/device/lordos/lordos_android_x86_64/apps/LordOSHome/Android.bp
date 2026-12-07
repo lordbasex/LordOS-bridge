@@ -6,5 +6,7 @@ android_app {
     platform_apis: true,
     certificate: "platform",
     privileged: true,
-    overrides: ["Trebuchet", "Launcher3", "Launcher3QuickStep"],
+    // No first-run wizard in the container: LordOS sets the device up; AOSP's Provision (in the product) marks
+    // it provisioned on first boot instead of LineageOS's SetupWizard, which blocked HOME and every app start.
+    overrides: ["Trebuchet", "Launcher3", "Launcher3QuickStep", "LineageSetupWizard"],
 }
