@@ -413,7 +413,7 @@ fdroid_apk() {
 #   build-host.sh swap system/bin/netd vendor/lib64/foo.so ...     (paths as under $OUT; PATH=FILE for another source;
 #   a new file takes its attributes from another file of its directory)
 swap_() {
-    local OUT dfs=$TOP/out/host/linux-x86/bin/debugfs_static src=$DIST/latest-$BASE-TEST hs=$DIST/hotswap-$BASE-TEST
+    local OUT dfs=$TOP/out/host/linux-x86/bin/debugfs_static src=$DIST/latest-$BASE-TEST hs=${SWAP_DIR:-$DIST/hotswap-$BASE-TEST}
     local p f img inimg st mode uid gid ea cmds tmp srcattr
     [ $# -gt 0 ] || die "swap: name the files, as paths under the product out dir (system/bin/netd ...)"
     OUT=$(sed -n 's/^OUT=//p' "$STATE/out.env")
