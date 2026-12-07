@@ -113,6 +113,23 @@ From `proto/droid` (`lord-droid` boots the images unprivileged, docs/ANDROID.md 
 | X18 | Android 13's BPF network stack (netd maps, per-app traffic stats, per-app blocking): (a) a closed root action loading the image's BPF objects into a bpffs bound into the container (untrusted ELF parsed by our loader, the kernel verifier as boundary), (b) BPF tokens with a patched image, or (c) keep the route-rule workaround (apps get network; no per-app stats or blocking inside Android). Prototype uses (c) | decision |
 | — | seccomp returns ENOSYS for `userfaultfd`; SYSLOG, SYS_MODULE, SYS_TIME kept in the container's bounding set (inside the user namespace only) | container policy (X6) |
 
+From `proto/wm` (Android windows on lord-server, `docs/proto/wm-lordos-needs.md`), **pending approval**:
+
+| # | LordOS change | Kind |
+|---|---|---|
+| N1 | the UI hit test respects a toplevel's input region, so a display-sized transparent Android window stops taking clicks meant for windows under it (tested patch `docs/proto/patches/lordos-hit-input-region.patch`, `engine-test` green; being ported to 0.8.10 separately) | compositor fix |
+| N2 | adopt engine `lordos.android` toplevels: real rectangle from subsurfaces + input region; frame moves/resizes become Android task moves via lord-droidd; Android's freeform caption hidden; traffic lights mapped (close → removeTask, minimize → moveTaskToBack, zoom → maximize task). Alternative: our own hwcomposer build | compositor + image |
+| N3 | focus/stacking sync LordOS → Android: `wl_keyboard.enter` on every raise path, and lord-droidd calls `setFocusedTask` if the composer's own path fails (recheck on a clean boot) | compositor + agent |
+| N4 | app identity from the security context: only engine `lordos.android` may use app ids `waydroid.<package>` (grammar in C); `.desktop` files and re-encoded icons written by lord-server from lord-droidd's data | compositor + deny list |
+| N5 | the Dock uses hidden (`NoDisplay`) entries too for window icons and names | Dock |
+| N6 | an "Android" tab or group in the launcher (`Categories=X-LordOS-Android`), every language | launcher + i18n |
+| N7 | `waydroid.InputMethod` treated as a non-activating panel without a Dock entry; lord-droidd turns the soft keyboard off at first boot | compositor + agent |
+| N8 | LordOS input methods into Android: an IME commit channel through lord-droidd to a small Android IME, or our own composer with text-input-v3 | agent / image |
+| N9 | lord-droidd sets `persist.sys.keyboard_layout` from LordOS's layout (closed xkb → KeyCharacterMap map) | agent |
+| N10 | `lord-droid` creates `/dev/input` (system:system 0775) before Android starts | launcher (X6) |
+| N11 | minimize LordOS → Android: lord-droidd moves the task back; frame pacing must account for one client serving all Android windows (measure) | compositor + agent |
+| N12 | one Android scale: the display the Android windows are on, shown per connector in Settings (SDK) | compositor + Settings |
+
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
 SHA-256 from the signed index pins the exact file and Android refuses an update signed by another key.

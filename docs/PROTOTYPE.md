@@ -78,16 +78,41 @@ Works (screenshots in `~/Pictures/LordOS QA/lordos-bridge-mvp/` on the maintaine
 
 Not yet:
 
-- **LordOS's traffic lights**: Android draws its own caption bar (back, minimise, maximise, close). LordOS frames for
-  Android windows are the `wm` prototype's work and need a LordOS change (docs/ANDROID.md §9, "What LordOS would
-  need").
-- **Launcher and Search**: Waydroid marks its entries `NoDisplay=true`; `lord-droid-wm` (branch `proto/wm`) writes
-  proper entries.
+- **LordOS's traffic lights**: Android draws its own caption bar (back, minimise, maximise, close). Every Android
+  window is a display-sized transparent toplevel with the app as subsurfaces, so LordOS frames need lord-server to
+  "adopt" it (proposal N2 in docs/PHASES.md).
+- **Clicking a LordOS window under an Android window does not focus it** (the display-sized Android window takes the
+  click). Raise it from the Dock instead. The fix is proposal N1, a tested patch for lord-server
+  (`docs/proto/patches/lordos-hit-input-region.patch`), being ported to LordOS 0.8.10 separately.
+- **Launcher and Search**: apps you install appear (with their icons); Android's own system apps are hidden because
+  Waydroid marks them `NoDisplay=true`. `lord-droid-wm sync` writes complete entries with checked icons (§4.1).
 - **The LordOS Store page**: the Store still shows "Android apps · Soon"; the page is a proposal
   (`docs/proto/store-lordos-needs.md`) that needs hooks X7, X11, X12 and X16.
-- Copy from Android into LordOS was not tested; camera, location, notifications into LordOS are later stages.
+- LordOS input methods (accents through compose, CJK) do not reach Android (N8); the keyboard layout name is guessed by
+  Waydroid ("Spanish (Latin American)" becomes Spain's layout, N9).
+- Camera, location and notifications into LordOS are later stages. Copy from Android into LordOS worked in the `wm`
+  prototype (Markor → Terminal); not retested on this VM.
 - The firewall does not see Android as an app (Waydroid's NAT bridge); the product uses `pasta` instead.
 - Software rendering is slow (F-Droid's own client takes about a minute to load its index on this VM).
+
+### 4.1 Things the prototypes learned the hard way
+
+- **Multi-window has to be in Waydroid's base properties.** `waydroid prop set persist.waydroid.multi_windows true`
+  only works while a session runs, and `waydroid init -f` rewrites `/var/lib/waydroid/waydroid_base.prop`. Without it
+  Android opens full-screen with its own navigation bar. `run-mvp.sh` appends the line to the base props after init and
+  restarts the container; never re-run `enable` after that (it would init again).
+- **Nothing is drawn until the host says which apps are active** (`waydroid.active_apps`). Waydroid's
+  `app launch` sets it; `prototype/android/waydroid-shim` does the same for `lord-droid`.
+- **`/dev/input` must exist before Android starts.** Keys and pointer reach Android through FIFOs in
+  `/dev/input/wl_*_events`; without the directory the composer logs "Failed to open pipe to InputFlinger" and Android
+  gets no input. Stock Waydroid creates it; `lord-droid` must too (N10).
+- **The on-screen keyboard.** Android's default (`show_ime_with_hard_keyboard=1`) maps the soft keyboard as its own
+  window `waydroid.InputMethod`: it takes focus and a Dock entry and covers the bottom of the screen. `run-mvp.sh` sets
+  it to 0 and disables the AOSP keyboard (`lord-droid-wm settings` does the same); hardware typing keeps working (N7).
+- **`waydroid app install` must run as the session's user** (as root it says "session is stopped" and installs
+  nothing), while `waydroid shell` needs root.
+- **Focus can drift**: in the `wm` run, keys and clicks once went to the task Android had focused, not the one LordOS
+  raised (N3); to be rechecked on a clean boot.
 
 ## 5. Reset the VM
 

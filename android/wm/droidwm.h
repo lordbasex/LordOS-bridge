@@ -1,0 +1,58 @@
+/* droidwm.h — window glue between Android tasks and LordOS windows (prototype, branch proto/wm).
+ *
+ * Android's hardware composer (Waydroid's images) already draws every Android task as its own xdg_toplevel with the
+ * app id "waydroid.<package>". What LordOS needs on top is: a launcher entry per Android app whose desktop id equals
+ * that app id (so the Dock groups the window under the app and shows its icon), the app's icon re-checked and copied
+ * into a folder LordOS owns, and nothing in those files taken unchecked from Android.
+ *
+ * Everything here is pure parsing and rendering over buffers, so it is unit tested and fuzzable. The program that
+ * runs it is main.c (lord-droid-wm). Android's answers are untrusted data: package names follow the grammar in
+ * dw_pkg_ok, labels are cleaned by dw_label_clean, icons must pass dw_png_check.
+ */
+#ifndef DROIDWM_H
+#define DROIDWM_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define DW_PKG_MAX   200        /* Android allows 255; our desktop ids and paths stay short */
+#define DW_LABEL_MAX 128        /* bytes of UTF-8 in Name= */
+#define DW_APPS_MAX  2048       /* apps read from one list */
+#define DW_ICON_MAX  (512 * 1024)
+#define DW_ICON_DIM  512
+
+typedef struct {
+    char pkg[DW_PKG_MAX + 1];
+    char label[DW_LABEL_MAX + 1];
+    int launcher;               /* has android.intent.category.LAUNCHER: gets a visible entry */
+} DwApp;
+
+/* A valid Android package name: two or more dot-separated segments, each [A-Za-z][A-Za-z0-9_]*, at most DW_PKG_MAX
+ * bytes. This is the only shape that ever reaches a file name, an Exec line or an app id. */
+int dw_pkg_ok(const char *pkg);
+
+/* A label safe for a .desktop Name=: control characters and invalid UTF-8 dropped, spaces trimmed, cut at a
+ * character boundary to DW_LABEL_MAX bytes. Empty result → the package's last segment. Returns out. */
+char *dw_label_clean(const char *in, const char *pkg, char *out, size_t n);
+
+/* Parses the text of `waydroid app list` (blocks of "Name: …", "packageName: …", "categories:" + tab-indented
+ * lines). Entries with a bad package name are skipped and counted in *bad. Returns the number of apps (≤ max). */
+int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *bad);
+
+/* Desktop entry text for one app. launch_prog is the fixed program that launches a package (prototype:
+ * "/usr/bin/waydroid"; product: lord-server's lord.android.launch, see docs/proto/wm-lordos-needs.md).
+ * icon is an absolute path or "". hidden: NoDisplay=true. Returns the length, or -1 if it does not fit / bad input. */
+int dw_desktop_render(const DwApp *a, const char *launch_prog, const char *icon, int hidden, char *out, size_t n);
+
+/* The "Android apps" entry: opens Android's own full screen UI (prototype: waydroid show-full-ui). */
+int dw_desktop_render_main(const char *launch_prog, const char *icon, char *out, size_t n);
+
+/* A PNG we accept as an app icon: signature, IHDR first, 1..DW_ICON_DIM square-ish (ratio ≤ 4), bit depth and
+ * colour type valid, total size ≤ DW_ICON_MAX, IEND present. Returns 0 if fine, else a short reason. Not a decoder:
+ * the product re-encodes the pixels (needs item N4). */
+const char *dw_png_check(const unsigned char *b, size_t n, uint32_t *w, uint32_t *h);
+
+/* System packages that Waydroid hides from launchers (settings, IME…): they get NoDisplay=true. */
+int dw_pkg_hidden(const char *pkg);
+
+#endif

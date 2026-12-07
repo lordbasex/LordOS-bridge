@@ -18,7 +18,7 @@ STORESRC := store/src/store.c store/src/droid.c store/fdroid/fdindex.c store/fdr
 
 DROID := android/launcher/main.c android/launcher/container.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/wlctx.c
 
-all: build/lordos-bridge build/lordos-bridge-fdroid build/lordos-bridge-store build/lord-droid
+all: build/lordos-bridge build/lordos-bridge-fdroid build/lordos-bridge-store build/lord-droid build/lord-droid-wm
 build/lordos-bridge: $(SRC) $(wildcard src/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(SRC) $(CURL_LIBS)
@@ -34,9 +34,10 @@ build/lordos-bridge-store: $(STORESRC) $(FDHDR) $(wildcard store/src/*.h)
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(STORESRC)
 
 test: build/detect-test build/android-test build/lordos-bridge-test build/lordos-bridge build/fdroid-test \
-      build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test
+      build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/droidwm-test
 	./build/detect-test
 	./build/droid-test
+	./build/droidwm-test
 	./build/android-test
 	sh tests/android_cli_test.sh
 	sh tests/clean_key_test.sh 2>/dev/null
@@ -75,6 +76,13 @@ build/fdroid-fuzz: store/tests/fdroid_fuzz.c $(FDLIB) $(FDHDR)
 	@mkdir -p build
 	clang -O1 -g -fsanitize=fuzzer,address,undefined -std=c11 -D_GNU_SOURCE -o $@ store/tests/fdroid_fuzz.c $(FDLIB)
 
+DWM := android/wm/droidwm.c
+build/lord-droid-wm: android/wm/main.c $(DWM) android/wm/droidwm.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ android/wm/main.c $(DWM)
+build/droidwm-test: tests/droidwm_test.c $(DWM) android/wm/droidwm.h
+	@mkdir -p build
+	$(TESTCC) -o $@ tests/droidwm_test.c $(DWM)
 clean:
 	rm -rf build
 .PHONY: all test fuzz fuzz-libfuzzer clean

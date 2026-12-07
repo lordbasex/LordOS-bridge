@@ -1,0 +1,93 @@
+#!/usr/bin/python3 -I
+# waydroid-shim — TEST VM ONLY. Gives lord-droid-wm the three `waydroid` commands it uses (app list, app launch,
+# app intent, show-full-ui) on top of lord-droid's root shell (`sudo lord-droid shell UID service call
+# waydroidplatform …`), so the window glue can be tried before lord-droidd's own binder client exists.
+# Never ship this: it needs passwordless sudo and a root shell inside Android. The product path is
+# lord-droidd → binder (docs/ANDROID.md X8) and lord-server's lord.android.* (docs/proto/wm-lordos-needs.md).
+#
+# Icons: copies Android's own exports (/data/icons/<pkg>.png) to $LORD_DROID_ICONS (default ~/wm/icons) on
+# `app list`, so lord-droid-wm can check and copy them like Waydroid's ~/.local/share/waydroid/data/icons.
+import os, re, struct, subprocess, sys
+
+UID = os.environ.get("LORD_DROID_UID", str(os.getuid()))
+PKG = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+ICONS_SRC = f"/var/lib/lordos/android/{UID}/data/icons"
+ICONS_DST = os.environ.get("LORD_DROID_ICONS", os.path.expanduser("~/wm/icons"))
+
+
+def call(code, *s16):
+    argv = ["sudo", "-n", "lord-droid", "shell", UID, "service", "call", "waydroidplatform", str(code)]
+    for s in s16:
+        argv += ["s16", s]
+    out = subprocess.run(argv, capture_output=True, text=True, timeout=30).stdout
+    words = []
+    for m in re.finditer(r"0x[0-9a-f]+:((?: [0-9a-f]{8})+)", out):
+        words += [int(w, 16) for w in m.group(1).split()]
+    return b"".join(struct.pack("<I", w) for w in words)
+
+
+class Reader:
+    def __init__(self, b):
+        self.b, self.o = b, 0
+
+    def i32(self):
+        v, = struct.unpack_from("<i", self.b, self.o)
+        self.o += 4
+        return v
+
+    def s16(self):
+        n = self.i32()
+        if n < 0:
+            return None
+        if n > 4096:
+            raise ValueError("string too long")
+        raw = self.b[self.o:self.o + 2 * n]
+        self.o += (2 * (n + 1) + 3) & ~3
+        return raw.decode("utf-16-le", "replace")
+
+
+def app_list():
+    r = Reader(call(3))
+    if r.i32() != 0:
+        sys.exit("getAppsInfo failed")
+    os.makedirs(ICONS_DST, 0o700, exist_ok=True)
+    for _ in range(min(r.i32(), 4096)):
+        if r.i32() != 1:
+            continue
+        name, pkg = r.s16(), r.s16()
+        for _ in range(4):
+            r.s16()
+        cats = [r.s16() for _ in range(min(r.i32(), 64))]
+        if not pkg or not PKG.match(pkg):
+            continue
+        print(f"Name: {name or ''}".replace("\n", " "))
+        print(f"packageName: {pkg}")
+        print("categories:")
+        for c in cats:
+            print("\t" + (c or ""))
+        # icon copy (bytes only; lord-droid-wm checks them)
+        png = subprocess.run(["sudo", "-n", "cat", f"{ICONS_SRC}/{pkg}.png"], capture_output=True, timeout=10).stdout
+        if png and len(png) <= 512 * 1024:
+            with open(os.path.join(ICONS_DST, pkg + ".png"), "wb") as f:
+                f.write(png)
+
+
+def main(a):
+    if a[:2] == ["app", "list"]:
+        app_list()
+    elif a[:2] == ["app", "launch"] and len(a) == 3 and PKG.match(a[2]):
+        # like Waydroid's app_manager: the hardware composer draws nothing until waydroid.active_apps is set
+        # ("none" = closed mode); any package name there selects multi-window mode (or single-window without it)
+        call(2, "waydroid.active_apps", a[2])
+        call(7, a[2])
+    elif a[:2] == ["app", "intent"] and len(a) == 4:
+        call(2, "waydroid.active_apps", a[3].split(":")[-1])
+        call(13, a[2], a[3])
+    elif a[:1] == ["show-full-ui"]:
+        call(2, "waydroid.active_apps", "Waydroid")
+        call(13, "android.intent.action.MAIN", "")
+    else:
+        sys.exit("usage: waydroid-shim app list | app launch PKG | app intent ACTION URI | show-full-ui")
+
+
+main(sys.argv[1:])
