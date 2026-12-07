@@ -4,6 +4,7 @@
 Run: python3 -I image/lordos-android/tests/test_signing.py
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,8 @@ SIGNING = os.path.join(HERE, "..", "signing")
 SANITIZE = os.path.join(SIGNING, "sanitize_target_files.py")
 COMPARE = os.path.join(SIGNING, "compare_image_tree.py")
 ALLOW = os.path.join(SIGNING, "misc_info.allow")
+SANDBOX = os.path.join(SIGNING, "sandbox.sh")
+SIGN = os.path.join(HERE, "..", "sign.sh")
 
 GOOD_MISC = "recovery_api_version=3\nfstab_version=2\nsystem_fs_type=ext4\nsystem_size=2147483648\nextfs_sparse_flag=-s\n"
 
@@ -191,6 +194,106 @@ class CompareImage(unittest.TestCase):
         p = self.compare(self.image_of(root))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("only in image (root): init.evil.rc", p.stderr)
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def bwrap_works():
+    if not shutil.which("bwrap"):
+        return False
+    p = subprocess.run(["bwrap", "--ro-bind", "/", "/", "--unshare-all", "--", "/bin/true"], capture_output=True)
+    return p.returncode == 0
+
+
+@unittest.skipUnless(bwrap_works(), "needs bubblewrap with user namespaces")
+class Sandboxes(unittest.TestCase):
+    """signing/sandbox.sh: no sandboxed step may write anything the signing shell or a later step runs (F2)."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.work = os.path.join(self.home, "work.x")
+        self.tools = os.path.join(self.home, "tools.x", "otatools")
+        self.pub = os.path.join(self.home, "pub.x")
+        self.keys = os.path.join(self.home, "keys")
+        for d in (self.work, os.path.join(self.tools, "bin"), self.pub, os.path.join(self.keys, "apex")):
+            os.makedirs(d)
+        self.mkdir_tool = os.path.join(self.tools, "bin", "mkdir")
+        with open(self.mkdir_tool, "w") as f:
+            f.write("#!/bin/sh\nexec /bin/mkdir \"$@\"\n")
+        os.chmod(self.mkdir_tool, 0o755)
+        with open(os.path.join(self.keys, "releasekey.pk8"), "w") as f:
+            f.write("SECRET")
+        self.payload = os.path.join(self.keys, "apex", "com.x.pem")
+        with open(self.payload, "w") as f:
+            f.write("PAYLOAD")
+        # a stand-in avbtool: copies its --key to --output and tries to reach everything else
+        avb = os.path.join(self.tools, "bin", "avbtool")
+        with open(avb, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "[ \"$1\" = extract_public_key ] || exit 2\n"
+                    "cat \"$3\" > \"$5\"\n"
+                    f"cat {self.keys}/releasekey.pk8 >> \"$5\" 2>/dev/null\n"
+                    f"echo planted > {self.work}/planted 2>/dev/null\n"
+                    f"echo planted > {self.tools}/bin/mkdir 2>/dev/null\n"
+                    "exit 0\n")
+        os.chmod(avb, 0o755)
+
+    def tearDown(self):
+        subprocess.run(["chmod", "-R", "u+w", self.home])
+        shutil.rmtree(self.home)
+
+    def run_sh(self, script, *args):
+        env = {"PATH": "/usr/bin:/bin", "SIGNHOME": self.home, "WORK": self.work, "TOOLS": self.tools}
+        return subprocess.run(["bash", "-c", f'set -u; . "{SANDBOX}"; ' + script, "sh", *args],
+                              capture_output=True, text=True, env=env)
+
+    def test_sandboxed_step_cannot_write_into_otatools_bin(self):
+        before = read(self.mkdir_tool)
+        p = self.run_sh('sandboxed sh -c \'echo "#!/bin/sh" > "$0/bin/mkdir"; echo evil > "$0/bin/evil"\' "$TOOLS"; '
+                        'sandboxed sh -c \'echo ok > "$0/ok"\' "$WORK"')
+        self.assertEqual(read(self.mkdir_tool), before)
+        self.assertFalse(os.path.exists(os.path.join(self.tools, "bin", "evil")))
+        # the sandbox did run, and WORK is its writable place
+        self.assertEqual(read(os.path.join(self.work, "ok")), "ok\n", p.stderr)
+
+    def test_sandboxed_step_runs_otatools_but_sees_no_keys(self):
+        p = self.run_sh('sandboxed sh -c \'command -v mkdir; cat "$0"/releasekey.pk8 || echo nokeys\' "$KEYS"'
+                        .replace("$KEYS", self.keys))
+        self.assertIn(self.mkdir_tool, p.stdout)
+        self.assertIn("nokeys", p.stdout)
+        self.assertNotIn("SECRET", p.stdout)
+
+    def test_ro_path_is_read_only(self):
+        ref = os.path.join(self.home, "ref.x")
+        os.makedirs(ref)
+        with open(os.path.join(ref, "a"), "w") as f:
+            f.write("verified")
+        p = self.run_sh('sandboxed --ro "$1" sh -c \'cat "$0/a"; echo x > "$0/a" || echo refused\' "$1"', ref)
+        self.assertIn("verified", p.stdout)
+        self.assertIn("refused", p.stdout)
+        self.assertEqual(read(os.path.join(ref, "a")), "verified")
+
+    def test_pubkey_sandbox_sees_one_key_and_writes_only_its_output(self):
+        p = self.run_sh('pubkey_sandbox "$1" "$2" want', self.payload, self.pub)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(read(os.path.join(self.pub, "want")), "PAYLOAD")
+        self.assertFalse(os.path.exists(os.path.join(self.work, "planted")))
+        self.assertNotIn("planted", read(self.mkdir_tool))
+
+    def test_sign_sh_never_runs_otatools_outside_a_sandbox(self):
+        text = read(SIGN)
+        paths = re.findall(r"^\s*(?:export\s+)?PATH=(\S*)", text, re.M)
+        self.assertEqual(paths, ["/usr/bin:/bin"])
+        self.assertNotIn("otatools/bin", text)
+        for n, line in enumerate(text.splitlines(), 1):
+            code = line.split("#", 1)[0]
+            for tool in ("avbtool", "sign_target_files_apks", "add_img_to_target_files", "img_from_target_files",
+                         "apksigner verify", "debugfs -R"):
+                if re.search(rf"(^|[\s;(|&]){re.escape(tool)}\b", code):
+                    self.assertRegex(code, r"(sandboxed|signing_sandbox|pubkey_sandbox)\b", f"sign.sh:{n}: {line}")
 
 
 if __name__ == "__main__":

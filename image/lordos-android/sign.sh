@@ -18,8 +18,13 @@
 # - Images are rebuilt by the trusted tools inside a bubblewrap sandbox that cannot see the keys, the trusted
 #   hashes or the passphrase, then extracted and compared file by file with the verified tree.
 # - Results go only into a new directory owned by the signing user ($OUTROOT/<name>), never into the dist dir.
+# - No sandboxed step can write anything this shell later runs or trusts: the otatools are extracted outside the
+#   work dir and bound read-only into every sandbox (signing/sandbox.sh), this shell's PATH stays /usr/bin:/bin,
+#   and the verified signed target-files and its extracted tree live in a directory no no-key sandbox can write;
+#   that verified copy is the one installed and compared against.
 set -euo pipefail
 umask 077
+export PATH=/usr/bin:/bin
 HERE=$(cd "$(dirname "$0")" && pwd)
 DIR=${1:?usage: sign.sh <dist dir> <base>}
 BASE=${2:?usage: sign.sh <dist dir> <base>}
@@ -40,18 +45,25 @@ private_dir "$KEYS"; private_dir "$TRUST"; private_dir "$OUTROOT"
 [ "$(stat -c %U "$TRUST/otatools-$BASE.sha256")" = "$me" ] || die "trusted hash file not owned by $me"
 case $(cd "$(dirname "$OTATOOLS")" && pwd -P)/ in "$(cd "$DIR" && pwd -P)"/*) die "otatools must not come from the build dist dir" ;; esac
 
-# Work dir in the signing user's own home (images are GBs, too big for tmpfs); passphrase file in tmpfs.
+# Work dir in the signing user's own home (images are GBs, too big for tmpfs); passphrase file in tmpfs. The
+# otatools (TOOLS), the verified copy (REF) and the public keys (PUB) sit next to WORK, never inside it.
 WORK=$(mktemp -d "$SIGNHOME/work.XXXXXX")
+TOOLDIR=$(mktemp -d "$SIGNHOME/tools.XXXXXX")
+REF=$(mktemp -d "$SIGNHOME/ref.XXXXXX")
+PUB=$(mktemp -d "$SIGNHOME/pub.XXXXXX")
 PWDIR=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
-trap 'rm -rf "$WORK" "$PWDIR"' EXIT
+trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$PUB" "$PWDIR"' EXIT
+TOOLS=$TOOLDIR/otatools
+# shellcheck source=signing/sandbox.sh
+. "$HERE/signing/sandbox.sh"
 
 # Copy inputs first; from here on only the copies are used (no TOCTOU with the build user).
 cp --no-dereference -- "$DIR/unsigned-target_files.zip" "$WORK/unsigned.zip"
 [ -f "$WORK/unsigned.zip" ] && [ ! -L "$WORK/unsigned.zip" ] || die "unsigned target-files is not a regular file"
-cp --no-dereference -- "$OTATOOLS" "$WORK/otatools.zip"
-[ -f "$WORK/otatools.zip" ] && [ ! -L "$WORK/otatools.zip" ] || die "otatools is not a regular file"
+cp --no-dereference -- "$OTATOOLS" "$TOOLDIR/otatools.zip"
+[ -f "$TOOLDIR/otatools.zip" ] && [ ! -L "$TOOLDIR/otatools.zip" ] || die "otatools is not a regular file"
 want=$(awk '{print $1; exit}' "$TRUST/otatools-$BASE.sha256")
-have=$(sha256sum "$WORK/otatools.zip" | cut -d' ' -f1)
+have=$(sha256sum "$TOOLDIR/otatools.zip" | cut -d' ' -f1)
 [ -n "$want" ] && [ "$want" = "$have" ] || die "otatools.zip does not match the trusted hash"
 UNSIGNED_SHA=$(sha256sum "$WORK/unsigned.zip" | cut -d' ' -f1)
 echo "input unsigned target-files sha256 $UNSIGNED_SHA (content is checked after signing, not trusted)"
@@ -79,15 +91,6 @@ with zipfile.ZipFile(src) as z:
 PY
 }
 
-# Runs a trusted otatools step without the keys: the signing home is hidden except the work dir, /dev/shm (the
-# passphrase dir) is empty, no network, clean environment.
-sandboxed() {
-    bwrap --ro-bind / / --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --bind "$WORK" "$WORK" \
-        --dev /dev --proc /proc --unshare-all --die-with-parent --new-session --clearenv \
-        --setenv PATH "$WORK/otatools/bin:/usr/bin:/bin" --setenv HOME "$WORK" --setenv TMPDIR "$WORK/tmp" \
-        --chdir "$WORK" -- "$@"
-}
-
 # 1. Every key we need must exist: the APK keys and one container + payload key per APEX in the build.
 missing=()
 for k in $BASE_KEYS; do
@@ -102,10 +105,11 @@ for a in "${APEXES[@]}"; do
 done
 [ ${#missing[@]} -eq 0 ] || die "missing keys (keys/make-keys.sh base|apex): ${missing[*]}"
 
-extract "$WORK/otatools.zip" "$WORK/otatools"
+extract "$TOOLDIR/otatools.zip" "$TOOLS"
+rm -f "$TOOLDIR/otatools.zip"
 mkdir -p "$WORK/tmp"
-chmod -R u+x "$WORK/otatools/bin"
-export PATH=$WORK/otatools/bin:/usr/bin:/bin
+chmod -R u+x "$TOOLS/bin"
+chmod -R a-w "$TOOLS"                 # read-only on disk too, besides the read-only binds
 
 # 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools.
 read -rsp "lordos-android key passphrase: " PASS; echo
@@ -121,12 +125,12 @@ for a in "${APEXES[@]}"; do
     args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
 done
 # Signing itself needs the keys and the passphrase: sandboxed too, with only those read-only, no network.
-bwrap --ro-bind / / --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --bind "$WORK" "$WORK" \
-    --ro-bind "$KEYS" "$KEYS" --ro-bind "$PWDIR" "$PWDIR" --dev /dev --proc /proc --unshare-all --die-with-parent --new-session \
-    --clearenv --setenv PATH "$WORK/otatools/bin:/usr/bin:/bin" --setenv HOME "$WORK" --setenv TMPDIR "$WORK/tmp" \
-    --setenv ANDROID_PW_FILE "$PWDIR/pw" --chdir "$WORK" -- \
-    sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
+signing_sandbox "$KEYS" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
 rm -f "$PWDIR/pw"
+# The verified copy: moved out of WORK before any no-key sandbox runs; checked, extracted and finally installed
+# from REF, which those sandboxes see read-only at most.
+mv -- "$WORK/signed.zip" "$REF/signed.zip"
+SIGNED_SHA=$(sha256sum "$REF/signed.zip" | cut -d' ' -f1)
 
 # 3. Verify the signed copy: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed).
 ours=$WORK/ours
@@ -134,29 +138,31 @@ for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
     openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
 done > "$ours"
 grep -v '^#' "$HERE/signing/presigned-allow.txt" | awk 'NF{print $1}' >> "$ours"
-extract "$WORK/signed.zip" "$WORK/tf"
+TF=$REF/tf
+extract "$REF/signed.zip" "$TF"
 bad=0 count=0
 while IFS= read -r -d '' f; do
     count=$((count + 1))
-    digest=$(sandboxed apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+    digest=$(sandboxed --ro "$TF" apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
     if [ -z "$digest" ] || ! grep -qx "$digest" "$ours"; then
-        echo "NOT OURS: ${f#$WORK/tf/} (${digest:-unsigned})" >&2; bad=1
+        echo "NOT OURS: ${f#"$TF"/} (${digest:-unsigned})" >&2; bad=1
     fi
-done < <(find "$WORK/tf" -type f \( -name '*.apk' -o -name '*.apex' -o -name '*.capex' \) -print0)
+done < <(find "$TF" -type f \( -name '*.apk' -o -name '*.apex' -o -name '*.capex' \) -print0)
 [ "$count" -gt 0 ] || die "no APK found in the signed target-files"
 for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
-    f=$(find "$WORK/tf" -type f -name "$a" -print -quit)
+    f=$(find "$TF" -type f -name "$a" -print -quit)
     [ -n "$f" ] || continue          # listed but not installed in this image
-    if [ "${a##*.}" = capex ]; then unzip -p "$f" original_apex > "$WORK/a.apex"; f=$WORK/a.apex; fi
-    avbtool extract_public_key --key "$KEYS/apex/$n.pem" --output "$WORK/want"
-    unzip -p "$f" apex_pubkey > "$WORK/have"
-    cmp -s "$WORK/want" "$WORK/have" || { echo "APEX payload key not ours: $a" >&2; bad=1; }
+    if [ "${a##*.}" = capex ]; then unzip -p "$f" original_apex > "$PUB/a.apex"; f=$PUB/a.apex; fi
+    rm -f "$PUB/want"
+    pubkey_sandbox "$KEYS/apex/$n.pem" "$PUB" want    # avbtool sees that one key and writes only into PUB
+    unzip -p "$f" apex_pubkey > "$PUB/have"
+    cmp -s "$PUB/want" "$PUB/have" || { echo "APEX payload key not ours: $a" >&2; bad=1; }
 done
-grep -qx 'ro.build.tags=release-keys' "$WORK/tf/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
-if grep -qs 'test-keys' "$WORK/tf/SYSTEM/build.prop" "$WORK/tf/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
-extract "$WORK/tf/SYSTEM/etc/security/otacerts.zip" "$WORK/ota"
-for c in "$WORK"/ota/*; do
+grep -qx 'ro.build.tags=release-keys' "$TF/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
+if grep -qs 'test-keys' "$TF/SYSTEM/build.prop" "$TF/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
+extract "$TF/SYSTEM/etc/security/otacerts.zip" "$PUB/ota"
+for c in "$PUB"/ota/*; do
     d=$(openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1)
     grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c##*/}" >&2; bad=1; }
 done
@@ -164,6 +170,8 @@ done
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
 
 # 4. Images only from the verified copy, rebuilt by the trusted tools in the sandbox (no keys, no passphrase).
+# add_img_to_target_files -a rewrites the zip it is given: it gets a copy in WORK, never the verified one.
+cp -- "$REF/signed.zip" "$WORK/signed.zip"
 sandboxed add_img_to_target_files -a "$WORK/signed.zip"
 sandboxed img_from_target_files "$WORK/signed.zip" "$WORK/img.zip"
 extract "$WORK/img.zip" "$WORK/img"
@@ -175,14 +183,15 @@ for i in system vendor; do
     magic=$(od -An -tx1 -j1080 -N2 "$WORK/img/$i.img" | tr -d ' ')
     [ "$magic" = 53ef ] || die "$i.img is not ext4 (erofs check not written yet; fail closed)"
     sandboxed debugfs -R "rdump / $WORK/check-$i" "$WORK/img/$i.img" 2>&1 | grep -v 'changing ownership' || true
-    tree=$WORK/tf/${i^^}
+    tree=$TF/${i^^}
     python3 -I "$HERE/signing/compare_image_tree.py" "$WORK/check-$i" "$tree" || die "$i.img does not match the verified tree"
 done
 OUT=$OUTROOT/$BASE-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 -- "$OUT"            # fails if it exists: never write into something we did not just create
 install -m 0644 -T "$WORK/img/system.img" "$OUT/lordos-android-system.img"
 install -m 0644 -T "$WORK/img/vendor.img" "$OUT/lordos-android-vendor.img"
-install -m 0600 -T "$WORK/signed.zip" "$OUT/signed-target_files.zip"
+[ "$(sha256sum "$REF/signed.zip" | cut -d' ' -f1)" = "$SIGNED_SHA" ] || die "the verified target-files changed"
+install -m 0600 -T "$REF/signed.zip" "$OUT/signed-target_files.zip"
 printf 'unsigned-target_files %s\notatools %s\n' "$UNSIGNED_SHA" "$have" > "$OUT/INPUTS"
 (cd "$OUT" && sha256sum lordos-android-*.img > SHA256SUMS && cat SHA256SUMS)
 echo "signed images in $OUT"
