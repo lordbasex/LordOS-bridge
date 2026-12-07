@@ -16,7 +16,7 @@ working), with the wall-clock time at our usual pace of several agents in parall
 | **A8 · Own ARM translator** | LordOS's clean-room ARM64 → x86-64 translator (NativeBridge), default once it passes the compatibility bar | none new | research | estimate after A1, measured | months |
 | **A3 · Devices and privacy** | camera through a proxy, mic, location, sensors, per-app permissions mirror | camera proxy, location provider | medium | 45 | 10–12 h |
 | **A4 · Raspberry Pi 5** | arm64 images, v3d GPU, 16 KB page question | kernel decision | medium-low | 25+ | 8 h + kernel |
-| **A5 · Newer Android** | Waydroid's Android 16 images, or our own signed LineageOS builds | none new | medium | 30 / ongoing | — |
+| **A5 · Own Android image** | `lordos-android`: Android 17 (LineageOS 24.x) via 23.2, our own signing; recipe written, not built (needs a build host and a signing-machine decision) | none new | medium | 30 + build host / ongoing | — |
 | **A6 · VM-grade isolation** | Android in a Machines-style microVM with per-app windows | QEMU display path | low-medium | ~300 | ~2 weeks |
 | **A7 · microG** | FOSS Google-services replacement | none new | medium | 20 | 5 h |
 | **W1 · Wine** | `app add/run/stop`, a prefix per app, Manager app, "Open with LordBridge" | `lord.bridge.*` | **high** | 50 | 12–15 h |
@@ -130,6 +130,11 @@ From `proto/wm` (Android windows on lord-server, `docs/proto/wm-lordos-needs.md`
 | N11 | minimize LordOS → Android: lord-droidd moves the task back; frame pacing must account for one client serving all Android windows (measure) | compositor + agent |
 | N12 | one Android scale: the display the Android windows are on, shown per connector in Settings (SDK) | compositor + Settings |
 
+From `a1/gpu` (docs/ANDROID.md §9.3): `lord-droid start --gpu renderD<n> <uid>` passes exactly one render node (never
+`card*`, name checked, opened `O_NOFOLLOW` on the root side); without `--gpu`, software rendering. **Pending:** the
+offscreen GPU test on the maintainer's computer (UHD 630 `renderD128`, RX 580 `renderD129`) was approved but needs
+root for every step; `prototype/android/gpu-test.sh` waits for his sudo OK, and the numbers go into §9.3.
+
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
 SHA-256 from the signed index pins the exact file and Android refuses an update signed by another key.
@@ -165,10 +170,17 @@ in Settings → Privacy, "Open with" an Android app through a lent copy of the f
 
 arm64 images (no translation), v3d GPU, and the page size: LordOS's Pi kernel uses 16 KB pages, Android 13 expects 4 KB.
 
-## A5 · Newer Android
+## A5 · Newer Android: our own image (`lordos-android`)
 
-Follow Waydroid's Android 16 images, or build our own LineageOS images signed by us with a monthly patch cadence (a
-standing cost).
+Recipe written, **not built** (docs/ANDROID-IMAGE.md, `image/lordos-android/`): pinned sources, our container patches,
+and a separate fail-closed signing step (sanitised target-files, sandboxed signer, image verification; tests in
+`image/lordos-android/tests/test_signing.py`). Target: **Android 17 (LineageOS 24.x), reached via LineageOS 23.2
+(Android 16)** first with Waydroid's `dev/lineage-23.2` tree, then our own port to 24.x; fall back to 23.2 if 24 needs a
+host-kernel feature Debian's 6.12 lacks. A monthly patch cadence is a standing cost.
+
+**Pending decisions:** a build host (PROXMOX_HOST has no room today: ~300–400 GB disk, 32 GB RAM, 16+ cores per base;
+options: a dedicated SSD + RAM on PROXMOX_HOST, or a separate build machine) and **where the signing keys live** (a
+separate signing VM or machine, chosen by the maintainer). Nothing is built or signed until he decides.
 
 ## A6 · VM-grade isolation
 
