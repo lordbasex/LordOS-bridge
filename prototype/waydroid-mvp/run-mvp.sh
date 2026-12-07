@@ -12,13 +12,17 @@
 #   2. lordos-bridge android enable --backend waydroid   (binder, VANILLA image, container, session, multi-window)
 #   3. software rendering when the GPU has no 3D (virtio-gpu without virgl, no render node)
 #   4. turn off Android's on-screen keyboard (a hardware keyboard is there)
-#   5. F-Droid: APK downloaded from f-droid.org, its GPG signature checked, installed, allowed to install apps
-#   6. open F-Droid as a LordOS window
+#   5. the store: lordos-bridge-store refresh (F-Droid's signed index), search, install APP (default Catima)
+#      with --backend waydroid, and open it as a LordOS window
+#   6. optional (MVP_FDROID_APP=1): the F-Droid client app itself (APK GPG-checked with F-Droid's key)
 set -eu
 
 [ "${LORDOS_BRIDGE_TEST_VM:-}" = 1 ] || { echo "run-mvp: test VMs only; set LORDOS_BRIDGE_TEST_VM=1 on a test VM" >&2; exit 2; }
 [ "$(id -u)" != 0 ] || { echo "run-mvp: run it as the desktop user, not root (it uses sudo where needed)" >&2; exit 2; }
 BIN=${LORDOS_BRIDGE:-./build/lordos-bridge}
+STORE=${LORDOS_BRIDGE_STORE:-./build/lordos-bridge-store}
+APP=${MVP_APP:-me.hackerchick.catima}
+case $APP in *[!A-Za-z0-9._]*|"") echo "run-mvp: bad package name" >&2; exit 2;; esac
 [ -x "$BIN" ] || { echo "run-mvp: $BIN missing; run make first" >&2; exit 2; }
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
@@ -82,20 +86,30 @@ echo "booted"
 say "4. Android's on-screen keyboard off (hardware keyboard)"
 adb_sh settings put secure show_ime_with_hard_keyboard 0
 
-say "5. F-Droid"
+say "5. the LordOS-side store backend: F-Droid's signed index, search, install $APP"
+"$STORE" refresh
+"$STORE" search "${MVP_SEARCH:-catima}" | head -c 1200; echo
+if ! waydroid app list 2>/dev/null | grep -q "packageName: $APP\$"; then
+    "$STORE" --backend waydroid install "$APP"
+fi
+waydroid app list | grep -B1 "packageName: $APP\$"
+echo "opening $APP"
+waydroid app launch "$APP"
+
+if [ "${MVP_FDROID_APP:-0}" = 1 ]; then
+say "6. the F-Droid client app (optional)"
 if ! waydroid app list 2>/dev/null | grep -q 'packageName: org.fdroid.fdroid$'; then
     curl -fsSL -o "$WORK/F-Droid.apk" https://f-droid.org/F-Droid.apk
     curl -fsSL -o "$WORK/F-Droid.apk.asc" https://f-droid.org/F-Droid.apk.asc
     G="$WORK/gnupg"; mkdir -p "$G"; chmod 700 "$G"
     gpg --homedir "$G" -q --keyserver hkps://keys.openpgp.org --recv-keys "$FDROID_KEY_FPR"
+    # the signature is made by a subkey: VALIDSIG's last field is the primary key's fingerprint
     gpg --homedir "$G" --status-fd 1 --verify "$WORK/F-Droid.apk.asc" "$WORK/F-Droid.apk" 2>/dev/null |
-        grep -q "VALIDSIG $FDROID_KEY_FPR" || { echo "run-mvp: F-Droid.apk signature check failed" >&2; exit 1; }
+        grep -Eq "^\[GNUPG:\] VALIDSIG [0-9A-F]{40} .* $FDROID_KEY_FPR\$" || { echo "run-mvp: F-Droid.apk signature check failed" >&2; exit 1; }
     waydroid app install "$WORK/F-Droid.apk"
     sleep 3
 fi
 adb_sh appops set org.fdroid.fdroid REQUEST_INSTALL_PACKAGES allow
-
-say "6. opening F-Droid"
 waydroid app launch org.fdroid.fdroid
-echo "F-Droid opens as its own window. Search an app, Install, confirm Android's dialog; then open it from F-Droid"
-echo "or with: waydroid app launch <package>."
+fi
+echo "done: $APP is open as its own LordOS window (Dock entry with its icon)."
