@@ -83,6 +83,32 @@ launcher, not Waydroid's privileged LXC). It supersedes the 2026-11-22 "Android 
 hook X1–X14 still needs its own review before it is written in LordOS; until then the launcher and the manager are
 developed and tested in this repository, on test VMs, and the LordOS side stays a proposal.
 
+### What the prototypes added to the hook list (2026-12-06)
+
+From `lordos-bridge android hooks` (proto/manager) and `docs/proto/store-lordos-needs.md` (proto/store). Still
+proposals, each for review:
+
+| # | Hook | Kind | Source |
+|---|---|---|---|
+| — | `pkg-install` of `lordos-bridge-android` through the Store's existing admin.c job | none new | manager |
+| X2 slots | `system-vanilla`, `system-gapps`, `vendor`, `translator-general`, `translator-games`, `translator-none` | (X2) | manager |
+| X5 | `android-remove data\|all`: data to the Trash first, then delete; images too for `all` | (X5) | manager |
+| X8+ | `lord-droidd gsf-id`: a closed query for the Google Services Framework id (the Play flow) | (X8) | manager |
+| X15 | `lord-droidx`: sandboxed helper that extracts translator files from the publisher's image (fds in, files out) | new helper | manager |
+| — | open-in-default-browser for the fixed URL `https://www.google.com/android/uncertified` only | none new | manager |
+| X10 | answered: the F-Droid helper links only libc and uses LordOS's own `pkg/crypto.c` RSA-PKCS#1 verify; no OpenSSL | (X10) | store |
+| X11 | `lord-fetch` request `FQ_FDROID` on a new connector `lordos-net-android` (its own firewall row "Android store"); configured repository host only, no mirrors in the MVP; caps entry.jar 1 MiB, index 512 MiB, assets 8 MiB, APK 2 GiB | (X11) | store |
+| X7 | `lord.android.store.*` (catalog, description, screenshots, stores, repos, refresh, asset, take) in a new `js_android.c`; `addRepo`/`removeRepo` person-only, refused while Hands injects | (X7) | store |
+| X12 | `fsops_protected` += `~/.local/share/lordos/android/store/` (pinned repository keys, verified caches) | (X12) | store |
+| X16 | **MVP only**: lord-server runs `/usr/bin/waydroid app install <its own cache path>` / `app remove <package>` with a fixed argv (the `waydroid` backend), a new closed "lord-server runs a program" exception like Flatpak E1; replaced by `lord-droidd` over its socket | JS→program | store |
+
+Still open in the store: checking that the APK's own package name and signer match the index
+(`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
+SHA-256 from the signed index pins the exact file and Android refuses an update signed by another key.
+
+The Waydroid MVP (docs/PROTOTYPE.md) uses stock Waydroid's privileged container on **test VMs only**; it needs none
+of these hooks because it runs from a terminal with sudo.
+
 ## A2 · ARM apps on PCs: translation profiles
 
 When Android is turned on, the person picks a translation profile (changeable later in Settings → Android):
