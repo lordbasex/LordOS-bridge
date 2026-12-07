@@ -30,6 +30,8 @@ PERSON=$(getent passwd "$U" | cut -d: -f1)
 as_person() { runuser -u "$PERSON" -- "$@"; }
 STAMP=$(date +%Y%m%d-%H%M%S)
 RES=$(mktemp -d /var/tmp/lordos-image-test.XXXXXX)
+# Android's own screenshot of its display (screencap inside the container), into the results
+shot() { "$LD" shell "$U" 'screencap -p' > "$RES/$1.png" 2>/dev/null && [ -s "$RES/$1.png" ] && log "screenshot $1.png" || rm -f "$RES/$1.png"; }
 log() { echo "$(date '+%F %T') $*" | tee -a "$RES/summary.txt"; }
 coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
 sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
@@ -111,6 +113,7 @@ sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | te
 sleep 5
 if sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; then
     log "PASS home: org.lordos.home resumed"
+    shot home
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
@@ -130,6 +133,7 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
         sh_ logcat -c || true
         sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 >/dev/null || true
         sleep 45
+        shot fdroid
         sh_ logcat -d > "$RES/logcat-fdroid.txt" || true
         if [ -n "$(sh_ pidof org.fdroid.fdroid)" ]; then log "PASS F-Droid: running"; else log "FAIL F-Droid: not running"; fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
