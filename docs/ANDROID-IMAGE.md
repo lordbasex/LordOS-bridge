@@ -155,8 +155,8 @@ Recommendation: (2), because it keeps the container unprivileged with no new exc
 ## 4. What is removed, and why
 
 Removed by `LordOSSlim` (`device/lordos/lordos_android_x86_64/Android.mk`, `LOCAL_OVERRIDES_PACKAGES`). To re-add one,
-delete its name there and rebuild. Module names are LineageOS 20's; they are re-checked against `module-info.json`
-on each base move.
+delete its name there and rebuild. Module names were re-checked against LineageOS 23.2's `installed-files.txt`
+(2026-12-07) and are checked again on each base move. Names that 23.2 no longer builds stay in the list (harmless).
 
 | Removed | Why | Re-add when |
 |---|---|---|
@@ -170,6 +170,9 @@ on each base move.
 | PrintSpooler, PrintRecommendationService, BuiltInPrintService | printing goes through LordOS; Android's print stack is idle code | an app that must print from Android (first check that PrintManager tolerates its absence on the first boot) |
 | LatinIME | LordOS provides input (hardware keyboard and the LordOS IME); the MVP already had to disable it | if an Android app needs an on-screen IME before the LordOS IME bridge exists |
 | LineageCustomizer, Profiles, Seedvault, SpareParts, Terminal | setup wizard, profiles, backup and debug tools not used in a container | never (backup is LordOS's) |
+| LineageSetupWizard (overridden by `LordOSHome`; AOSP's `Provision` marks the device set up on first boot) | LordOS sets the device up; the wizard's "Welcome to LineageOS" blocked HOME and every app start | never |
+| DeskClock, ExactCalculator, Twelve (music), Camelot (PDF), PhotoTable, BasicDreams, EasterEgg, AvatarPicker | LineageOS 23.2 user apps and screensavers; LordOS has its own clock, calculator, music, PDF and photo apps | an app that needs the stock intent handler |
+| WaydroidUpdater, DeviceAsWebcam | the image is updated by LordOS (§8); a container has no USB gadget to act as a webcam | never |
 
 Kept: framework, SystemUI (needed for windows and notifications), Settings, PackageInstaller and
 PermissionController, WebView, DocumentsUI and the external storage provider, MediaProvider, Calendar/Contacts

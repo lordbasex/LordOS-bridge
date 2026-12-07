@@ -2,8 +2,8 @@ LOCAL_PATH := $(call my-dir)
 
 # LordOSSlim installs nothing; it overrides (removes from the image) every package a desktop
 # container does not need. docs/ANDROID-IMAGE.md §4 gives the reason for each one and how to re-add it
-# (delete the name here and rebuild). Names are LineageOS 20 module names; check them against
-# `m nothing; out/.../module-info.json` when the base moves to 24.
+# (delete the name here and rebuild). Names were checked against LineageOS 23.2's installed-files.txt (2026-12-07); check them again
+# when the base moves to 24.
 include $(CLEAR_VARS)
 LOCAL_MODULE := LordOSSlim
 LOCAL_MODULE_CLASS := APPS
@@ -22,7 +22,9 @@ LOCAL_OVERRIDES_PACKAGES := \
     PrintSpooler PrintRecommendationService BuiltInPrintService \
     LatinIME LineageCustomizer \
     Profiles Seedvault Backgrounds \
-    SpareParts Terminal
+    SpareParts Terminal \
+    DeskClock ExactCalculator Twelve Camelot PhotoTable BasicDreams EasterEgg \
+    WaydroidUpdater DeviceAsWebcam AvatarPicker
 include $(BUILD_PREBUILT)
 
 include $(call all-makefiles-under,$(LOCAL_PATH)/apps)

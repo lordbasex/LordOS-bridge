@@ -419,7 +419,7 @@ test_boot() {
     need=$(( ( $(stat -c %s "$img/lordos-android-TEST-system.img") + $(stat -c %s "$img/lordos-android-TEST-vendor.img") ) * 2 / 1073741824 + 2 ))
     tssh "$TEST_VM" "mkdir -p ~/lordos-android-test ~/lbr-image && a=\$(df -BG --output=avail / | tail -1 | tr -dc 0-9) && [ \$a -ge $need ] || { echo \"test VM: \${a} GB free, need $need GB (images in ~ and in the images dir)\" >&2; exit 1; }"
     trsync -a --delete --exclude build --exclude .git "$REPO_TOP/" "$TEST_VM:lbr-image/"
-    tssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image'
+    tssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image && sudo install -D -m 0644 image/lordos-android/tests/lordos-ui.py /usr/local/lib/lordos-android-test/lordos-ui.py'
     trsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
         "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
     # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure

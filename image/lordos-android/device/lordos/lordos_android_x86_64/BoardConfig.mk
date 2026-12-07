@@ -37,3 +37,9 @@ ifeq ($(TARGET_BUILD_VARIANT),user)
     $(error lordos-android: user build without LORDOS_ANDROID_SIGNING=target-files|inline; refusing to sign with test keys)
   endif
 endif
+
+# LineageOS builds product/media/bootanimation.zip itself; point its module at our crown animation so the
+# LineageOS animation can never win over our PRODUCT_COPY_FILES entry.
+ifneq ($(wildcard device/lordos/lordos_android_x86_64/media/bootanimation.zip),)
+TARGET_BOOTANIMATION := device/lordos/lordos_android_x86_64/media/bootanimation.zip
+endif

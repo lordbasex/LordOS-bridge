@@ -6,6 +6,7 @@
 #   boot-check.sh <uid> [--keep] [--warm]
 #     --warm  keep the previous test /data (second boot timing); default is a first boot on an empty /data
 #     --keep  leave our image running afterwards (default: put Waydroid's images and /data back as they were)
+#     --multiwin  start with --multiwin (each Android app is its own LordOS window, as the product runs)
 #     --route-fixup  start without --native-route (the supervisor adds its route), to tell a routing failure
 #             apart from the rest of the checks
 #
@@ -14,8 +15,8 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 NATIVE=--native-route
-for a; do case $a in --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; *) echo "unknown $a" >&2; exit 2 ;; esac; done
+KEEP=0 WARM=0 NATIVE=--native-route MW=
+for a; do case $a in --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; *) echo "unknown $a" >&2; exit 2 ;; esac; done
 HERE=$(pwd)
 LD=${LORD_DROID:-/usr/local/sbin/lord-droid-image}     # lord-droid built from the image branch (--native-route)
 A=/var/lib/lordos/android
@@ -34,6 +35,11 @@ RES=$(mktemp -d /var/tmp/lordos-image-test.XXXXXX)
 # Android's own screenshot of its display (screencap inside the container), into the results
 shot() { "$LD" shell "$U" 'screencap -p' > "$RES/$1.png" 2>/dev/null && [ -s "$RES/$1.png" ] && log "screenshot $1.png" || rm -f "$RES/$1.png"; }
 log() { echo "$(date '+%F %T') $*" | tee -a "$RES/summary.txt"; }
+# The LordOS session's own screenshot (what the person sees: Android apps as LordOS windows), over the headless
+# session's remote.sock with the root-owned copy of LordOS's e2e ui.py that build-host.sh test-boot installs
+UI=/usr/local/lib/lordos-android-test/lordos-ui.py LSOCK=/run/user/$U/lordos/remote.sock
+lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && python3 -I "$UI" "$LSOCK" "grab:$RES/lordos-$1.png" >/dev/null 2>&1 \
+          && log "LordOS screenshot lordos-$1.png" || true; }
 coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
 sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
 [ ! -e "$HOMEDIR/COORD-droid-busy" ] || { echo "another agent holds $HOMEDIR/COORD-droid-busy; not touching Android" >&2; exit 3; }
@@ -169,8 +175,8 @@ live_logcat() {
 }
 
 T0=$(date +%s.%N)
-"$LD" start $NATIVE "$U"
-log "started: $LD start $NATIVE $U"
+"$LD" start $NATIVE $MW "$U"
+log "started: $LD start $NATIVE $MW $U"
 BOOT=""
 i=0
 while [ $i -lt 300 ]; do
@@ -182,6 +188,8 @@ while [ $i -lt 300 ]; do
         mv -f "$RES/logcat-live.new" "$RES/logcat-live.txt"
     fi
     # what the container's init sees, from the host side (read-only): its mounts and /apex
+    # the boot animation, as Android draws it and as the LordOS session shows it
+    case $i in 3|6|12|20) shot "boot-$i" || true; lshot "boot-$i" ;; esac
     if [ $i -eq 4 ] || [ $i -eq 10 ]; then
         IP=$(sed -n 's/^pid=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)   # gone while Android restarts
         if [ -n "$IP" ]; then
@@ -207,13 +215,15 @@ sleep 5
 if sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; then
     log "PASS home: org.lordos.home resumed"
     shot home
+    lshot home
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
 sleep 10
 sh_ ip rule > "$RES/ip-rule.txt"; sh_ ip route show table all > "$RES/ip-route.txt"
 sh_ dumpsys connectivity > "$RES/connectivity.txt" || true
-if grep -q 'pref 9000\|^9000:' "$RES/ip-rule.txt"; then log "FAIL net: supervisor rule 9000 present"; fi
+# the supervisor's rule 9000 is the fixup itself: a failure only when Android was to route natively
+if [ -n "$NATIVE" ] && grep -q 'pref 9000\|^9000:' "$RES/ip-rule.txt"; then log "FAIL net: supervisor rule 9000 present"; fi
 grep -q 'table eth0' "$RES/ip-route.txt" && log "PASS net: netd filled table eth0" || log "FAIL net: no 'table eth0' route ($(wc -l < "$RES/ip-route.txt") routes)"
 if sh_ ping -c 3 -W 3 1.1.1.1 > "$RES/ping-ip.txt"; then log "PASS net: ping 1.1.1.1"; else log "FAIL net: ping 1.1.1.1 ($(tail -1 "$RES/ping-ip.txt"))"; fi
 if sh_ ping -c 2 -W 3 f-droid.org > "$RES/ping-dns.txt"; then log "PASS net: DNS + ping f-droid.org"; else log "FAIL net: f-droid.org ($(head -1 "$RES/ping-dns.txt"))"; fi
@@ -227,6 +237,7 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
         sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 >/dev/null || true
         sleep 45
         shot fdroid
+        lshot fdroid
         sh_ logcat -d > "$RES/logcat-fdroid.txt" || true
         if [ -n "$(sh_ pidof org.fdroid.fdroid)" ]; then log "PASS F-Droid: running"; else log "FAIL F-Droid: not running"; fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
