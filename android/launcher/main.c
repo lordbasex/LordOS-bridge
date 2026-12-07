@@ -28,7 +28,7 @@
 
 static int usage(void) {
     fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm]\n"
-          "       [--multiwin] [--no-net] [--sensors] [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
+          "       [--multiwin] [--no-net] [--native-route] [--sensors] [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
     return 2;
 }
@@ -93,6 +93,7 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(argv[i], "--multiwin")) c.multiwin = 1;
         else if (!strcmp(argv[i], "--no-net")) c.net = 0;
+        else if (!strcmp(argv[i], "--native-route")) c.native_route = 1;
         else if (!strcmp(argv[i], "--sensors")) c.sensors = 1;
         else if (!strcmp(argv[i], "--location")) c.location = 1;
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) {
@@ -164,6 +165,7 @@ int main(int argc, char **argv) {
         if (c.test_display[0]) { av[k++] = "--display"; av[k++] = c.test_display; }
         if (c.multiwin) av[k++] = "--multiwin";
         if (!c.net) av[k++] = "--no-net";
+        if (c.native_route) av[k++] = "--native-route";
         if (c.sensors) av[k++] = "--sensors";
         if (c.location) av[k++] = "--location";
         av[k++] = uidb;

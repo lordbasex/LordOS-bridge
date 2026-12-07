@@ -394,8 +394,11 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     /* ueventd asks for a 16 MiB netlink buffer; past net.core.rmem_max it needs SO_RCVBUFFORCE, which a user
      * namespace can't have, and then it exits (a critical service: Android reboots). A copy of the image's
      * ueventd.rc asking for 128 KiB is bound over it. */
+    /* Android 14+ images have no system/etc/init/bpfloader.rc (netbpfload lives in the Tethering APEX;
+     * lordos-android's loader copes with a refused bpf(2) by itself), so that edit only applies when the file is there. */
+    int has_bpfrc = faccessat(sys, "system/etc/init/bpfloader.rc", F_OK, AT_SYMLINK_NOFOLLOW) == 0;
     if (patch_rc(sys, "system/etc/ueventd.rc", c->run, "ueventd.rc", edit_ueventd) ||
-        patch_rc(sys, "system/etc/init/bpfloader.rc", c->run, "bpfloader.rc", edit_bpfloader))
+        (has_bpfrc && patch_rc(sys, "system/etc/init/bpfloader.rc", c->run, "bpfloader.rc", edit_bpfloader)))
         return -1;
     int data = bind_tree(c->data);
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
@@ -406,9 +409,12 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
 
     snprintf(p, sizeof p, "%s/ueventd.rc", c->run);
     int uev = bind_tree(p);
-    snprintf(p, sizeof p, "%s/bpfloader.rc", c->run);
-    int bpf = bind_tree(p);
-    if (uev < 0 || bpf < 0) return -1;
+    int bpf = -2;
+    if (has_bpfrc) {
+        snprintf(p, sizeof p, "%s/bpfloader.rc", c->run);
+        bpf = bind_tree(p);
+    }
+    if (uev < 0 || bpf == -1) return -1;
     int man = -2;
     if (c->location) {
         if (patch_rc(ven, "etc/vintf/manifest.xml", c->run, "manifest.xml", edit_manifest)) return -1;
@@ -419,7 +425,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     if (attach(sys, c->root, "") || attach(ven, c->root, "/vendor") || attach(dev, c->root, "/dev") ||
         attach(run, c->root, "/run") || attach(data, c->root, "/data") ||
         attach(prop, c->root, "/vendor/waydroid.prop") || attach(uev, c->root, "/system/etc/ueventd.rc") ||
-        attach(bpf, c->root, "/system/etc/init/bpfloader.rc") || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")) ||
+        (bpf >= 0 && attach(bpf, c->root, "/system/etc/init/bpfloader.rc")) || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")) ||
         (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")))
         return -1;
     return 0;
@@ -608,7 +614,8 @@ static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
     return p;
 }
 
-/* Android's launcher process (Trebuchet is com.android.launcher3) among the container's processes */
+/* Android's launcher process (Trebuchet is com.android.launcher3; lordos-android's HOME is org.lordos.home)
+ * among the container's processes */
 static int launcher_up(ino_t pidns) {
     DIR *d = opendir("/proc");
     struct dirent *e;
@@ -624,7 +631,7 @@ static int launcher_up(ino_t pidns) {
         if (fd < 0) continue;
         ssize_t r = read(fd, cmd, sizeof cmd - 1);
         close(fd);
-        if (r > 0 && !strcmp(cmd, "com.android.launcher3")) found = atoi(e->d_name);
+        if (r > 0 && (!strcmp(cmd, "com.android.launcher3") || !strcmp(cmd, "org.lordos.home"))) found = atoi(e->d_name);
     }
     if (d) closedir(d);
     return found;
@@ -713,6 +720,7 @@ int droid_run(DroidCfg *c) {
     kmsg = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (kmsg < 0) logf_("kmsg fifo: %s", strerror(errno));
     if (c->net) pasta = start_pasta(c, C);
+    if (c->net && c->native_route) logf_("network: native routing, no supervisor route fixup (--native-route)");
     if (write(go[1], "g", 1) != 1) FAIL("go");
     double t_setup = now_s() - t0;
     logf_("container pid %d (host), base uid %u, setup %.2f s", (int)C, (unsigned)c->base, t_setup);
@@ -763,12 +771,12 @@ int droid_run(DroidCfg *c) {
             int lp = launcher_up(pidns);
             if (lp) {
                 launcher = t - t0;
-                logf_("launcher (com.android.launcher3, host pid %d) up %.2f s after start; container memory %ld MiB",
+                logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
                       lp, launcher, cgroup_read("android", "memory.current") / 1048576);
                 write_state(c, C, t0, launcher);
             }
         }
-        if (c->net && t >= next_net) {                /* Android re-provisions eth0: keep the route */
+        if (c->net && !c->native_route && t >= next_net) {                /* Android re-provisions eth0: keep the route */
             next_net = t + 10;
             int ok = net_fixup(C);
             if (ok != net_ok) logf_(ok ? "network: default route for Android set (table 999)" : "network: eth0 not ready");

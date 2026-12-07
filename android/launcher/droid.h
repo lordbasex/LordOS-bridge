@@ -38,6 +38,7 @@ typedef struct {
     char test_display[200];     /* test only: bind this Wayland socket (owned by the person) instead of lord-server's */
     int multiwin;               /* persist.waydroid.multi_windows */
     int net;                    /* pasta networking */
+    int native_route;           /* the image routes by itself (lordos-android): no supervisor route fixup */
     int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
     int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
     unsigned long mem_max_mb;   /* service MemoryMax */
