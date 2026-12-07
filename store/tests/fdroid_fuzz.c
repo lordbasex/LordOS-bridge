@@ -26,7 +26,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     static FdLine l;
     if (!n) return 0;
     uint8_t fp[32];
-    hex_decode("aabdbb3718df982ed5a98e1b30fa1d483d77f2197862c23321fff36946b5ddf8", fp, 32);
+    hex_decode("3dfe2b84be9b0fbfe9a8dce65e898856c25aac504774df37fe1f6702c2bd7cf1", fp, 32);   /* store/tests/fixtures/fingerprint.txt */
     char why[256], cf[65];
     uint8_t *j;
     size_t jl;

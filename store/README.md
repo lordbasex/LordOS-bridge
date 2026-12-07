@@ -63,7 +63,9 @@ Every answer is one JSON object: `{"ok":true,…}` or `{"ok":false,"error":"<cod
 5. index-v2.json is fetched with that size as its cap, checked against that SHA-256, then read by the helper into
    lines; lordos-bridge-store checks every line again (`fdline_parse`) and needs the final `E` line naming the key.
 6. Icons, screenshots and APKs: only paths the checked catalog names, fetched with the catalog's size as a cap, kept
-   only when their SHA-256 matches.
+   only when their SHA-256 matches. An APK the index says is over 2 GiB is listed as "too-big" and never fetched.
+7. Waydroid backend: an install counts only when Android then reports the requested versionCode (`waydroid shell --
+   dumpsys package`); a refused upgrade or downgrade, or no way to ask, is a failure and nothing is recorded.
 
 Measured on 2026-12-06 (this PC): F-Droid's index (76.5 MB, 5094 apps) verified and read in 1.6 s; a full refresh of
 F-Droid + IzzyOnDroid (91 MB downloaded) 17 s; a search over both 0.1 s. Fuzz: 4.5 million mutated inputs in 300 s,

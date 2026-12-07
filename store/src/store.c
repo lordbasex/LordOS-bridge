@@ -33,7 +33,7 @@
 #define ANDROID_SDK_DEFAULT 33          /* Waydroid's LineageOS 20 is Android 13 */
 #define REPOS_MAX 16
 #define ASSET_MAX (8L << 20)
-#define APK_MAX (2LL << 30)
+#define APK_MAX (2LL << 30)               /* an APK bigger than this is listed as "too-big" and never fetched */
 
 /* ---- options ---- */
 
@@ -546,9 +546,10 @@ static int has_abi(const char *abis, const char *a) {
     return strstr(probe, item) != NULL;
 }
 
-/* "native", "translation" (runs with the chosen ARM translation profile), "needs-translation" (would run with one),
+/* "too-big" (an APK over APK_MAX), "native", "translation" (runs with the chosen ARM translation profile), "needs-translation" (would run with one),
  * "wont-run" (no ABI this computer can run), "too-new" (needs a newer Android than the container's) */
 static const char *compat(const Ver *v) {
+    if (v->size > APK_MAX) return "too-big";          /* never offered, never downloaded */
     if (v->minsdk > O.sdk) return "too-new";
     const char *a = v->abis;
     if (!a[0]) return "native";                       /* no native code: Java/Kotlin only */
@@ -707,6 +708,7 @@ static const Ver *pick_version(const App *a) {
 /* the verified APK in the cache */
 static void apk_get(const App *a, const Ver *v, char *dest, size_t n) {
     char dir[PATH_MAX], why[400];
+    if (v->size <= 0 || v->size > APK_MAX) fail("too-big", "%s %s is %lld bytes, over the %lld-byte cap", a->pkg, v->name, v->size, APK_MAX);
     snprintf(dir, sizeof dir, "%s/apk", O.root);
     mkdirs(dir);
     snprintf(dest, n, "%s/%s.apk", dir, v->sha);

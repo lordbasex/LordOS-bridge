@@ -30,6 +30,7 @@ t('compat and actions', () => {
   assert.deepEqual(M.actionOf(arm, null, null, true), { id: 'unavailable', key: 'android.compat.needsTranslation' });
   assert.equal(M.actionOf({ ...arm, compat: 'translation' }, null, null, true).id, 'install');
   assert.equal(M.compatOf('???').tone, 'bad');
+  assert.deepEqual(M.actionOf({ id: 'a.d', compat: 'too-big', versionCode: 1 }, null, null, true), { id: 'unavailable', key: 'android.compat.tooBig' });
   assert.equal(M.actionOf({ ...arm, compat: 'too-new' }, { versionCode: 0 }, null, true).id, 'open');
 });
 

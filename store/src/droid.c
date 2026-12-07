@@ -158,24 +158,59 @@ static int wd_list(const DroidCtx *c, void (*each)(void *, const char *, long lo
     return n;
 }
 
-typedef struct { const char *want; int seen; } Seen;
-static void seen_cb(void *ud, const char *pkg, long long code) { (void)code; Seen *s = ud; if (!strcmp(s->want, pkg)) s->seen = 1; }
+
+/* The versionCode Android has for pkg, from `waydroid shell -- dumpsys package <pkg>`: the first "versionCode=N" in
+ * its "Packages:" section. → 0 and *code, 1 when Android doesn't have the package, -1 when it can't be asked (with
+ * why). waydroid shell needs root on stock Waydroid; without it nothing can be confirmed and the install is refused. */
+static int wd_version(const char *pkg, long long *code, char *why, size_t why_n) {
+    char *out = malloc(1 << 20);
+    if (!out) WHY("out of memory");
+    char *argv[] = { "waydroid", "shell", "--", "dumpsys", "package", (char *)pkg, NULL };
+    int r = run(argv, out, 1 << 20, 60);
+    if (r != 0) {
+        last_line(out, why, why_n);
+        free(out);
+        if (!why[0]) WHY("waydroid shell failed (%d)", r);
+        return -1;
+    }
+    const char *sec = strstr(out, "\nPackages:\n");
+    if (!sec && !strncmp(out, "Packages:\n", 10)) sec = out;
+    if (!sec) { free(out); return 1; }
+    char want[300];
+    snprintf(want, sizeof want, "Package [%s]", pkg);
+    const char *p = strstr(sec, want);
+    const char *v = p ? strstr(p, "versionCode=") : NULL;
+    if (!v) { free(out); return 1; }
+    v += 12;
+    long long x = 0;
+    int digits = 0;
+    while (*v >= '0' && *v <= '9' && digits < 11) { x = x * 10 + (*v - '0'); v++; digits++; }
+    free(out);
+    if (!digits || x > 0x7fffffffLL) WHY("dumpsys package gave no versionCode for %s", pkg);
+    *code = x;
+    return 0;
+}
 
 static int wd_install(const DroidCtx *c, const char *apk, const char *pkg, long long code, const char *sha, char *why, size_t why_n) {
-    (void)code; (void)sha;
+    (void)c; (void)sha;
     char out[8192];
     char *argv[] = { "waydroid", "app", "install", (char *)apk, NULL };
     int r = run(argv, out, sizeof out, 300);
     if (r != 0) { last_line(out, why, why_n); if (!why[0]) WHY("waydroid app install failed (%d)", r); return -1; }
-    /* waydroid can exit 0 when Android refused the package: check that it is there now */
-    Seen s = { pkg, 0 };
-    char w2[200];
-    for (int i = 0; i < 6 && !s.seen; i++) {
-        if (wd_list(c, seen_cb, &s, w2, sizeof w2) < 0) break;
+    /* Waydroid exits 0 even when Android refused the APK (an older version already there, a downgrade, another
+     * signer): success only when Android now has exactly the versionCode asked for. Fail closed when it can't say. */
+    long long got = -1;
+    int v = 1;
+    char w2[300] = "";
+    for (int i = 0; i < 6; i++) {
+        v = wd_version(pkg, &got, w2, sizeof w2);
+        if (v < 0 || (v == 0 && got == code)) break;
         struct timespec ts = { 0, 500 * 1000 * 1000 };
-        if (!s.seen) nanosleep(&ts, NULL);
+        nanosleep(&ts, NULL);
     }
-    if (!s.seen) WHY("waydroid accepted the APK but %s isn't in Android's app list", pkg);
+    if (v < 0) WHY("installed version can't be confirmed (%s); not recorded", w2);
+    if (v == 1) WHY("Android refused the APK: %s isn't installed", pkg);
+    if (got != code) WHY("Android refused the APK: %s is at versionCode %lld, not %lld", pkg, got, code);
     return 0;
 }
 

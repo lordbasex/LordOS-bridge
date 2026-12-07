@@ -69,6 +69,7 @@ today (`server/src/fpakas.c`, `lord-appstream`, `ui/js_flatpak.c`, `sdk/flathub.
 | `android.compat.needsTranslation` | Needs ARM translation (Settings → Android) | Necesita traducción ARM (Configuración → Android) | Precisa de tradução ARM (Configurações → Android) |
 | `android.compat.wontRun` | Won't run on this computer | No funciona en esta computadora | Não funciona neste computador |
 | `android.compat.tooNew` | Needs a newer Android | Necesita un Android más nuevo | Precisa de um Android mais novo |
+| `android.compat.tooBig` | Too big to download (over 2 GB) | Demasiado grande para descargar (más de 2 GB) | Grande demais para baixar (mais de 2 GB) |
 | `android.action.turnOn` | Turn on Android apps | Activar apps de Android | Ativar apps Android |
 | `android.action.install` | Install | Instalar | Instalar |
 | `android.action.update` | Update | Actualizar | Atualizar |
@@ -134,15 +135,19 @@ Category names come translated from the index itself (F-Droid's `repo.categories
 4. **Network (X11)**: `lord-fetch` gains `FQ_FDROID {"repo":i,"what":"entry|index|file","path":…,"max":N}` + a
    socket from the new connector **`lordos-net-android`** (its own scope and firewall row "Android store"). The host
    is the configured repository's host only (no redirect to another host; F-Droid mirrors listed in the index are
-   **not** followed in the MVP). Caps: entry.jar 1 MiB, index-v2 512 MiB, icon/screenshot 8 MiB, APK 2 GiB.
+   **not** followed in the MVP). Caps: entry.jar 1 MiB, index-v2 512 MiB, icon/screenshot 8 MiB, APK 2 GiB (a signed index naming a bigger APK gets it
+   listed as "too-big": never offered, never fetched).
    The answer is a sealed memfd; lord-server checks size + SHA-256 before anything reads it (`FR_THEMES` precedent).
 5. **Install (X7)**: `lord.android.install(repo, pkg, versionCode)` — lord-server finds that version in its catalog,
    refuses it unless its compat is native/translation and its minSdk fits the image, downloads it (above), checks
    size + SHA-256, then hands it to Android:
    - **MVP backend `waydroid`** (stock Waydroid, what the lead is wiring): lord-server runs
      `/usr/bin/waydroid app install <path in lord-server's own cache>` with a fixed argv, no shell, a clean
-     environment, then confirms with `waydroid app list` (Waydroid exits 0 even when Android refuses an APK; the
-     prototype checks for the package name afterwards). `remove` = `waydroid app remove <package>` (package by
+     environment. Waydroid exits 0 even when Android refuses an APK (an older version already installed stays, a
+     downgrade or another signer is refused silently), so success means `waydroid shell -- dumpsys package <pkg>`
+     now shows exactly the requested versionCode; anything else is a failure and nothing is recorded. `waydroid
+     shell` needs root on stock Waydroid, so lord-server (not the person) must run that query, or the install
+     can't be confirmed and is refused (fail closed); lord-droidd answers this from PackageManager directly. `remove` = `waydroid app remove <package>` (package by
      grammar). **This is a new "lord-server runs a program" exception**, of the same closed-list kind as the
      Flatpak E1 commands, and needs its own approval.
    - **Product backend `lord-droid`**: lord-server sends `{"op":"install","package":…,"versionCode":…,"sha256":…}` + the

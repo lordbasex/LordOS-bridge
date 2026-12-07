@@ -77,6 +77,11 @@ index = {
             "screenshots": {"phone": {"en-US": [fake("/a/../b.png"), fake("/ok/shot#1.png"), fake("/ok/shot.png")]}},
         }, ("x", {"added": 1, "file": fake("/org.example.spoof_1.apk"), "manifest": {"versionCode": 1, "versionName": "1",
                "nativecode": ["arm64-v8a", "weird-abi"]}})),
+        # a signed index may name a huge APK: listed as too-big, never fetched
+        "org.example.huge": pkg({
+            "added": 1700000000000, "lastUpdated": 1789000000000, "license": "MIT", "categories": ["Games"],
+            "name": {"en-US": "Huge"}, "summary": {"en-US": "Its APK is 3 GiB"},
+        }, ("h", {"added": 1, "file": fake("/org.example.huge_1.apk", 3 << 30), "manifest": {"versionCode": 1, "versionName": "1"}})),
         "bad..name": pkg({"name": {"en-US": "bad"}}, ver(1, "1", "/org.example.toonew_1.apk")),
         "org.example.noversions": pkg({"name": {"en-US": "none"}}),
     },
