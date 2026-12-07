@@ -12,3 +12,5 @@
 *.zip
 *.apk
 /prototype/captures/
+# store/tests fixtures: APK stand-ins and the generated test repository are recorded on purpose
+!store/tests/fixtures/**/*.apk

@@ -1,0 +1,20 @@
+#!/bin/sh
+# A stand-in for `waydroid app …` in store/tests (the test build of lordos-bridge-store runs it instead of
+# /usr/bin/waydroid). Android "accepts" the package named in $HOME/fake-next-package; without it, it exits 0 and
+# installs nothing, like Waydroid does when Android refuses an APK.
+db="$HOME/fake-waydroid.list"
+case "$1 $2" in
+"app install")
+    [ -f "$3" ] || { echo "Error: file not found" >&2; exit 1; }
+    pkg=$(cat "$HOME/fake-next-package" 2>/dev/null)
+    [ -n "$pkg" ] && echo "$pkg" >> "$db"
+    exit 0 ;;
+"app list")
+    [ -f "$db" ] && while read -r p; do printf 'Name: %s\npackageName: %s\ncategories:\n\tandroid.intent.category.LAUNCHER\n\n' "$p" "$p"; done < "$db"
+    exit 0 ;;
+"app remove")
+    grep -qx "$3" "$db" 2>/dev/null || { echo "Error: not installed" >&2; exit 1; }
+    grep -vx "$3" "$db" > "$db.t"; mv "$db.t" "$db"
+    exit 0 ;;
+esac
+exit 1
