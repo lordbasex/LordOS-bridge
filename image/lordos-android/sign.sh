@@ -18,10 +18,12 @@
 # - Images are rebuilt by the trusted tools inside a bubblewrap sandbox that cannot see the keys, the trusted
 #   hashes or the passphrase, then extracted and compared file by file with the verified tree.
 # - Results go only into a new directory owned by the signing user ($OUTROOT/<name>), never into the dist dir.
-# - No sandboxed step can write anything this shell later runs or trusts: the otatools are extracted outside the
-#   work dir and bound read-only into every sandbox (signing/sandbox.sh), this shell's PATH stays /usr/bin:/bin,
-#   and the verified signed target-files and its extracted tree live in a directory no no-key sandbox can write;
-#   that verified copy is the one installed and compared against.
+# - No sandboxed step can write anything this shell later runs, trusts or writes through (signing/sandbox.sh): the
+#   otatools are extracted outside every writable place and bound read-only; this shell's PATH stays /usr/bin:/bin;
+#   each no-key step gets its own fresh scratch dir; the shell reads a step's output only as a regular file (never
+#   a link) and writes only into paths that don't exist yet; our certificate digests, the verified signed copy and
+#   its extracted tree live in directories no no-key sandbox can write; that verified copy is the one installed and
+#   compared against.
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin
@@ -45,14 +47,21 @@ private_dir "$KEYS"; private_dir "$TRUST"; private_dir "$OUTROOT"
 [ "$(stat -c %U "$TRUST/otatools-$BASE.sha256")" = "$me" ] || die "trusted hash file not owned by $me"
 case $(cd "$(dirname "$OTATOOLS")" && pwd -P)/ in "$(cd "$DIR" && pwd -P)"/*) die "otatools must not come from the build dist dir" ;; esac
 
-# Work dir in the signing user's own home (images are GBs, too big for tmpfs); passphrase file in tmpfs. The
-# otatools (TOOLS), the verified copy (REF) and the public keys (PUB) sit next to WORK, never inside it.
+# Directories in the signing user's own home (images are GBs, too big for tmpfs); passphrase file in tmpfs.
+#   WORK     the input copies and the signing step's output (the only sandbox that writes it holds the keys)
+#   TOOLDIR  the otatools (read-only in every sandbox)
+#   REF      the verified signed copy and its tree (read-only at most in no-key sandboxes)
+#   SAFE     our certificate digests and what the shell unpacks to compare (never bound into any sandbox)
+#   IMG      the rebuilt images, extracted by the shell (read-only in the sandboxes that inspect them)
+#   SCR      one fresh scratch dir per no-key step (new_scratch)
 WORK=$(mktemp -d "$SIGNHOME/work.XXXXXX")
 TOOLDIR=$(mktemp -d "$SIGNHOME/tools.XXXXXX")
 REF=$(mktemp -d "$SIGNHOME/ref.XXXXXX")
-PUB=$(mktemp -d "$SIGNHOME/pub.XXXXXX")
+SAFE=$(mktemp -d "$SIGNHOME/safe.XXXXXX")
+IMG=$(mktemp -d "$SIGNHOME/img.XXXXXX")
+SCR=$(mktemp -d "$SIGNHOME/scr.XXXXXX")
 PWDIR=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
-trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$PUB" "$PWDIR"' EXIT
+trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$SAFE" "$IMG" "$SCR" "$PWDIR"' EXIT
 TOOLS=$TOOLDIR/otatools
 # shellcheck source=signing/sandbox.sh
 . "$HERE/signing/sandbox.sh"
@@ -72,24 +81,8 @@ echo "input unsigned target-files sha256 $UNSIGNED_SHA (content is checked after
 python3 -I "$HERE/signing/sanitize_target_files.py" "$HERE/signing/misc_info.allow" "$WORK/unsigned.zip" "$WORK/clean.zip"
 rm -f "$WORK/unsigned.zip"
 
-# Extract zips without creating symlinks or leaving the target directory (entries become regular files).
-extract() {
-    python3 -I - "$1" "$2" <<'PY'
-import os, shutil, sys, zipfile
-src, dest = sys.argv[1], os.path.realpath(sys.argv[2])
-os.makedirs(dest, exist_ok=True)
-with zipfile.ZipFile(src) as z:
-    for i in z.infolist():
-        p = os.path.realpath(os.path.join(dest, i.filename))
-        if not (p == dest or p.startswith(dest + os.sep)):
-            sys.exit("unsafe path in zip: " + i.filename)
-        if i.is_dir():
-            os.makedirs(p, exist_ok=True); continue
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with z.open(i) as r, open(p, "xb") as w:
-            shutil.copyfileobj(r, w, 1 << 20)
-PY
-}
+# Extract zips without creating links, following one, or leaving the target directory (signing/extract_zip.py).
+extract() { python3 -I "$HERE/signing/extract_zip.py" "$1" "$2"; }
 
 # 1. Every key we need must exist: the APK keys and one container + payload key per APEX in the build.
 missing=()
@@ -129,11 +122,13 @@ signing_sandbox "$KEYS" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clea
 rm -f "$PWDIR/pw"
 # The verified copy: moved out of WORK before any no-key sandbox runs; checked, extracted and finally installed
 # from REF, which those sandboxes see read-only at most.
-mv -- "$WORK/signed.zip" "$REF/signed.zip"
+take_file "$WORK/signed.zip" || die "no signed target-files"
+put_file "$WORK/signed.zip" "$REF/signed.zip"
+rm -f "$WORK/signed.zip"
 SIGNED_SHA=$(sha256sum "$REF/signed.zip" | cut -d' ' -f1)
 
 # 3. Verify the signed copy: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed).
-ours=$WORK/ours
+ours=$SAFE/ours                       # never bound into a sandbox
 for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
     openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
 done > "$ours"
@@ -143,7 +138,7 @@ extract "$REF/signed.zip" "$TF"
 bad=0 count=0
 while IFS= read -r -d '' f; do
     count=$((count + 1))
-    digest=$(sandboxed --ro "$TF" apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+    digest=$(sandboxed "$(new_scratch)" --ro "$TF" apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
     if [ -z "$digest" ] || ! grep -qx "$digest" "$ours"; then
         echo "NOT OURS: ${f#"$TF"/} (${digest:-unsigned})" >&2; bad=1
     fi
@@ -153,16 +148,18 @@ for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
     f=$(find "$TF" -type f -name "$a" -print -quit)
     [ -n "$f" ] || continue          # listed but not installed in this image
-    if [ "${a##*.}" = capex ]; then unzip -p "$f" original_apex > "$PUB/a.apex"; f=$PUB/a.apex; fi
-    rm -f "$PUB/want"
-    pubkey_sandbox "$KEYS/apex/$n.pem" "$PUB" want    # avbtool sees that one key and writes only into PUB
-    unzip -p "$f" apex_pubkey > "$PUB/have"
-    cmp -s "$PUB/want" "$PUB/have" || { echo "APEX payload key not ours: $a" >&2; bad=1; }
+    rm -f "$SAFE/a.apex" "$SAFE/have"
+    if [ "${a##*.}" = capex ]; then unzip -p "$f" original_apex > "$SAFE/a.apex"; f=$SAFE/a.apex; fi
+    s=$(new_scratch)
+    pubkey_sandbox "$KEYS/apex/$n.pem" "$s"           # avbtool sees that one key and writes only into $s
+    take_file "$s/pubkey" || die "avbtool gave no public key for $a"
+    unzip -p "$f" apex_pubkey > "$SAFE/have"
+    cmp -s "$s/pubkey" "$SAFE/have" || { echo "APEX payload key not ours: $a" >&2; bad=1; }
 done
 grep -qx 'ro.build.tags=release-keys' "$TF/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
 if grep -qs 'test-keys' "$TF/SYSTEM/build.prop" "$TF/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
-extract "$TF/SYSTEM/etc/security/otacerts.zip" "$PUB/ota"
-for c in "$PUB"/ota/*; do
+extract "$TF/SYSTEM/etc/security/otacerts.zip" "$SAFE/ota"
+for c in "$SAFE"/ota/*; do
     d=$(openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1)
     grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c##*/}" >&2; bad=1; }
 done
@@ -170,28 +167,32 @@ done
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
 
 # 4. Images only from the verified copy, rebuilt by the trusted tools in the sandbox (no keys, no passphrase).
-# add_img_to_target_files -a rewrites the zip it is given: it gets a copy in WORK, never the verified one.
-cp -- "$REF/signed.zip" "$WORK/signed.zip"
-sandboxed add_img_to_target_files -a "$WORK/signed.zip"
-sandboxed img_from_target_files "$WORK/signed.zip" "$WORK/img.zip"
-extract "$WORK/img.zip" "$WORK/img"
+# add_img_to_target_files -a rewrites the zip it is given: it gets a copy in its own scratch dir, never the
+# verified one; img_from_target_files runs in that same dir. Only img.zip is taken from there.
+s=$(new_scratch)
+put_file "$REF/signed.zip" "$s/signed.zip"
+sandboxed "$s" add_img_to_target_files -a "$s/signed.zip"
+sandboxed "$s" img_from_target_files "$s/signed.zip" "$s/img.zip"
+take_file "$s/img.zip" || die "no img.zip"
+extract "$s/img.zip" "$IMG/x"
 for i in system vendor; do
-    [ -f "$WORK/img/$i.img" ] || die "no $i.img"
+    take_file "$IMG/x/$i.img" || die "no $i.img"
     # No AVB on the signing side yet (misc_info refuses avb_enable): an image with an AVB footer is not ours.
-    if sandboxed avbtool info_image --image "$WORK/img/$i.img" >/dev/null 2>&1; then die "$i.img carries an AVB footer"; fi
-    mkdir -p "$WORK/check-$i"
-    magic=$(od -An -tx1 -j1080 -N2 "$WORK/img/$i.img" | tr -d ' ')
+    if sandboxed "$(new_scratch)" --ro "$IMG" avbtool info_image --image "$IMG/x/$i.img" >/dev/null 2>&1; then die "$i.img carries an AVB footer"; fi
+    magic=$(od -An -tx1 -j1080 -N2 "$IMG/x/$i.img" | tr -d ' ')
     [ "$magic" = 53ef ] || die "$i.img is not ext4 (erofs check not written yet; fail closed)"
-    sandboxed debugfs -R "rdump / $WORK/check-$i" "$WORK/img/$i.img" 2>&1 | grep -v 'changing ownership' || true
+    s=$(new_scratch)
+    sandboxed "$s" --ro "$IMG" debugfs -R "rdump / $s/check" "$IMG/x/$i.img" 2>&1 | grep -v 'changing ownership' || true
+    [ -d "$s/check" ] && [ ! -L "$s/check" ] || die "debugfs gave no tree for $i.img"
     tree=$TF/${i^^}
-    python3 -I "$HERE/signing/compare_image_tree.py" "$WORK/check-$i" "$tree" || die "$i.img does not match the verified tree"
+    python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" "$tree" || die "$i.img does not match the verified tree"
 done
 OUT=$OUTROOT/$BASE-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 -- "$OUT"            # fails if it exists: never write into something we did not just create
-install -m 0644 -T "$WORK/img/system.img" "$OUT/lordos-android-system.img"
-install -m 0644 -T "$WORK/img/vendor.img" "$OUT/lordos-android-vendor.img"
+put_file "$IMG/x/system.img" "$OUT/lordos-android-system.img" 0644
+put_file "$IMG/x/vendor.img" "$OUT/lordos-android-vendor.img" 0644
 [ "$(sha256sum "$REF/signed.zip" | cut -d' ' -f1)" = "$SIGNED_SHA" ] || die "the verified target-files changed"
-install -m 0600 -T "$REF/signed.zip" "$OUT/signed-target_files.zip"
+put_file "$REF/signed.zip" "$OUT/signed-target_files.zip" 0600
 printf 'unsigned-target_files %s\notatools %s\n' "$UNSIGNED_SHA" "$have" > "$OUT/INPUTS"
 (cd "$OUT" && sha256sum lordos-android-*.img > SHA256SUMS && cat SHA256SUMS)
 echo "signed images in $OUT"

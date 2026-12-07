@@ -212,22 +212,26 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (22 cases: a malicious `misc_info`, a
-    planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, and the sandboxes:
-    a step that tries to write into `otatools/bin`, hidden keys, read-only paths, the public-key sandbox, no
-    otatools call outside a sandbox).
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (31 cases: a malicious `misc_info`, a
+    planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
+    step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
+    dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
+    extractor (link destinations and sources refused)).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
     `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
-    with no keys, no trusted hashes and no passphrase; their only writable place is the work dir. `avbtool
-    extract_public_key` runs in its own sandbox with only that APEX payload key (read-only) and an output
-    directory outside the work dir. The password file is deleted as soon as signing ends.
-  - **Nothing a sandbox can write is run or trusted afterwards** (`signing/sandbox.sh`). The trusted otatools are
-    extracted outside the work dir and bound read-only into every sandbox; the signing shell's own `PATH` stays
-    `/usr/bin:/bin` and the otatools are on `PATH` only inside the sandboxes. The signed target-files is moved out
-    of the work dir before any no-key step runs; the signature checks, the reference tree for the image
-    comparison and the signed target-files that is installed all come from that copy, which those steps see
-    read-only at most (`add_img_to_target_files -a`, which rewrites its zip, gets a copy).
+    with no keys, no trusted hashes and no passphrase; each gets its own fresh scratch dir as its only writable
+    place. `avbtool extract_public_key` runs in its own sandbox with only that APEX payload key (read-only) and a
+    fresh scratch dir. The password file is deleted as soon as signing ends.
+  - **Nothing a sandbox can write is run, trusted or written through afterwards** (`signing/sandbox.sh`). The
+    trusted otatools are extracted outside every writable place and bound read-only into every sandbox; the
+    signing shell's own `PATH` stays `/usr/bin:/bin` and the otatools are on `PATH` only inside the sandboxes.
+    The shell takes a step's output only as a regular file (never a link), writes only into paths that don't
+    exist yet, and extracts zips with `signing/extract_zip.py` (no links created or followed, a link destination
+    refused). The signed target-files is moved out of the signing step's dir before any no-key step runs; the
+    signature checks, the reference tree for the image comparison and the signed target-files that is installed
+    all come from that copy, which those steps see read-only at most (`add_img_to_target_files -a`, which rewrites
+    its zip, gets a copy in its scratch dir). Our certificate digests live in a directory no sandbox sees.
   - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
     images are rebuilt from the verified signed copy. Each `system.img`/`vendor.img` must be ext4 (an erofs check
     is not written yet, so erofs fails closed) and must carry no AVB footer (no AVB is configured). It is then
