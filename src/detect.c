@@ -161,3 +161,51 @@ const char *lb_engine_for(const LbReport *r, LbArch host) {
     default: return "none";
     }
 }
+
+/* the length of one well-formed UTF-8 sequence at p (1..4), or 0 when it is invalid, overlong or a surrogate */
+static size_t utf8_len(const unsigned char *p, uint32_t *cp) {
+    unsigned char c = p[0];
+    size_t n;
+    uint32_t v, min;
+    if (c < 0x80) { *cp = c; return 1; }
+    if (c >= 0xc2 && c <= 0xdf) { n = 2; v = c & 0x1f; min = 0x80; }
+    else if (c >= 0xe0 && c <= 0xef) { n = 3; v = c & 0x0f; min = 0x800; }
+    else if (c >= 0xf0 && c <= 0xf4) { n = 4; v = c & 0x07; min = 0x10000; }
+    else return 0;
+    for (size_t i = 1; i < n; i++) {
+        if ((p[i] & 0xc0) != 0x80) return 0;           /* also stops at the NUL */
+        v = (v << 6) | (p[i] & 0x3f);
+    }
+    if (v < min || v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff)) return 0;
+    *cp = v;
+    return n;
+}
+
+static int cp_unsafe(uint32_t cp) {
+    return cp < 0x20 || cp == 0x7f || cp == '\\' || (cp >= 0x80 && cp <= 0x9f) ||
+           (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0x200e || cp == 0x200f ||
+           cp == 0x061c || cp == 0x2028 || cp == 0x2029;
+}
+
+char *lb_safe_name(const char *in, char *out, size_t cap) {
+    static const char hex[] = "0123456789abcdef";
+    if (!out || !cap) return out;
+    size_t o = 0;
+    const unsigned char *p = (const unsigned char *)(in ? in : "");
+    while (*p) {
+        uint32_t cp = 0;
+        size_t n = utf8_len(p, &cp);
+        size_t need = (!n || cp_unsafe(cp)) ? 4 * (n ? n : 1) : n;
+        if (o + need + 4 > cap) {                           /* room for "..." and the NUL */
+            if (cap >= 4) { size_t k = o < cap - 4 ? o : cap - 4; memcpy(out + k, "...", 3); o = k + 3; }
+            break;
+        }
+        if (n && !cp_unsafe(cp)) { memcpy(out + o, p, n); o += n; p += n; continue; }
+        for (size_t i = 0; i < (n ? n : 1); i++) {
+            out[o++] = '\\'; out[o++] = 'x'; out[o++] = hex[p[i] >> 4]; out[o++] = hex[p[i] & 15];
+        }
+        p += n ? n : 1;
+    }
+    out[o < cap ? o : cap - 1] = 0;
+    return out;
+}

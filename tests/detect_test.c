@@ -86,6 +86,25 @@ int main(void) {
     CHECK("names", lb_name_ok("10.0") && lb_name_ok("GE-Proton10-4") && !lb_name_ok("..") && !lb_name_ok("a/b") && !lb_name_ok("-rf") && !lb_name_ok(""));
     CHECK("engines", lb_engine_ok("wine") && lb_engine_ok("proton") && lb_engine_ok("android") && !lb_engine_ok("darwin"));
     CHECK("versions", lb_version_cmp("9.0", "10.0") < 0 && lb_version_cmp("GE-Proton9-27", "GE-Proton10-4") < 0 && lb_version_cmp("10.0", "10.0") == 0);
+    /* file names shown in text mode: nothing a terminal would act on gets through (F5) */
+    {
+        char o[64];
+        CHECK("safe plain", !strcmp(lb_safe_name("setup.exe", o, sizeof o), "setup.exe"));
+        CHECK("safe utf8 kept", !strcmp(lb_safe_name("caf\xc3\xa9 \xe6\x97\xa5.exe", o, sizeof o), "caf\xc3\xa9 \xe6\x97\xa5.exe"));
+        CHECK("safe newline+csi", !strcmp(lb_safe_name("a\n\x1b[1A\x1b[2Kb", o, sizeof o), "a\\x0a\\x1b[1A\\x1b[2Kb"));
+        CHECK("safe osc52 bel", !strcmp(lb_safe_name("\x1b]52;c;eA==\x07", o, sizeof o), "\\x1b]52;c;eA==\\x07"));
+        CHECK("safe del+backslash", !strcmp(lb_safe_name("x\x7f\\y", o, sizeof o), "x\\x7f\\x5cy"));
+        CHECK("safe c1 csi", !strcmp(lb_safe_name("a\xc2\x9b" "2J", o, sizeof o), "a\\xc2\\x9b" "2J"));
+        CHECK("safe invalid utf8", !strcmp(lb_safe_name("a\xff\xc3(", o, sizeof o), "a\\xff\\xc3("));
+        CHECK("safe overlong", !strcmp(lb_safe_name("\xc0\xaf", o, sizeof o), "\\xc0\\xaf"));
+        CHECK("safe bidi override", !strcmp(lb_safe_name("x\xe2\x80\xae" "exe.txt", o, sizeof o), "x\\xe2\\x80\\xaeexe.txt"));
+        char t[12];
+        lb_safe_name("\x1b\x1b\x1b\x1b\x1b", t, sizeof t);
+        CHECK("safe truncated", !strcmp(t, "\\x1b\\x1b...") && strlen(t) < sizeof t);
+        char u[3];
+        CHECK("safe tiny buffer", lb_safe_name("abc", u, sizeof u)[0] == 0);
+        CHECK("safe null in", !strcmp(lb_safe_name(NULL, o, sizeof o), ""));
+    }
     printf(fails ? "detect-test: %d FAILED\n" : "detect-test: %d ok\n", fails ? fails : oks);
     return fails ? 1 : 0;
 }

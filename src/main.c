@@ -34,13 +34,14 @@ static int cmd_detect(int argc, char **argv) {
     for (int i = 0; i < argc; i++) if (!strcmp(argv[i], "--json")) json = 1;
     if (json) printf("[");
     int first = 1;
+    static char safe[4 * 4096 + 8];                      /* the name as shown in text mode and on stderr (lb_safe_name) */
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--json")) continue;
         int fd = open(argv[i], O_RDONLY | O_CLOEXEC | O_NOCTTY);
         LbReport r;
         if (fd < 0 || lb_detect(fd, &r)) {
             if (fd >= 0) close(fd);
-            fprintf(stderr, "lordos-bridge: %s: can't read it\n", argv[i]);
+            fprintf(stderr, "lordos-bridge: %s: can't read it\n", lb_safe_name(argv[i], safe, sizeof safe));
             rc = 1;
             continue;
         }
@@ -52,7 +53,7 @@ static int cmd_detect(int argc, char **argv) {
             printf(",\"format\":\"%s\",\"arch\":\"%s\",\"engine\":\"%s\",\"gui\":%d,\"dll\":%d,\"dotnet\":%d,\"note\":", lb_format_name(r.format), lb_arch_name(r.arch), eng, r.gui, r.dll, r.dotnet);
             json_str(r.note);
             printf("}");
-        } else printf("%s: %s → %s\n", argv[i], r.note, eng);
+        } else printf("%s: %s → %s\n", lb_safe_name(argv[i], safe, sizeof safe), r.note, eng);
         first = 0;
     }
     if (json) printf("]\n");
