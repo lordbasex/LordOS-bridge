@@ -17,6 +17,7 @@
 #include "droid.h"
 #include "jsonw.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -101,8 +102,61 @@ static int address_ok(const char *s) {
     return 1;
 }
 
+/* A repo's state lives in repos/<id>/<pinned fingerprint>/ (entry.jar, index-v2.json, state, catalog-<lang>.lines):
+ * what was read under one key is never taken for the same id under another. repo-remove deletes repos/<id>/ whole. */
+static void repo_base(const char *id, char *out, size_t n) {
+    if (snprintf(out, n, "%s/repos/%s", O.root, id) >= (int)n) fail("path", "the state folder's path is too long");
+}
 static void repo_dir(const Repo *r, char *out, size_t n) {
-    if (snprintf(out, n, "%s/repos/%s", O.root, r->id) >= (int)n) fail("path", "the state folder's path is too long");
+    if (snprintf(out, n, "%s/repos/%s/%s", O.root, r->id, r->fp) >= (int)n) fail("path", "the state folder's path is too long");
+}
+
+/* removes name under at and everything in it, never following a link (a link is removed, not its target).
+ * 0, or -1 when something stayed. */
+static int rm_tree_at(int at, const char *name, int depth) {
+    if (depth > 8) return -1;
+    if (!unlinkat(at, name, 0)) return 0;
+    if (errno == ENOENT) return 0;
+    if (errno != EISDIR && errno != EPERM) return -1;
+    int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    DIR *d = fdopendir(fd);
+    if (!d) { close(fd); return -1; }
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (rm_tree_at(dirfd(d), e->d_name, depth + 1)) rc = -1;
+    }
+    closedir(d);
+    if (unlinkat(at, name, AT_REMOVEDIR) && errno != ENOENT) rc = -1;
+    return rc;
+}
+/* everything kept for a repo id (every key's state); keep_fp: the one key folder to leave, or NULL for all */
+static int repo_forget(const char *id, const char *keep_fp) {
+    char base[PATH_MAX];
+    repo_base(id, base, sizeof base);
+    if (!keep_fp) {
+        char reposd[PATH_MAX];
+        snprintf(reposd, sizeof reposd, "%s/repos", O.root);
+        int rd = open(reposd, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (rd < 0) return errno == ENOENT ? 0 : -1;
+        int rc = rm_tree_at(rd, id, 0);
+        close(rd);
+        return rc;
+    }
+    int fd = open(base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    DIR *d = fdopendir(fd);
+    if (!d) { close(fd); return -1; }
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !strcmp(e->d_name, keep_fp)) continue;
+        if (rm_tree_at(dirfd(d), e->d_name, 1)) rc = -1;      /* another key's folder, or the old flat layout */
+    }
+    closedir(d);
+    return rc;
 }
 
 static void mkdirs(const char *path) {
@@ -394,6 +448,7 @@ typedef struct { int changed; long long ts; char sha[65]; long long size; } Refr
 static int refresh_repo(const Repo *r, RefreshInfo *ri, char *why, size_t why_n) {
     char dir[PATH_MAX], jnew[PATH_MAX + 16], jcur[PATH_MAX + 16], inew[PATH_MAX + 24], icur[PATH_MAX + 24];
     repo_dir(r, dir, sizeof dir);
+    repo_forget(r->id, r->fp);          /* state read under another key (or the old flat layout) goes */
     mkdirs(dir);
     snprintf(jnew, sizeof jnew, "%s/entry.jar.new", dir);
     snprintf(jcur, sizeof jcur, "%s/entry.jar", dir);
@@ -465,12 +520,40 @@ static struct { char name[129], icon[256], iconsha[65]; long long iconsize, ts, 
 
 static char *sdup(const char *s) { char *d = strdup(s); if (!d) fail("oom", "out of memory"); return d; }
 
+/* 1 when the catalog file's last line is an E line naming fp (build_catalog writes it last, after every other) */
+static int catalog_bound(const char *cp, const char *fp) {
+    int fd = open(cp, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    struct stat st;
+    char *buf = malloc(FD_LINE_MAX + 4);
+    FdLine *l = malloc(sizeof *l);
+    int ok = 0;
+    if (buf && l && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 2) {
+        off_t want = st.st_size < FD_LINE_MAX + 2 ? st.st_size : FD_LINE_MAX + 2;
+        ssize_t got = pread(fd, buf, (size_t)want, st.st_size - want);
+        if (got == want && buf[got - 1] == '\n') {
+            ssize_t b = got - 1;
+            while (b > 0 && buf[b - 1] != '\n') b--;
+            if ((b > 0 || want == st.st_size) && !fdline_parse(buf + b, (size_t)(got - 1 - b), l) && l->type == 'E' &&
+                !strcmp(l->f[0], fp))
+                ok = 1;
+        }
+    }
+    free(buf);
+    free(l);
+    close(fd);
+    return ok;
+}
+
 static void load_repo(int ri) {
     Repo *r = &R[ri];
     char dir[PATH_MAX], cp[PATH_MAX + 32], why[300];
     repo_dir(r, dir, sizeof dir);
     snprintf(cp, sizeof cp, "%s/catalog-%s.lines", dir, O.lang);
     if (access(cp, R_OK) && build_catalog(r, why, sizeof why)) return;   /* never fetched: the repo is just empty */
+    /* only a catalog whose final E line names the key pinned now; otherwise rebuild it from the cached, signed
+     * entry (the helper checks it against the pinned key again) or show the repo empty */
+    if (!catalog_bound(cp, r->fp) && (build_catalog(r, why, sizeof why) || !catalog_bound(cp, r->fp))) return;
     FILE *f = fopen(cp, "r");
     if (!f) return;
     FdLine *l = malloc(sizeof *l);
@@ -906,6 +989,7 @@ int main(int argc, char **argv) {
         snprintf(r.fp, sizeof r.fp, "%s", fp);
         snprintf(r.name, sizeof r.name, "%s", nargs > 3 && strlen(args[3]) <= 128 && fd_utf8_text_ok(args[3], 0) && !strchr(args[3], '\t') ? args[3] : args[0]);
         r.enabled = 1;
+        if (repo_forget(r.id, NULL)) fail("io", "can't clear what was kept for an earlier %s", r.id);
         R[nR++] = r;
         repos_save();
         printf("{\"ok\":true}\n");
@@ -925,8 +1009,12 @@ int main(int argc, char **argv) {
         Repo *r = repo_find(args[0]);
         if (!r) fail("no-repo", "no repository %s", args[0]);
         if (r->builtin) fail("builtin", "a built-in repository is turned off, not removed");
+        char gone[33];
+        snprintf(gone, sizeof gone, "%s", r->id);
         *r = R[--nR];
         repos_save();
+        /* its entry, index, anti-replay state and catalogs go too: a later repo with this id starts clean */
+        if (repo_forget(gone, NULL)) fail("io", "removed, but can't delete what was kept for %s", gone);
         printf("{\"ok\":true}\n");
         return 0;
     }

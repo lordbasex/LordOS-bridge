@@ -107,5 +107,43 @@ rm -f "$tmp/fake-noshell"
 check "waydroid: remove" "j['ok']" $W remove org.example.hello
 check "waydroid: remove again fails with waydroid's words" "not j['ok'] and 'not installed' in j['detail']" $W remove org.example.hello
 
+# a removed repo leaves nothing behind, and the same id under another key never inherits its catalog or its
+# anti-replay state; a catalog is used only when its final E line names the key pinned now
+cp "$fx/testrepo/index-v2.json" "$tmp/off/test/index-v2.json"
+cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
+st3=$tmp/state3
+S3="$bin --root $st3 --offline $tmp/off --lang es-AR --arch x86_64"
+fp2=$(printf 'a%.0s' $(seq 64))
+exists() { if [ -e "$1" ]; then echo '{"e":true}'; else echo '{"e":false}'; fi; }
+check "re-add: first key" "j['ok']" $S3 repo-add test https://test.example/repo "$fp"
+check "re-add: refresh" "j['ok']" $S3 refresh test
+check "re-add: state kept by id and key" "j['e']" exists "$st3/repos/test/$fp/state"
+check "re-add: listed" "j['total']==7" $S3 list
+check "re-add: remove" "j['ok']" $S3 repo-remove test
+check "re-add: remove deletes repos/<id>" "not j['e']" exists "$st3/repos/test"
+check "re-add: another key" "j['ok']" $S3 repo-add test https://test.example/repo "$fp2"
+check "re-add: nothing of the old key listed" "j['total']==0" $S3 list
+check "re-add: the old key's jar refused" "not j['ok'] and 'pinned' in j['repos'][0]['detail']" $S3 refresh test
+$S3 repo-remove test >/dev/null
+check "re-add: the first key again" "j['ok']" $S3 repo-add test https://test.example/repo "$fp"
+cp "$fx/jars/older.jar" "$tmp/off/test/entry.jar"
+check "re-add: no anti-replay state left from before" "j['ok']" $S3 refresh test
+cp "$fx/jars/good.jar" "$tmp/off/test/entry.jar"
+check "re-add: refresh" "j['ok']" $S3 refresh test
+# a stale catalog under the new key's folder (repos.tsv edited by hand): its E line names the old key, so it is ignored
+mkdir -p "$st3/repos/test/$fp2"
+cp "$st3/repos/test/$fp/catalog-es-AR.lines" "$st3/repos/test/$fp2/"
+sed -i "s/$fp/$fp2/" "$st3/repos.tsv"
+check "catalog bound to the pinned key" "j['total']==0" $S3 list
+check "refresh drops the other key's state" "not j['ok']" $S3 refresh test
+check "refresh drops the other key's state (gone)" "not j['e']" exists "$st3/repos/test/$fp"
+# an existing repos/<id>/ with no repos.tsv row (removed by an older version) is cleared on repo-add
+sed -i "/^test\t/d" "$st3/repos.tsv"
+mkdir -p "$st3/repos/test/old" "$tmp/outside"; : > "$st3/repos/test/state"; : > "$tmp/outside/keep"
+ln -s "$tmp/outside" "$st3/repos/test/link"
+check "re-add over leftovers" "j['ok']" $S3 repo-add test https://test.example/repo "$fp"
+check "leftovers gone" "not j['e']" exists "$st3/repos/test"
+check "a link was removed, not followed" "j['e']" exists "$tmp/outside/keep"
+
 echo "store-cli-test: $ok ok, $bad failed"
 [ "$bad" -eq 0 ]
