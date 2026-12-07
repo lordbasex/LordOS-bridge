@@ -274,12 +274,12 @@ static pid_t running_pid(uid_t u) {
     snprintf(p, sizeof p, "/proc/%d/ns/mnt", pid);
     return access(p, F_OK) ? 0 : pid;
 }
-/* does that person's unit's device filter name the host node? (1 yes or unknown, 0 no) */
+/* does that person's unit's device filter name the host node? 1 yes, 0 no, -1 couldn't tell */
 static int unit_allows(uid_t u, const char *hostp) {
     char unit[64];
     snprintf(unit, sizeof unit, "lordos-android-%u.service", (unsigned)u);
     int pf[2];
-    if (pipe2(pf, O_CLOEXEC)) return 1;
+    if (pipe2(pf, O_CLOEXEC)) return -1;
     pid_t k = fork();
     if (k == 0) {
         dup2(pf[1], 1);
@@ -295,11 +295,15 @@ static int unit_allows(uid_t u, const char *hostp) {
     close(pf[0]);
     out[n] = 0;
     int st = 0;
-    if (k < 0 || waitpid(k, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) || n == sizeof out - 1) return 1;
+    if (k < 0 || waitpid(k, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) || n == sizeof out - 1) return -1;
     return droid_allow_names(out, hostp);
 }
-/* Is that loopback, as far as anything can tell, in another person's hands? Fail closed: 1 unless shown not. */
-static int lent_elsewhere(const DroidCfg *c, dev_t rdev, const char *hostp) {
+/* Is that loopback in another person's hands? The authorities are host-side: the root-owned lease, and the other
+ * units' cgroup filters (a container can't open a device its filter doesn't allow, whatever its /dev holds).
+ * Another container's /dev is that person's to fill, so scanning it must never let them deny someone else their
+ * own camera: it is looked at only for the shared loopback (shared = 1), where an inconclusive scan counts as held;
+ * a person's own loopback is never allowed in another unit's filter, so their /dev doesn't matter for it. */
+static int lent_elsewhere(const DroidCfg *c, dev_t rdev, const char *hostp, int shared) {
     long h = lease_holder(rdev);
     if (h < 0) return 1;
     if (h > 0 && (uid_t)h != c->uid) {
@@ -315,7 +319,9 @@ static int lent_elsewhere(const DroidCfg *c, dev_t rdev, const char *hostp) {
         char *end;
         unsigned long u = strtoul(e->d_name, &end, 10);
         if (*end || !droid_uid_ok(u) || u == c->uid) continue;
-        if (unit_allows((uid_t)u, hostp)) { hit = 1; break; }
+        int a = unit_allows((uid_t)u, hostp);       /* 1 names it, 0 doesn't, -1 couldn't tell */
+        if (a == 1 || (a < 0 && shared)) { hit = 1; break; }
+        if (!shared) continue;
         pid_t p = running_pid((uid_t)u);
         if (p < 0 || (p > 0 && in_container(p, droid_map_base((uid_t)u), OP_HOLDS, rdev) != 0)) hit = 1;
     }
@@ -364,7 +370,7 @@ static int camera_locked(const DroidCfg *c, pid_t pid, int on) {
                 DROID_CAM_CARD, DROID_CAM_CARD, (unsigned)c->uid);
         return -1;
     }
-    if (lent_elsewhere(c, rdev, hostp)) {
+    if (lent_elsewhere(c, rdev, hostp, m == 1)) {
         fprintf(stderr, "lord-droid: that camera is lent to another person's Android\n");
         return -1;
     }
