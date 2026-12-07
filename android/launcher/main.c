@@ -190,7 +190,11 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(cmd, "stop")) {
         char *av[] = { "/usr/bin/systemctl", "stop", unit, NULL };
-        return run_wait(av) ? 1 : 0;
+        if (run_wait(av)) return 1;
+        int left = droid_leftover_mounts(&c, 1);   /* nothing of this person's Android stays mounted on the host */
+        if (left < 0) { fprintf(stderr, "lord-droid: could not read the host's mounts after stop\n"); return 1; }
+        if (left) { fprintf(stderr, "lord-droid: %d mount(s) left on the host after stop\n", left); return 1; }
+        return 0;
     }
     if (!strcmp(cmd, "logs")) {
         char *av[] = { "/usr/bin/journalctl", "--no-pager", "-o", "short-monotonic", "-u", unit, NULL };

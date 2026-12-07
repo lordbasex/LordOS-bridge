@@ -56,7 +56,9 @@ person's Google credentials.
   one row "Android" with Allow / Ask / Block; outgoing only, and the gateway is never mapped to the host's loopback
   (`--no-map-gw`, `--map-host-loopback none`), so Android apps can't reach services listening on the host's
   127.0.0.1; DNS reaches a loopback resolver only through one forwarded address (docs/ANDROID.md). One shared
-  folder (`~/Android`), nothing else of the home folder.
+  folder (`~/Android`), nothing else of the home folder. Every mount of the container is private (no propagation in
+  either direction; checked before Android starts, fail closed), so nothing Android mounts appears in the host's
+  mount namespace (docs/ANDROID.md §9.2).
 - **Windows programs** run as the person, in their own scope `lordos-bridge-<app>.scope` (their own firewall row), with
   Landlock limited to their prefix and the folders the person allowed.
 - Android's windows reach lord-server through a dedicated `wp_security_context` socket, so lord-server knows they are

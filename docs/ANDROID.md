@@ -231,6 +231,18 @@ How it is built (docs/ANDROID.md §7, as implemented):
 - `system.img` and `vendor.img`: loop devices (`LOOP_CONFIGURE`, read-only, autoclear) mounted with the new mount API
   (`fsopen`/`fsmount`), read-only, `nodev`, **idmapped** through the container's user namespace (`mount_setattr`), so
   the images stay byte-for-byte Waydroid's and their root-owned files are root inside, an unprivileged uid outside.
+- **Mount propagation: private both ways.** The container's mount namespace is made private (`MS_REC|MS_PRIVATE`)
+  before anything is mounted, and every bind of a host path (`/data`, `waydroid.prop`, the patched init files, the
+  Wayland and sound sockets) is made private with `mount_setattr` while still detached: `open_tree(OPEN_TREE_CLONE)`
+  of a shared host mount is a peer of it, so without this Android's own mounts under `/data` (vold binds
+  `/data/data` on `/data/user/0` every boot, and init re-shares its tree with `mount rootfs rootfs / shared rec`)
+  appeared in the host's namespace (measured on the test VM: 21 stacked binds on
+  `/var/lib/lordos/android/<uid>/data/user/0`, `shared:1`, the host `/` peer group). Before Android starts the
+  supervisor reads the container's mountinfo and refuses to go on if any mount is shared or a slave; Android's later
+  `shared` mounts are then peer groups of the container's own. Private, not slave: nothing the host mounts later is
+  meant to reach Android (a future `~/Android` → `/sdcard/LordOS` bind decides its own propagation, private by
+  default). `lord-droid stop` and the supervisor's exit check that nothing is left mounted under
+  `/var/lib/lordos/android/<uid>` or `/run/lordos-android/<uid>` (`tests/droid_mountprop_vm.sh` on the test VM).
 - `/dev` is a private tmpfs mounted from the host's namespace (so its nodes work) with only null, zero, full, random,
   urandom, tty, fuse, ptmx→pts and **new inodes** for binder, hwbinder and vndbinder (the host's own nodes stay root
   0600; no permission change on any host node). `/dev/kmsg` is a FIFO the supervisor reads into the journal.
