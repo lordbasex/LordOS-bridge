@@ -278,10 +278,11 @@ record() {
         echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
         echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
         echo "durations (min):"
-        for s in "$STATE"/*.done; do
+        # last run of each step (a build whose collect failed has no .done but did build the images)
+        for s in "$STATE"/*.last; do
             [ -f "$s" ] || continue
-            . <(sed 's/ /\n/g' "$s" | grep -E '^(start|end)=')
-            echo "  $(basename "$s" .done): $(( (end - start) / 60 ))"
+            . <(sed 's/ /\n/g' "$s" | grep -E '^(start|end|rc)=')
+            echo "  $(basename "$s" .last): $(( (end - start) / 60 )) (rc=$rc)"
         done
         echo "source tree: $(du -sh --exclude=out "$TOP" 2>/dev/null | cut -f1); out/: $(du -sh "$TOP/out" 2>/dev/null | cut -f1)"
         echo "outputs:"
