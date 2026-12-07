@@ -17,6 +17,7 @@
 #                              127.0.0.1:$VM_SSH_PORT only); a running build is narrowed so the VM fits
 #   build-host.sh vm-stop      shut the local test VM down (ACPI, then stop) and give the build its CPUs back
 #   build-host.sh vm-status    whether it runs, its limits, ssh reachability
+#   build-host.sh vm-pin-keys  pin the reference VM's ssh host keys for 127.0.0.1:$VM_SSH_PORT (vm-import does it)
 #   build-host.sh stop         thaw and stop a running step's scope (never kill build processes by name)
 #   build-host.sh status       steps done, durations, disk, running scopes, load
 #   build-host.sh clean        remove $TOP/out (CLEAN_ALL=1 also removes the source tree and the dist dir)
@@ -40,6 +41,8 @@
 #                                                    TEST_VM=local: the local test VM (vm-start), over 127.0.0.1
 #   VM_DIR [$BUILD_ROOT/vm] VM_CPUS [8] VM_MEM [16G] VM_CPUSET [6-9,16-19] VM_SSH_PORT [2222]   local test VM
 #   VM_SRC [PROXMOX_HOST] VM_SRC_ID [148]             where vm-import copies the reference VM from
+#   VM_SRC_SSH [lbr-droid]                        the reference VM itself: vm-import pins its ssh host keys (the
+#                                                    copy has the same) for 127.0.0.1:$VM_SSH_PORT
 #   While the local test VM runs, a build gets CPUSET_VM [0-5,10-15], CPU_QUOTA_VM [1200%], JOBS_VM [12],
 #   MEM_HIGH_VM [70G], MEM_MAX_VM [78G] instead (also applied live to a build that is already running).
 set -euo pipefail
@@ -83,15 +86,33 @@ VM_CPUSET=${VM_CPUSET:-6-9,16-19}
 VM_SSH_PORT=${VM_SSH_PORT:-2222}
 VM_SRC=${VM_SRC:-PROXMOX_HOST}
 VM_SRC_ID=${VM_SRC_ID:-148}
+VM_SRC_SSH=${VM_SRC_SSH:-lbr-droid}
 VM_UNIT=lordos-android-testvm
 VM_KEY=${VM_KEY:-$HOME/.ssh/id_ed25519}
 CPUSET_VM=${CPUSET_VM:-0-5,10-15} CPU_QUOTA_VM=${CPU_QUOTA_VM:-1200%} JOBS_VM=${JOBS_VM:-12}
 MEM_HIGH_VM=${MEM_HIGH_VM:-70G} MEM_MAX_VM=${MEM_MAX_VM:-78G}
-VM_SSH=(-p "$VM_SSH_PORT" -i "$VM_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new
-        -o UserKnownHostsFile="$VM_DIR/known_hosts")
+# The guest's host keys are pinned by vm-import (StrictHostKeyChecking=yes): a process that takes the port
+# before the VM does is refused, and vm_port_ours checks that the port belongs to the VM's qemu anyway.
+VM_SSH=(-p "$VM_SSH_PORT" -i "$VM_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes
+        -o UserKnownHostsFile="$VM_DIR/known_hosts" -o GlobalKnownHostsFile=/dev/null)
 TEST_SSH_OPTS=()
 if [ "$TEST_VM" = local ]; then TEST_VM=prueba@127.0.0.1; TEST_SSH_OPTS=("${VM_SSH[@]}"); fi
 tssh() { ssh "${TEST_SSH_OPTS[@]}" "$@"; }
+# The local port is the VM's only if the process listening on it is the qemu of our unit
+vm_port_ours() {
+    local main owner
+    main=$(systemctl --user show -p MainPID --value "$VM_UNIT.service" 2>/dev/null)
+    owner=$(ss -Hltnp "sport = :$VM_SSH_PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
+    [ -n "$main" ] && [ "$main" != 0 ] && [ "$owner" = "$main" ]
+}
+# The pinned host keys of the reference VM, under the name ssh uses for the local port
+vm_pin_keys() {
+    ssh -o BatchMode=yes "$VM_SRC_SSH" 'cat /etc/ssh/ssh_host_*_key.pub' \
+        | awk -v h="[127.0.0.1]:$VM_SSH_PORT" 'NF >= 2 {print h, $1, $2}' > "$VM_DIR/known_hosts.new"
+    [ -s "$VM_DIR/known_hosts.new" ] || die "no host keys from $VM_SRC_SSH"
+    mv -f "$VM_DIR/known_hosts.new" "$VM_DIR/known_hosts"
+    echo "pinned $(wc -l < "$VM_DIR/known_hosts") host keys of $VM_SRC_SSH for [127.0.0.1]:$VM_SSH_PORT"
+}
 trsync() { rsync -e "ssh ${TEST_SSH_OPTS[*]}" "$@"; }
 vm_running() { systemctl --user is-active -q "$VM_UNIT.service"; }
 # The local test VM is ours: while it runs, the build gets the *_VM limits (except those set explicitly)
@@ -388,6 +409,10 @@ fdroid_apk() {
 # others as /usr/local/sbin/lord-droid-image; the shared /usr/local/sbin/lord-droid is not touched.
 test_boot() {
     local img=${IMAGES:-$DIST/latest-$BASE-TEST}
+    if [ "${TEST_SSH_OPTS[*]}" != "" ]; then
+        vm_running || die "the local test VM is not running (build-host.sh vm-start)"
+        vm_port_ours || die "port $VM_SSH_PORT is not the local test VM's (another process listens on it)"
+    fi
     [ -f "$img/lordos-android-TEST-system.img" ] || die "no TEST images in $img"
     fdroid_apk
     local need
@@ -451,6 +476,7 @@ vm_import() {
     ssh "$VM_SRC" "dd if=/dev/pve/snap_vm-$VM_SRC_ID-disk-1_$snap bs=4M status=none" \
         | dd of="$VM_DIR/disk.raw" bs=4M conv=sparse iflag=fullblock status=none
     ssh "$VM_SRC" "qm delsnapshot $VM_SRC_ID $snap"
+    vm_pin_keys
     echo "imported VM $VM_SRC_ID from $VM_SRC into $VM_DIR"
 }
 
@@ -482,7 +508,12 @@ vm_start() {
         -vga std -display none -audio none -serial file:"$VM_DIR/serial.log" \
         -qmp unix:"$VM_DIR/qmp.sock",server=on,wait=off
     local i
-    for i in $(seq 1 60); do ssh "${VM_SSH[@]}" prueba@127.0.0.1 true 2>/dev/null && break; sleep 3; done
+    [ -s "$VM_DIR/known_hosts" ] || vm_pin_keys
+    for i in $(seq 1 60); do
+        vm_port_ours && ssh "${VM_SSH[@]}" prueba@127.0.0.1 true 2>/dev/null && break
+        sleep 3
+    done
+    vm_port_ours || die "port $VM_SSH_PORT is not the local test VM's (another process listens on it)"
     # once per guest boot, as on the reference VM (docs/proto/droid-howto.md): binder devices, loop for the images
     ssh "${VM_SSH[@]}" prueba@127.0.0.1 'sudo -n modprobe loop && sudo -n modprobe binder_linux devices=binder,hwbinder,vndbinder' \
         || echo "guest: could not load loop/binder_linux" >&2
@@ -514,7 +545,9 @@ PY
 vm_status() {
     if vm_running; then
         echo "local test VM: running ($VM_CPUS vCPU on CPUs $VM_CPUSET, $VM_MEM, ssh -p $VM_SSH_PORT prueba@127.0.0.1)"
-        ssh "${VM_SSH[@]}" prueba@127.0.0.1 'echo "  guest: $(uname -r), $(uptime -p)"' 2>/dev/null || echo "  (ssh not answering yet)"
+        if vm_port_ours; then
+            ssh "${VM_SSH[@]}" prueba@127.0.0.1 'echo "  guest: $(uname -r), $(uptime -p)"' 2>/dev/null || echo "  (ssh not answering yet)"
+        else echo "  port $VM_SSH_PORT is not held by the VM's qemu"; fi
     else echo "local test VM: stopped"; fi
 }
 
@@ -532,6 +565,7 @@ case ${1:-} in
     vm-start) vm_start ;;
     vm-stop) vm_stop ;;
     vm-status) vm_status ;;
+    vm-pin-keys) mkdir -p "$VM_DIR" && vm_pin_keys ;;
     status) status ;;
     stop) stop_ ;;
     clean) clean ;;
