@@ -29,6 +29,7 @@ PERSON=$(getent passwd "$U" | cut -d: -f1)
 # root-owned temporary directory and handed over at the end the same way.
 as_person() { runuser -u "$PERSON" -- "$@"; }
 STAMP=$(date +%Y%m%d-%H%M%S)
+T0=$(date +%s.%N)   # set again just before Android starts
 RES=$(mktemp -d /var/tmp/lordos-image-test.XXXXXX)
 # Android's own screenshot of its display (screencap inside the container), into the results
 shot() { "$LD" shell "$U" 'screencap -p' > "$RES/$1.png" 2>/dev/null && [ -s "$RES/$1.png" ] && log "screenshot $1.png" || rm -f "$RES/$1.png"; }
@@ -87,8 +88,51 @@ coord "stopping Android to boot the lordos-android TEST image (Waydroid images +
 "$LD" stop "$U" >/dev/null 2>&1 || true
 sleep 2
 # On every exit: Waydroid's images and /data back first, then the results go to the person.
+# Everything that tells why something died, every run, so one round shows every blocker at once: the full
+# logcat (all buffers), the container's kernel log, tombstones and ANR traces from the TEST /data, and
+# blockers.txt, a count of what crashed or exited and why.
+collect_diag() {
+    local t
+    # this boot only (the unit's journal also holds earlier runs)
+    journalctl -q -u "lordos-android-$U.service" --since "@${T0%.*}" -o short-monotonic > "$RES/lord-droid.log" 2>&1 \
+        || "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
+    if live_logcat > "$RES/logcat-final.txt" 2>/dev/null && [ -s "$RES/logcat-final.txt" ]; then
+        mv -f "$RES/logcat-final.txt" "$RES/logcat.txt"
+    else rm -f "$RES/logcat-final.txt"; fi
+    dmesg -T 2>/dev/null | tail -n 3000 > "$RES/dmesg.txt" || true
+    for t in tombstones anr; do
+        [ -d "$D/data/$t" ] || continue
+        mkdir -p "$RES/$t"
+        find "$D/data/$t" -maxdepth 1 -type f -size -8M -newermt "@${T0%.*}" -exec cp {} "$RES/$t/" \; 2>/dev/null || true
+    done
+    {
+        L=$RES/logcat.txt; [ -s "$L" ] || L=$RES/logcat-live.txt
+        echo "# crashes (native tombstones, by executable)"
+        grep -h 'F DEBUG   : Cmdline:' "$L" 2>/dev/null | sed 's/.*Cmdline: //' | sort | uniq -c | sort -rn
+        echo "# abort messages"
+        grep -h 'F DEBUG   : Abort message:' "$L" 2>/dev/null | sed 's/.*Abort message: //' | sort | uniq -c | sort -rn | head -20
+        echo "# Java crashes (FATAL EXCEPTION, by process)"
+        grep -h -A2 'FATAL EXCEPTION' "$L" 2>/dev/null | grep -o 'Process: [^,]*' | sort | uniq -c | sort -rn
+        grep -h -A3 'FATAL EXCEPTION' "$L" 2>/dev/null | grep -E 'Exception|Error' | grep -v 'FATAL EXCEPTION' | sed 's/^.*: //' | sort | uniq -c | sort -rn | head -10
+        echo "# init: services that exited with an error or a signal"
+        sed 's/^.*\[android\] //' "$RES/lord-droid.log" | grep -oE "Service '[^']+' \(pid [0-9]+\) (exited with status [1-9][0-9]*|killed by signal [0-9]+)" \
+            | sed -E 's/ \(pid [0-9]+\)//' | sort | uniq -c | sort -rn | head -30
+        echo "# init: reboots, critical processes, fatal attributes"
+        grep -hoE "(Reboot start, reason: [^,]*|critical process '[^']+'[^\r]*|cannot set attribute for [^:]+|InitFatalReboot)" "$RES/lord-droid.log" | sort | uniq -c
+        echo "# SELinux denials"
+        grep -hc 'avc:  denied' "$L" "$RES/dmesg.txt" 2>/dev/null
+        echo "# ANRs"
+        grep -h 'ANR in ' "$L" 2>/dev/null | sed 's/.*ANR in //' | sort | uniq -c
+        echo "# watch list (look ahead)"
+        for w in netd vold keystore2 surfaceflinger gralloc allocator composer system_server zygote bpf apexd binder; do
+            printf '%s: %s error lines\n' "$w" "$(grep -ciE "($w).*(error|fail|fatal|abort)|(error|fail|fatal|abort).*($w)" "$L" 2>/dev/null)"
+        done
+    } > "$RES/blockers.txt" 2>&1
+}
+
 finish() {
     set +e
+    collect_diag
     restore
     rm -f "$RES/F-Droid.apk"
     echo "results in $HERE/results-$STAMP" | tee -a "$RES/summary.txt"
@@ -144,7 +188,7 @@ while [ $i -lt 300 ]; do
             { echo "== t=${i}s pid $IP: $(cat "/proc/$IP/cmdline" 2>/dev/null | tr '\0' ' ')"
               cat "/proc/$IP/mountinfo" 2>&1
               ls -la "/proc/$IP/root/apex" "/proc/$IP/root/apex/com.android.runtime/bin" 2>&1
-              ls -la "/proc/$IP/root/system/bin/linker64" "/proc/$IP/root/system/bin/sh" 2>&1; } >> "$RES/container-view.txt"
+              ls -la "/proc/$IP/root/system/bin/linker64" "/proc/$IP/root/system/bin/sh" 2>&1; } >> "$RES/container-view.txt" || true
         fi
     fi
     sleep 1; i=$((i + 1))
@@ -152,8 +196,6 @@ done
 rm -f "$RES/logcat-live.new"
 if [ -z "$BOOT" ]; then
     log "FAIL boot: sys.boot_completed not set after ${i}s"
-    "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
-    sh_ logcat -d > "$RES/logcat.txt" || true
     exit 1
 fi
 log "PASS boot: sys.boot_completed after ${BOOT} s"
@@ -199,5 +241,5 @@ MEM=$(systemctl show -p MemoryCurrent --value "lordos-android-$U.service")
 log "RAM idle: $((MEM / 1048576)) MiB (service cgroup memory.current, 60 s after checks)"
 sh_ dumpsys meminfo | sed -n '/Total RAM/,/Lost RAM/p' > "$RES/meminfo.txt" || true
 "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
-sh_ logcat -d > "$RES/logcat.txt" || true
+true   # logcat, logs and crash files: collect_diag (finish)
 log "checks done"

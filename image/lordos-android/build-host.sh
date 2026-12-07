@@ -12,6 +12,11 @@
 #   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record
 #   build-host.sh make <targets>   m <targets> in the build scope (a quick check of one module)
 #   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
+#   build-host.sh vm-import    copy the reference test VM's disks (a Proxmox snapshot of VM_SRC_ID) into $VM_DIR
+#   build-host.sh vm-start     run that copy headless on this machine (KVM, no display, user network, ssh on
+#                              127.0.0.1:$VM_SSH_PORT only); a running build is narrowed so the VM fits
+#   build-host.sh vm-stop      shut the local test VM down (ACPI, then stop) and give the build its CPUs back
+#   build-host.sh vm-status    whether it runs, its limits, ssh reachability
 #   build-host.sh stop         thaw and stop a running step's scope (never kill build processes by name)
 #   build-host.sh status       steps done, durations, disk, running scopes, load
 #   build-host.sh clean        remove $TOP/out (CLEAN_ALL=1 also removes the source tree and the dist dir)
@@ -31,7 +36,12 @@
 #                                                    stays above PSI_MAX for 60 s or available RAM is under
 #                                                    MIN_AVAIL_GB; thaw below PSI_RESUME (psi-system: whole system)
 #   MAX_LOAD [16] RESUME_LOAD [12]                with GUARD_METRIC=loadavg: the same on the kernel's 1-min load
-#   TEST_VM [lbr-droid] TEST_UID [1000]           test-boot target (ssh host with passwordless sudo, lord-droid installed)
+#   TEST_VM [lbr-droid] TEST_UID [1000]           test-boot target (ssh host with passwordless sudo, lord-droid installed);
+#                                                    TEST_VM=local: the local test VM (vm-start), over 127.0.0.1
+#   VM_DIR [$BUILD_ROOT/vm] VM_CPUS [8] VM_MEM [16G] VM_CPUSET [6-9,16-19] VM_SSH_PORT [2222]   local test VM
+#   VM_SRC [PROXMOX_HOST] VM_SRC_ID [148]             where vm-import copies the reference VM from
+#   While the local test VM runs, a build gets CPUSET_VM [0-5,10-15], CPU_QUOTA_VM [1200%], JOBS_VM [12],
+#   MEM_HIGH_VM [70G], MEM_MAX_VM [78G] instead (also applied live to a build that is already running).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_TOP=$(cd "$HERE/../.." && pwd)
@@ -44,7 +54,11 @@ STATE=$BUILD_ROOT/state/$BASE
 LORDOS=${LORDOS:-$(cd "$REPO_TOP/../LordOS" 2>/dev/null && pwd || echo /srv/lordos-android/LordOS)}
 VARIANT=${VARIANT:-userdebug}
 PRODUCT=lordos_android_x86_64
-JOBS=${JOBS:-16}
+# Limits set explicitly in the environment are kept as they are, also while the local test VM runs
+USER_LIMITS="${JOBS:+JOBS }${CPUSET:+CPUSET }${CPU_QUOTA:+CPU_QUOTA }${MEM_HIGH:+MEM_HIGH }${MEM_MAX:+MEM_MAX }"
+# -j18 on the 16 pinned CPUs keeps them busy while some jobs wait on the disk (coordinator, 2026-12-07);
+# -j12 while the local test VM runs.
+JOBS=${JOBS:-18}
 SYNC_JOBS=${SYNC_JOBS:-8}
 CPU_QUOTA=${CPU_QUOTA:-1600%}
 MEM_HIGH=${MEM_HIGH:-92G}
@@ -62,6 +76,31 @@ MAX_LOAD=${MAX_LOAD:-16}
 RESUME_LOAD=${RESUME_LOAD:-12}
 MIN_AVAIL_GB=${MIN_AVAIL_GB:-24}
 TEST_VM=${TEST_VM:-lbr-droid}
+VM_DIR=${VM_DIR:-$BUILD_ROOT/vm}
+VM_CPUS=${VM_CPUS:-8}
+VM_MEM=${VM_MEM:-16G}
+VM_CPUSET=${VM_CPUSET:-6-9,16-19}
+VM_SSH_PORT=${VM_SSH_PORT:-2222}
+VM_SRC=${VM_SRC:-PROXMOX_HOST}
+VM_SRC_ID=${VM_SRC_ID:-148}
+VM_UNIT=lordos-android-testvm
+VM_KEY=${VM_KEY:-$HOME/.ssh/id_ed25519}
+CPUSET_VM=${CPUSET_VM:-0-5,10-15} CPU_QUOTA_VM=${CPU_QUOTA_VM:-1200%} JOBS_VM=${JOBS_VM:-12}
+MEM_HIGH_VM=${MEM_HIGH_VM:-70G} MEM_MAX_VM=${MEM_MAX_VM:-78G}
+VM_SSH=(-p "$VM_SSH_PORT" -i "$VM_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new
+        -o UserKnownHostsFile="$VM_DIR/known_hosts")
+TEST_SSH_OPTS=()
+if [ "$TEST_VM" = local ]; then TEST_VM=prueba@127.0.0.1; TEST_SSH_OPTS=("${VM_SSH[@]}"); fi
+tssh() { ssh "${TEST_SSH_OPTS[@]}" "$@"; }
+trsync() { rsync -e "ssh ${TEST_SSH_OPTS[*]}" "$@"; }
+vm_running() { systemctl --user is-active -q "$VM_UNIT.service"; }
+# The local test VM is ours: while it runs, the build gets the *_VM limits (except those set explicitly)
+BASE_CPUSET=$CPUSET BASE_CPU_QUOTA=$CPU_QUOTA BASE_MEM_HIGH=$MEM_HIGH BASE_MEM_MAX=$MEM_MAX
+if vm_running; then
+    for v in JOBS CPUSET CPU_QUOTA MEM_HIGH MEM_MAX; do
+        case " $USER_LIMITS " in *" $v "*) ;; *) eval "$v=\$${v}_VM" ;; esac
+    done
+fi
 TEST_UID=${TEST_UID:-1000}
 LABEL="TEST — not for release"
 
@@ -138,7 +177,10 @@ others_cgroups() {
             for s in "$d"/*/; do
                 s=${s%/}
                 if [ "${s##*/}" = app.slice ]; then
-                    for c in "$s"/*/; do c=${c%/}; [ "${c##*/}" = "$skip" ] || echo "$c"; done
+                    for c in "$s"/*/; do
+                        c=${c%/}
+                        case ${c##*/} in "$skip"|"$VM_UNIT.service") ;; *) echo "$c" ;; esac   # ours
+                    done
                 else echo "$s"; fi
             done
         else echo "$d"; fi
@@ -350,10 +392,10 @@ test_boot() {
     fdroid_apk
     local need
     need=$(( ( $(stat -c %s "$img/lordos-android-TEST-system.img") + $(stat -c %s "$img/lordos-android-TEST-vendor.img") ) * 2 / 1073741824 + 2 ))
-    ssh "$TEST_VM" "mkdir -p ~/lordos-android-test ~/lbr-image && a=\$(df -BG --output=avail / | tail -1 | tr -dc 0-9) && [ \$a -ge $need ] || { echo \"test VM: \${a} GB free, need $need GB (images in ~ and in the images dir)\" >&2; exit 1; }"
-    rsync -a --delete --exclude build --exclude .git "$REPO_TOP/" "$TEST_VM:lbr-image/"
-    ssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image'
-    rsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
+    tssh "$TEST_VM" "mkdir -p ~/lordos-android-test ~/lbr-image && a=\$(df -BG --output=avail / | tail -1 | tr -dc 0-9) && [ \$a -ge $need ] || { echo \"test VM: \${a} GB free, need $need GB (images in ~ and in the images dir)\" >&2; exit 1; }"
+    trsync -a --delete --exclude build --exclude .git "$REPO_TOP/" "$TEST_VM:lbr-image/"
+    tssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image'
+    trsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
         "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
     # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure
     # does not hide the other results, the same image with the supervisor's route (second boot). TEST_ARGS
@@ -363,12 +405,12 @@ test_boot() {
     for r in $runs; do
         IFS=$IFS_
         echo "== boot-check $r"
-        ssh "$TEST_VM" "cd ~/lordos-android-test && sha256sum -c --quiet SHA256SUMS && flock /tmp/lbr-droid.lock sudo sh boot-check.sh $TEST_UID $r" \
+        tssh "$TEST_VM" "cd ~/lordos-android-test && sha256sum -c --quiet SHA256SUMS && flock /tmp/lbr-droid.lock sudo sh boot-check.sh $TEST_UID $r" \
             | tee "$img/boot-check-$(date +%Y%m%d-%H%M%S).txt" || rc=1
         IFS='|'
     done
     IFS=$IFS_
-    rsync -a "$TEST_VM:lordos-android-test/results-*" "$img/" || true
+    trsync -a "$TEST_VM:lordos-android-test/results-*" "$img/" || true
     return $rc
 }
 
@@ -396,6 +438,86 @@ clean() {
     status
 }
 
+# ---- local test VM: a copy of the reference VM, headless on this machine ----
+# The copy keeps the reference VM's system, its person (uid 1000, autologin desktop), lord-droid and the
+# binder module setup; it runs with no display and user-mode networking (no bridge, nothing changes in the
+# host's network), ssh forwarded on 127.0.0.1 only. Its files stay in $VM_DIR (sparse raw disk).
+vm_import() {
+    local snap=lordos_local_copy
+    mkdir -p "$VM_DIR"
+    [ ! -e "$VM_DIR/disk.raw" ] || die "$VM_DIR/disk.raw exists (move it away to import again)"
+    ssh "$VM_SRC" "qm snapshot $VM_SRC_ID $snap --description 'temporary: disk copy for a local test VM (build-host.sh vm-import), removed after the copy' && lvchange -ay -K pve/snap_vm-$VM_SRC_ID-disk-0_$snap pve/snap_vm-$VM_SRC_ID-disk-1_$snap"
+    ssh "$VM_SRC" "dd if=/dev/pve/snap_vm-$VM_SRC_ID-disk-0_$snap bs=1M status=none" > "$VM_DIR/efivars.raw"
+    ssh "$VM_SRC" "dd if=/dev/pve/snap_vm-$VM_SRC_ID-disk-1_$snap bs=4M status=none" \
+        | dd of="$VM_DIR/disk.raw" bs=4M conv=sparse iflag=fullblock status=none
+    ssh "$VM_SRC" "qm delsnapshot $VM_SRC_ID $snap"
+    echo "imported VM $VM_SRC_ID from $VM_SRC into $VM_DIR"
+}
+
+# Narrow (or widen back) a build that is already running, live: its scope's CPUs, quota and memory
+retune_build() {
+    local s
+    for s in $(systemctl --user list-units --type=scope --state=active --no-legend 'lordos-android-*' | awk '{print $1}'); do
+        systemctl --user set-property --runtime "$s" AllowedCPUs="$1" CPUQuota="$2" MemoryHigh="$3" MemoryMax="$4" \
+            && echo "build scope $s: CPUs $1, CPUQuota $2, MemoryHigh $3, MemoryMax $4"
+    done
+}
+
+vm_start() {
+    [ -f "$VM_DIR/disk.raw" ] && [ -f "$VM_DIR/efivars.raw" ] || die "no VM in $VM_DIR (build-host.sh vm-import)"
+    if vm_running; then vm_status; return 0; fi
+    [ -c /dev/kvm ] && [ -w /dev/kvm ] || die "/dev/kvm is not usable by $(id -un)"
+    retune_build "$CPUSET_VM" "$CPU_QUOTA_VM" "$MEM_HIGH_VM" "$MEM_MAX_VM"
+    systemctl --user reset-failed "$VM_UNIT.service" 2>/dev/null || true
+    systemd-run --user -q --unit="$VM_UNIT" -p CPUQuota=$((VM_CPUS * 100))% -p MemoryMax=$(( ${VM_MEM%G} + 2 ))G \
+        -p IOWeight=20 -p Nice=5 \
+        taskset -c "$VM_CPUSET" qemu-system-x86_64 -name lordos-android-testvm -enable-kvm -machine q35 -cpu host \
+        -smp "$VM_CPUS" -m "$VM_MEM" \
+        -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+        -drive if=pflash,format=raw,file="$VM_DIR/efivars.raw" \
+        -device virtio-scsi-pci,id=scsi0 \
+        -drive file="$VM_DIR/disk.raw",if=none,id=d0,format=raw,cache=writeback,discard=unmap \
+        -device scsi-hd,drive=d0,bus=scsi0.0 \
+        -netdev user,id=n0,hostfwd=tcp:127.0.0.1:"$VM_SSH_PORT"-:22 -device virtio-net-pci,netdev=n0 \
+        -vga std -display none -audio none -serial file:"$VM_DIR/serial.log" \
+        -qmp unix:"$VM_DIR/qmp.sock",server=on,wait=off
+    local i
+    for i in $(seq 1 60); do ssh "${VM_SSH[@]}" prueba@127.0.0.1 true 2>/dev/null && break; sleep 3; done
+    # once per guest boot, as on the reference VM (docs/proto/droid-howto.md): binder devices, loop for the images
+    ssh "${VM_SSH[@]}" prueba@127.0.0.1 'sudo -n modprobe loop && sudo -n modprobe binder_linux devices=binder,hwbinder,vndbinder' \
+        || echo "guest: could not load loop/binder_linux" >&2
+    vm_status
+}
+
+vm_stop() {
+    if vm_running; then
+        local i
+        python3 -I - "$VM_DIR/qmp.sock" <<'PY' || true
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.recv(4096)
+for cmd in ("qmp_capabilities", "system_powerdown"):
+    s.sendall(json.dumps({"execute": cmd}).encode())
+    s.recv(4096)
+PY
+        for i in $(seq 1 60); do vm_running || break; sleep 2; done
+        if vm_running; then systemctl --user stop "$VM_UNIT.service"; fi
+        echo "local test VM stopped"
+    else echo "local test VM not running"; fi
+    systemctl --user reset-failed "$VM_UNIT.service" 2>/dev/null || true
+    # a build that was narrowed for the VM gets its own limits back
+    retune_build "$BASE_CPUSET" "$BASE_CPU_QUOTA" "$BASE_MEM_HIGH" "$BASE_MEM_MAX"
+}
+
+vm_status() {
+    if vm_running; then
+        echo "local test VM: running ($VM_CPUS vCPU on CPUs $VM_CPUSET, $VM_MEM, ssh -p $VM_SSH_PORT prueba@127.0.0.1)"
+        ssh "${VM_SSH[@]}" prueba@127.0.0.1 'echo "  guest: $(uname -r), $(uptime -p)"' 2>/dev/null || echo "  (ssh not answering yet)"
+    else echo "local test VM: stopped"; fi
+}
+
 case ${1:-} in
     deps) deps ;;
     repo-tool) step repo-tool repo_tool ;;
@@ -406,6 +528,10 @@ case ${1:-} in
     collect) step collect collect ;;
     make) shift; deps >/dev/null && step make make_ "$@" ;;
     test-boot) step test-boot test_boot ;;
+    vm-import) step vm-import vm_import ;;
+    vm-start) vm_start ;;
+    vm-stop) vm_stop ;;
+    vm-status) vm_status ;;
     status) status ;;
     stop) stop_ ;;
     clean) clean ;;
