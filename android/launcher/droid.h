@@ -63,7 +63,10 @@ int droid_wlctx(const char *display_path, int listen_fd, int close_fd, const cha
 #define DROID_AID_CAMERA        1006u
 int droid_cam_caps_ok(const char *driver, const char *card, uid_t uid);   /* 2 the person's, 1 shared, 0 no */
 int droid_cam_find(uid_t uid, dev_t *rdev, char *path, size_t n);
-const char *const *droid_device_allow(void);    /* the unit's baseline DeviceAllow= list, NULL-terminated */
+const char *const *droid_device_allow(void);
+int droid_lease_name(char *buf, size_t n, dev_t rdev);
+int droid_lease_parse(const char *s, uid_t *uid);
+int droid_allow_names(const char *systemctl_value, const char *hostp);    /* the unit's baseline DeviceAllow= list, NULL-terminated */
 int droid_camera(const DroidCfg *c, pid_t pid, int on);
 
 /* container.c */

@@ -28,9 +28,17 @@ real camera ──(lord-server: camera permission for "Android", capgate_video_o
   the camera is lent and an Android reader holds it (v4l2loopback's client usage, as `mstudio` already does).
 - **Lend** = `lord-droid camera <uid> lend`:
   - finds the person's loopback by QUERYCAP: driver `v4l2 loopback`, major 81, card exactly `LordOS Android <uid>`
-    (one device per person, so one person's frames can't reach another person's Android) or, on a computer with one
-    person, the shared `LordOS Android`. Never another camera. A device already present in another person's running
-    container is refused.
+    (one device per person, so one person's frames can't reach another person's Android) or the shared
+    `LordOS Android`, which is refused as soon as the computer has more than one person. Never another camera.
+  - runs under an exclusive `flock` of `/run/lordos-android/camera.lock` (root 0600) for the whole check → filter →
+    node sequence, and the same for a return.
+  - who holds a loopback is decided by a **root-owned lease**, `/run/lordos-android/camera-<major>-<minor>.lease`
+    (`uid=<n>`, 0600, outside every container), never by what a container's `/dev` says. Lending is refused while
+    another person holds the lease and their Android runs; an unreadable or malformed lease counts as held; a lease
+    whose holder's Android no longer runs is stale (its `/dev` died with it) and is taken over. The lease is released
+    only after a return that reset the filter and left no node. As extra checks (fail closed): another person's unit
+    whose `DeviceAllow` names the device, or whose `/dev` holds a node of it, or that can't be inspected, also means
+    "held"; the `/dev` scans count hitting their depth or entry caps as "held" / "not clean".
   - sets the unit's device filter to its baseline plus that one node (`systemctl set-property --runtime`, the list
     emptied first with `DeviceAllow=`).
   - creates the node **inside the container's mount namespace** (a child `setns`es into it, so every path and every
@@ -45,11 +53,18 @@ real camera ──(lord-server: camera permission for "Android", capgate_video_o
   device with the loopback's rdev anywhere in the container's `/dev` tmpfs is unlinked (the container can hard-link
   the node inside its `/dev`, never out of it). The HAL drops the camera and cameraserver **evicts the app using it**
   (measured: `Client for camera ID 100 evicted due to device status change from HAL`). lord-media stops writing.
+- **Fds already open are not revoked**: v4l2loopback has no way to revoke an open fd, and LordOS keeps
+  `/dev/v4l2loopback` unused (no deleting and re-adding the device). What closes the gap: the HAL closes its own fd
+  when the node goes (the eviction above), Android apps can't open the node themselves (cameraserver:camera 0660), and
+  LordOS stops writing, so a reader that kept an fd gets no new frame. Recreating the device is a module reload when
+  nobody uses it (the Studio package's rule), not done here.
 - Test: `prototype/android/camera-test.sh` (root, on the test VM): node owner and mode, the filter while lent and
   after return (baseline kept), extra hard links removed on return, ten lend/return rounds while Android's root
   keeps replacing `/dev/.lord-camera` and `/dev/video0` with symlinks to a host path (the host file is unchanged),
-  then Android lists and drops the camera. All pass on VM 151. Not covered: two people's containers at once (binder
-  is global, so one Android per computer today); the refusal path is code-reviewed only.
+  then Android lists and drops the camera; the lease (root 0600, released after return), another person's live
+  lease refusing the lend with no node made, an unreadable lease refusing it, a stale lease taken over, and the shared
+  device refused once a second person exists (a temporary user on the VM). All pass on VM 151. Not covered: two
+  people's containers really running at once (binder is global, so one Android per computer today).
 
 ### What ran on VM 151
 

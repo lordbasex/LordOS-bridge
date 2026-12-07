@@ -51,5 +51,39 @@ sleep 2
 n=$($S "dumpsys media.camera | grep -c 'Number of camera devices: 0'")
 [ "$n" = 1 ] && ok "Android dropped the camera" || bad "camera still listed"
 
+# 5. the root-owned lease follows lend and return
+R=/run/lordos-android
+L=$(ls $R/camera-81-*.lease 2>/dev/null | head -1)
+lord-droid camera "$U" lend >/dev/null 2>&1
+L=$(ls $R/camera-81-*.lease 2>/dev/null | head -1)
+[ -n "$L" ] && [ "$(cat "$L")" = "uid=$U" ] && [ "$(stat -c %u:%a "$L")" = "0:600" ] && ok "lease $(basename "$L") = uid=$U" || bad "lease while lent"
+[ "$(stat -c %u:%a $R/camera.lock)" = "0:600" ] && ok "camera.lock root 0600" || bad "camera.lock"
+lord-droid camera "$U" return >/dev/null 2>&1
+[ ! -e "$L" ] && ok "lease released after a clean return" || bad "lease kept after return"
+
+# 6. another person's live lease refuses the lend; a stale one (their Android gone) is taken
+O=$((U + 1))
+mkdir -p $R/$O; sleep 300 & holder=$!
+echo "pid=$holder" > $R/$O/state
+printf 'uid=%s\n' "$O" > "$L"; chmod 600 "$L"
+lord-droid camera "$U" lend >/dev/null 2>&1 && bad "lend while another person holds it" || ok "lend refused while uid $O holds it"
+[ "$($S 'ls /dev/video0 2>/dev/null | wc -l')" = 0 ] && ok "no node after the refusal" || bad "node after refusal"
+printf 'garbage' > "$L"
+lord-droid camera "$U" lend >/dev/null 2>&1 && bad "lend with an unreadable lease" || ok "unreadable lease = held"
+printf 'uid=%s\n' "$O" > "$L"
+kill $holder; wait $holder 2>/dev/null
+lord-droid camera "$U" lend >/dev/null 2>&1 && [ "$(cat "$L")" = "uid=$U" ] && ok "stale lease taken over" || bad "stale lease"
+lord-droid camera "$U" return >/dev/null 2>&1
+rm -rf $R/$O
+
+# 7. the shared "LordOS Android" device is refused once the computer has two people
+if getent passwd "$O" >/dev/null; then echo "skip shared-device check: uid $O exists"; else
+  useradd -M -u "$O" -s /usr/sbin/nologin lbrcamtest
+  lord-droid camera "$U" lend >/dev/null 2>&1 && bad "shared camera lent with two people" || ok "shared camera refused with two people"
+  userdel lbrcamtest
+  lord-droid camera "$U" lend >/dev/null 2>&1 && ok "shared camera lent with one person" || bad "shared camera, one person"
+  lord-droid camera "$U" return >/dev/null 2>&1
+fi
+
 echo "camera-test: $fails failure(s)"
 [ "$fails" = 0 ]
