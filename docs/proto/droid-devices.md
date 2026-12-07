@@ -110,7 +110,10 @@ how Waydroid's own GPL `waydroid-sensors` works, through libgbinder and sensorfw
   (`interfaceChain`, `ping`, ...) answer anyone, since hwservicemanager calls them while registering. The GNSS
   callback has one owner, the process that set it, until its binder dies (a death notification frees it for the
   restarted system_server); `setCallback`, `start` and `stop` from another process are refused. `poll` never holds
-  more than one looper thread and returns empty after a second when no sensor is active.
+  more than one looper thread and returns empty after a second when no sensor is active. Re-run on the test VM with
+  the gate (`--system-uid 1073742824`, 2026-12-07): both HALs registered, sensorservice activated the accelerometer
+  and `dumpsys sensorservice` lists it, system_server set the GNSS callback (and replaced it, same owner), no caller
+  refused.
 - Readings come **from lord-server**, never from sysfs or a device opened by the helper: lord-server already reads the
   IIO accelerometer for automatic rotation (`server/src/hw/accel.c`, mount matrix applied, the screen's frame); the
   ambient light sensor would be one more sysfs read there (`in_illuminance_raw`/`_input`). They are sent only while the

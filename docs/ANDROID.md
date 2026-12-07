@@ -262,7 +262,10 @@ How it is built (docs/ANDROID.md §7, as implemented):
   loopback resolver (systemd-resolved, dnsmasq), queries sent to `169.254.0.53` (`--dns-forward`) go to the host's
   first nameserver, the one way into the host's loopback, like LordOS Machines' Shared network. Measured on the test
   VM (passt 0.0~git20250503): a listener on the host's 127.0.0.1 answered Android at the gateway address before the
-  change and is refused after; DNS, ping and outgoing TCP still work.
+  change and is refused after; DNS, ping and outgoing TCP still work (that VM's resolvers are public, so DHCP
+  announced them directly). With a loopback-only `resolv.conf` (`nameserver 127.0.0.53`), the same arguments make
+  pasta announce `169.254.0.53` (checked with `pasta -d` on the development machine; without the change it
+  announced the gateway).
 
 Measured on the VM (4 vCPU, software rendering, `prototype/android/measure.sh`):
 
