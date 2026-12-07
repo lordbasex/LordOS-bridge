@@ -249,7 +249,10 @@ collect() {
         else
             cp --sparse=always "$OUT/$f.img" "$out/lordos-android-TEST-$f.img"
         fi
-        file -b "$out/lordos-android-TEST-$f.img" | grep -q ext4 || die "$f.img is not ext4 (lord-droid needs ext4)"
+        # ext4 superblock magic 0xEF53 at byte 1080, with extents (Android's ext4 has no journal, so file(1)
+        # names it "ext2 ... (extents)"; lord-droid mounts it as ext4)
+        [ "$(od -A n -t x2 -j 1080 -N 2 "$out/lordos-android-TEST-$f.img" | tr -d ' ')" = ef53 ] \
+            && file -b "$out/lordos-android-TEST-$f.img" | grep -q extents || die "$f.img is not ext4 (lord-droid needs ext4)"
     done
     echo "$LABEL: $PRODUCT-$VARIANT, test-keys, built on a shared host by build-host.sh" > "$out/README-TEST.txt"
     record "$out" "$OUT"
