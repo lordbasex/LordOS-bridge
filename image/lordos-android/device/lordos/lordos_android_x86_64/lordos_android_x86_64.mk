@@ -1,0 +1,34 @@
+# lordos-android product (x86_64). Everything Waydroid's product brings, then:
+# - our names (technical id "lordos-android"; user-facing text says "LordOS"),
+# - the slimming overrides (LordOSSlim, Android.mk; every removal is listed in docs/ANDROID-IMAGE.md §4),
+# - our minimal HOME (LordOSHome) instead of Trebuchet,
+# - LordOS boot animation, wallpaper and accent.
+$(call inherit-product, device/waydroid/waydroid/waydroid_x86_64/lineage_waydroid_x86_64.mk)
+
+PRODUCT_NAME := lordos_android_x86_64
+PRODUCT_DEVICE := lordos_android_x86_64
+PRODUCT_BRAND := LordOS
+PRODUCT_MANUFACTURER := LordOS
+PRODUCT_MODEL := LordOS
+PRODUCT_SYSTEM_NAME := lordos_android
+PRODUCT_SYSTEM_DEVICE := lordos_android
+
+PRODUCT_PACKAGES += LordOSSlim LordOSHome
+
+# No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,
+# and apps that only use them optionally see "not present".
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.lordos.android=1 \
+    ro.radio.noril=1 \
+    ro.telephony.default_network= \
+    config.disable_bluetooth=true \
+    ro.config.low_ram=false \
+    persist.waydroid.multi_windows=true
+
+DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
+
+# Boot animation made by bootanimation/make-bootanimation.sh from LordOS's crown (original LordOS art).
+ifneq ($(wildcard $(LOCAL_PATH)/../../../bootanimation/out/bootanimation.zip),)
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/../../../bootanimation/out/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip
+endif

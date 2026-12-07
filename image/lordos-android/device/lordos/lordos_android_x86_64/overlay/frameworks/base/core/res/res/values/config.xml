@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lordos-android framework overlay: a desktop container without radios. -->
+<resources>
+    <!-- No telephony or Bluetooth hardware in the container. -->
+    <bool name="config_voice_capable">false</bool>
+    <bool name="config_sms_capable">false</bool>
+    <bool name="config_bluetooth_address_validation">false</bool>
+    <!-- Wallpaper is a fixed image (LordOS's own); no live wallpaper service. -->
+    <string name="default_wallpaper_component" translatable="false">@null</string>
+    <!-- Accent seed for Material You (LordOS's default accent, #0A84FF). The first-boot agent also sets
+         theme_customization_overlay_packages so the colour does not follow the wallpaper. -->
+</resources>

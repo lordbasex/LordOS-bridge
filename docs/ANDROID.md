@@ -294,7 +294,8 @@ BPF objects into a bpffs bound into the container (untrusted ELF parsed by our o
 boundary; needs review); (b) BPF tokens (kernel 6.9+, Debian's 6.12 has them) — but Android's loader does not pass
 tokens, so it would need a patched image; (c) keep the route rule above (apps get the network, but Android has no
 per-app traffic stats or per-app network blocking; the LordOS firewall still sees one row for all of Android). For
-the MVP (c) is enough; (a) or our own LineageOS build is the long-term answer.
+the MVP (c) is enough; (a) or our own LineageOS build is the long-term answer. Decided 2026-12-06: our own image,
+`lordos-android` ([ANDROID-IMAGE.md](ANDROID-IMAGE.md)).
 
 Privileged steps the prototype needs (each becomes a closed `admin.c` action, docs/PHASES.md A1):
 

@@ -1,0 +1,10 @@
+// LordOSHome: the smallest HOME Android needs to finish booting and to have a task under the apps'
+// windows. LordOS's Dock and launcher show the Android apps; this activity draws nothing.
+android_app {
+    name: "LordOSHome",
+    srcs: ["src/**/*.java"],
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    overrides: ["Trebuchet", "Launcher3", "Launcher3QuickStep"],
+}

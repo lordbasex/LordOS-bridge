@@ -1,0 +1,13 @@
+--- a/rootdir/ueventd.rc
++++ b/rootdir/ueventd.rc
+@@ -2,7 +2,9 @@
+ import /odm/etc/ueventd.rc
+ 
+ firmware_directories /etc/firmware/ /odm/firmware/ /vendor/firmware/ /firmware/image/
+-uevent_socket_rcvbuf_size 16M
++# lordos-android: 16M needs SO_RCVBUFFORCE (CAP_NET_ADMIN in the host namespace), which the
++# unprivileged container never has; ueventd would exit and Android would reboot.
++uevent_socket_rcvbuf_size 128K
+ 
+ subsystem graphics
+     devname uevent_devpath
