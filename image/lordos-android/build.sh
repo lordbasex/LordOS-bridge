@@ -1,59 +1,95 @@
 #!/bin/bash
 # Reproducible lordos-android build. Runs ONLY on the dedicated build VM (docs/ANDROID-IMAGE.md §5),
-# never on the maintainer's machine.
+# never on the maintainer's machine. It runs as an unprivileged build user that NEVER has the signing keys:
+# it produces an unsigned target-files zip, and sign.sh (run as the separate signing user, §6) signs it,
+# verifies that no AOSP/LineageOS test key is left, and only then writes the images.
 #
-#   BASE=lineage-20   ./build.sh sync|patch|keys|build|all     (validation base: Waydroid's stable tree)
-#   BASE=lineage-23.2 ./build.sh ...                           (Waydroid's dev/lineage-23.2 tree)
-#   BASE=lineage-24.0 ./build.sh ...                           (needs our port of the Waydroid tree:
-#                                                               WD_BRANCH, WD_MANIFEST_SCRIPT)
+#   BASE=lineage-23.2 ./build.sh bootstrap   once per base: fetch the pinned Waydroid fragments (sha256-checked,
+#                                            manifests/waydroid.lock), sync, write manifests/$BASE.pinned.xml
+#                                            -> read it and commit it before any build
+#   BASE=lineage-23.2 ./build.sh sync        sync exactly manifests/$BASE.pinned.xml (every project at a SHA)
+#   BASE=lineage-23.2 ./build.sh patch       apply Waydroid's and our patches
+#   BASE=lineage-23.2 ./build.sh build       m target-files-package -> $DIST/<base>-<date>/unsigned-target_files.zip
 #
-# Environment: TOP (source tree, default /srv/lordos-android/src-$BASE), KEYS (default
-# /srv/lordos-android/keys), LORDOS (LordOS checkout for branding), JOBS (default nproc).
+# BASE: lineage-20 (patch-validation only), lineage-23.2, lineage-24.x (our port; needs its lock entries).
+# Environment: TOP (default /srv/lordos-android/src-$BASE), DIST (default /srv/lordos-android/dist),
+# LORDOS (LordOS checkout for branding), JOBS (default nproc).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-BASE=${BASE:-lineage-20}
+BASE=${BASE:-lineage-23.2}
 TOP=${TOP:-/srv/lordos-android/src-$BASE}
-KEYS=${KEYS:-/srv/lordos-android/keys}
+DIST=${DIST:-/srv/lordos-android/dist}
 LORDOS=${LORDOS:-/srv/lordos-android/LordOS}
 JOBS=${JOBS:-$(nproc)}
+LOCK=$HERE/manifests/waydroid.lock
+PINNED=$HERE/manifests/$BASE.pinned.xml
 case $BASE in
-    lineage-20)   LOS_BRANCH=lineage-20.0; WD_BRANCH=lineage-20 ;;
-    lineage-23.2) LOS_BRANCH=lineage-23.2; WD_BRANCH=dev/lineage-23.2 ;;
-    lineage-24.*) LOS_BRANCH=$BASE; WD_BRANCH=${WD_BRANCH:?no upstream Waydroid tree for $BASE: set WD_BRANCH and WD_MANIFEST_SCRIPT of our port} ;;
+    lineage-20) LOS_BRANCH=lineage-20.0 ;;
+    lineage-23.2|lineage-24.*) LOS_BRANCH=$BASE ;;
     *) echo "unknown BASE $BASE" >&2; exit 2 ;;
 esac
 
-need() { command -v "$1" >/dev/null || { echo "missing: $1" >&2; exit 1; }; }
+die() { echo "build.sh: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "missing: $1"; }
 
 preflight() {
     need repo; need git; need curl; need python3; need rsvg-convert; need convert; need zip
     local mem disk
     mem=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
+    mkdir -p "$(dirname "$TOP")"
     disk=$(df -BG --output=avail "$(dirname "$TOP")" | tail -1 | tr -dc 0-9)
     echo "build VM: $(nproc) cores, ${mem} GB RAM, ${disk} GB free"
     [ "$mem" -ge 30 ] || echo "warning: under 32 GB RAM; use JOBS<=8 and 32 GB swap" >&2
-    [ "$disk" -ge 300 ] || { echo "need >= 300 GB free for $BASE" >&2; exit 1; }
+    [ "$disk" -ge 300 ] || die "need >= 300 GB free for $BASE"
+    # The build user must never be able to read the signing keys (docs/ANDROID-IMAGE.md §6).
+    [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set for the build user; keys belong to the signing user only"
+    for d in /srv/lordos-android/keys /home/lordos-sign/keys; do
+        ! ls "$d" >/dev/null 2>&1 || die "the build user can read $d; fix its owner/mode (signing user, 0700)"
+    done
+}
+
+# Waydroid's manifest fragments at the pinned commit, each checked against the lock; never its generator script.
+fetch_fragments() {
+    local dest=$1 n=0
+    mkdir -p "$dest"
+    while read -r base commit sdk file sum; do
+        [ "$base" = "$BASE" ] || continue
+        curl -fsSL "https://raw.githubusercontent.com/waydroid/android_vendor_waydroid/$commit/manifest_scripts/manifests-$sdk/$file" \
+            -o "$dest/$file.tmp"
+        echo "$sum  $dest/$file.tmp" | sha256sum -c --quiet - || { rm -f "$dest/$file.tmp"; die "sha256 mismatch: $file"; }
+        mv "$dest/$file.tmp" "$dest/$file"
+        n=$((n + 1))
+    done < <(grep -v '^#' "$LOCK")
+    [ "$n" -eq 3 ] || die "no complete lock entry for $BASE in $LOCK"
+}
+
+bootstrap() {
+    mkdir -p "$TOP" && cd "$TOP"
+    [ -d .repo ] || repo init -u https://github.com/LineageOS/android.git -b "$LOS_BRANCH" --git-lfs --depth=1
+    rm -rf .repo/local_manifests
+    fetch_fragments .repo/local_manifests
+    repo sync -c -j"$JOBS" --no-clone-bundle --no-tags --optimized-fetch --force-sync
+    # This is the one step that follows branches. Its result is the reviewed pin every later build uses.
+    repo manifest -r -o "$PINNED"
+    echo "wrote $PINNED: read it (remotes, new projects), commit it, then: build.sh sync patch build"
 }
 
 sync() {
-    mkdir -p "$TOP" && cd "$TOP"
-    [ -d .repo ] || repo init -u https://github.com/LineageOS/android.git -b "$LOS_BRANCH" --git-lfs --depth=1
-    repo sync build/make
-    # Waydroid's device/vendor trees and extra projects (Apache-2.0) are fetched by Waydroid's own
-    # manifest generator for the chosen branch, never copied into this MIT repository. For a base
-    # Waydroid has no tree for, WD_MANIFEST_SCRIPT points at our port's generator.
-    local gen=${WD_MANIFEST_SCRIPT:-https://raw.githubusercontent.com/waydroid/android_vendor_waydroid/$WD_BRANCH/manifest_scripts/generate-manifest.sh}
-    curl -fsSL "$gen" -o .repo/lordos-wd-generate-manifest.sh
-    sha256sum .repo/lordos-wd-generate-manifest.sh    # recorded in the build log
-    bash .repo/lordos-wd-generate-manifest.sh
-    repo sync -c -j"$JOBS" --no-clone-bundle --no-tags --optimized-fetch --force-sync
-    repo manifest -r -o "$HERE/manifests/$BASE-$(date +%Y%m%d).xml"   # record the exact revisions built
+    [ -f "$PINNED" ] || die "no $PINNED: run bootstrap, review and commit the pinned manifest first"
+    git -C "$HERE" diff --quiet -- "$PINNED" && git -C "$HERE" ls-files --error-unmatch "$PINNED" >/dev/null 2>&1 \
+        || die "$PINNED is not committed as reviewed"
+    if grep -E '<project ' "$PINNED" | grep -vqE 'revision="[0-9a-f]{40}"'; then
+        die "$PINNED has a project without a commit SHA"
+    fi
+    cd "$TOP"
+    rm -rf .repo/local_manifests      # the pinned manifest is complete; fragments would duplicate projects
+    repo sync -m "$PINNED" -c -j"$JOBS" --no-clone-bundle --no-tags --optimized-fetch --force-sync
 }
 
 patch() {
     cd "$TOP"
-    source build/envsetup.sh >/dev/null
-    apply-waydroid-patches || true
+    set +u; source build/envsetup.sh >/dev/null; set -u
+    apply-waydroid-patches        # code from vendor/waydroid at the pinned SHA
     ln -sfn "$HERE/device/lordos" device/lordos
     local dir=$HERE/patches/$BASE
     [ -d "$dir" ] || { echo "no patches for $BASE yet" >&2; return 0; }
@@ -64,26 +100,30 @@ patch() {
     done
 }
 
-keys() { "$HERE/keys/make-keys.sh" "$TOP" "$KEYS"; }
-
 build() {
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
     cd "$TOP"
-    source build/envsetup.sh >/dev/null
-    export LORDOS_ANDROID_KEYS=$KEYS
+    set +u; source build/envsetup.sh >/dev/null; set -u
+    # Signing happens only in sign.sh; BoardConfig.mk refuses a user build that does not say so.
+    export LORDOS_ANDROID_SIGNING=target-files
     lunch lordos_android_x86_64-user
-    local t0=$(date +%s)
-    m -j"$JOBS" systemimage vendorimage
+    local t0 out
+    t0=$(date +%s)
+    m -j"$JOBS" target-files-package otatools-package
     echo "build time: $(( ($(date +%s) - t0) / 60 )) min"
-    local out=/srv/lordos-android/out/$BASE-$(date +%Y%m%d)
+    out=$DIST/$BASE-$(date +%Y%m%d)
     mkdir -p "$out"
-    cp "$OUT/system.img" "$out/lordos-android-system.img"
-    cp "$OUT/vendor.img" "$out/lordos-android-vendor.img"
-    (cd "$out" && ls -l && sha256sum lordos-android-*.img > SHA256SUMS)
+    cp "$(ls -t "$OUT"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip | head -1)" "$out/unsigned-target_files.zip"
+    cp "$OUT/otatools.zip" "$out/otatools.zip" || die "no otatools.zip in \$OUT"
+    cp "$PINNED" "$out/manifest.xml"
+    (cd "$out" && sha256sum unsigned-target_files.zip otatools.zip > unsigned.sha256)
+    echo "unsigned target-files in $out; the signing user runs: sign.sh $out"
 }
 
-case ${1:-all} in
-    sync) preflight; sync ;; patch) patch ;; keys) keys ;; build) build ;;
-    all) preflight; sync; patch; keys; build ;;
-    *) echo "usage: $0 sync|patch|keys|build|all" >&2; exit 2 ;;
+case ${1:-} in
+    bootstrap) preflight; bootstrap ;;
+    sync) preflight; sync ;;
+    patch) patch ;;
+    build) preflight; build ;;
+    *) echo "usage: $0 bootstrap|sync|patch|build" >&2; exit 2 ;;
 esac

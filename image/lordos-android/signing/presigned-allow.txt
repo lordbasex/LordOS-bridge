@@ -1,0 +1,3 @@
+# SHA-256 certificate digests (lowercase hex, no colons) of third-party PRESIGNED apps we ship on purpose,
+# one per line with the app's name. Empty on purpose: every APK and APEX in lordos-android is signed with
+# our keys. Adding a line needs a reviewed commit saying why.

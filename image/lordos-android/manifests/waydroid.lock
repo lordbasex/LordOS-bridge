@@ -1,0 +1,10 @@
+# Waydroid manifest fragments, pinned to an immutable commit of waydroid/android_vendor_waydroid and checked
+# by sha256 before use (build.sh bootstrap). Fetched and hashed 2026-12-06. To move a pin: fetch the three
+# files at the new commit, read the diff, update this file in a reviewed commit.
+# base          commit                                     sdk file            sha256
+lineage-20      4dced17d9528ba07f6a6eab11b78a8ed38a36067   33  00-remotes.xml  64afb87c9e12863354b75ab3df9c0b41abf19fd1e9e1da043515358bb80c4eaa
+lineage-20      4dced17d9528ba07f6a6eab11b78a8ed38a36067   33  01-removes.xml  c52ce7114e10134bb0d2b5501119abc5404eab686431c7268aa9259992108912
+lineage-20      4dced17d9528ba07f6a6eab11b78a8ed38a36067   33  02-waydroid.xml 18f1beaa78af14ec34220f7d0c87c47490236317b224ee880c9b056aae26c136
+lineage-23.2    d671dd122a8ee421c0cf1acd56704411e9326cb6   36  00-remotes.xml  64afb87c9e12863354b75ab3df9c0b41abf19fd1e9e1da043515358bb80c4eaa
+lineage-23.2    d671dd122a8ee421c0cf1acd56704411e9326cb6   36  01-removes.xml  1d21e8e6547aa10a6aea0a62356701af79353cd876bef69c83d6a42bea5786fb
+lineage-23.2    d671dd122a8ee421c0cf1acd56704411e9326cb6   36  02-waydroid.xml f72784f4cc3e8e79fdfa4bebb1752f91c1b3970a606cf475877a1466007181e2

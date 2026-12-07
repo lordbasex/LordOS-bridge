@@ -1,6 +1,6 @@
 # lordos-android: LordOS's own Android image
 
-Status: **recipe written, not built yet** (2026-12-06). The build host does not have the resources (§5).
+Status: **recipe written (build, pinned sources, fail-closed signing), not built yet** (2026-12-06). The build host does not have the resources (§5).
 Decision (maintainer, 2026-12-06): instead of a root action that loads Android's BPF programs (docs/ANDROID.md §9.2,
 "Open: BPF" option a), LordOS builds its own Android image, patched to run in lord-droid's unprivileged user-namespace
 container. `lordos-android` is the technical name (product, build target, image files, branch, directory). Recipe:
@@ -52,7 +52,7 @@ What matters for the container, per version:
 1. First build `BASE=lineage-23.2` with Waydroid's `dev/lineage-23.2` tree plus our patches. It isolates our container
    patches (§3) from a version port, and it is already a supported, patched Android 16.
 2. Then port Waydroid's 23.2 device/vendor tree to `lineage-24.x` ourselves (a fork in a LordOS GitHub repository,
-   referenced by `WD_MANIFEST_SCRIPT`; creating it needs the maintainer's OK), and switch the product to 24.
+   pinned in `manifests/waydroid.lock` like Waydroid's own; creating it needs the maintainer's OK), and switch the product to 24.
    One major-version jump of a container device tree is mostly build flags, sepolicy and HAL interface versions.
 3. Fall back to 23.2 (16) if 24 hits a host-kernel feature Debian's 6.12 lacks; 22.2 (15) has no advantage over 23.2
    (both patched, 23.2 has Waydroid's tree), so it is not a target.
@@ -167,15 +167,38 @@ corrupts every VM on it; and there is no RAM for a 16–32 GB VM. **The build ca
    on that machine only (§6); the maintainer decides which machine holds them.
 3. Not recommended: stopping most test VMs and building on `local-lvm`; the thin pool stays the problem.
 
-## 6. Signing keys
+## 6. Signing keys and the signing step
 
-`keys/make-keys.sh` creates release, platform, shared, media, networkstack, sdk_sandbox (and the Bluetooth/NFC ones
-the build still asks for) with `development/tools/make_key`, plus APEX keys at build time, **only on the build VM**,
-mode 0600 in `/srv/lordos-android/keys`. They are never committed (`.gitignore`), never copied to the maintainer's
-machine or another host, and their public certificates' SHA-256 are written to the build log and to this document
-after the first build. The VM disk is their protection; a backup is the maintainer's call (encrypted, offline). Losing
-the platform key forces a `/data` wipe for every user, so the backup question has to be answered before the first
-release.
+Signing **fails closed** and the keys never sit where fetched code runs unprotected:
+
+- **Two users on the build host.** The build user (`build.sh`) runs the whole fetched Android tree (its build
+  scripts, Waydroid's `apply-waydroid-patches`, prebuilt tools) and **never has the keys**: `build.sh` refuses to run
+  if `LORDOS_ANDROID_KEYS` is set or a key directory is readable to it. It produces an unsigned
+  `target-files` zip plus `otatools.zip`. The signing user (`lordos-sign`, keys in `/home/lordos-sign/keys`, 0700,
+  ideally on an encrypted volume mounted only while signing) runs `sign.sh`. A separate signing VM is stronger
+  still and is the recommendation once the release process is set; the same scripts work there.
+- **Keys** (`keys/make-keys.sh`, openssl only, no code from the Android tree): RSA-4096 APK keys `releasekey`,
+  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, private parts encrypted PKCS#8
+  (AES-256) under one passphrase typed at the prompt; and for **every APEX the build lists** in
+  `META/apexkeys.txt`, a container key (same form) and an AVB payload key (`.pem`; avbtool needs it unencrypted, so
+  it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the
+  maintainer's machine or another host; the SHA-256 fingerprints are printed and go into this document after the
+  first build. Backups (encrypted, offline) are the maintainer's call; losing the platform key forces a `/data` wipe.
+- **`sign.sh`** stops before writing any image if: a base key or any APEX's container/payload key is missing; the
+  passphrase does not open them; after `sign_target_files_apks -o -d <keys> --extra_apks/--extra_apex_payload_key
+  <each APEX>`, **any** APK, APEX or CAPEX in the signed target-files has a signer certificate that is not one of
+  ours (allowlist of our certificates plus `signing/presigned-allow.txt`, empty on purpose), any APEX payload public
+  key differs from ours, `ro.build.tags` is not `release-keys`, `test-keys` appears in a build.prop, or an OTA
+  certificate is not ours. Only then `img_from_target_files` writes `lordos-android-system.img` and
+  `lordos-android-vendor.img` and their SHA256SUMS.
+- **`BoardConfig.mk`** refuses (`$(error …)`) a `user` build that does not declare
+  `LORDOS_ANDROID_SIGNING=target-files` (the normal path, signed later by `sign.sh`) or `inline` with every base key
+  present in `LORDOS_ANDROID_KEYS`. There is no silent fallback to the AOSP test keys. `userdebug`/`eng` builds may
+  use test keys and are never published.
+- **Residual risk.** `sign.sh` runs `sign_target_files_apks`, `avbtool` and `img_from_target_files` from the
+  `otatools.zip` the build produced, so it trusts the pinned sources (below) that built them; a compromised source
+  tree could still produce a malicious image that we then sign. That is why sources are pinned and reviewed (§8),
+  and why a separate signing VM that builds its own `otatools` from the same pinned manifest is the next step.
 
 ## 7. Branding and the Android trademark
 
@@ -198,12 +221,19 @@ release.
 
 - Every month after the Android Security Bulletin (first Monday), LineageOS bumps its security string on the active
   branch (seen on 22.2/23.2/24: "Bump Security String to 2026-11-01", with the CVE table). Our build VM then:
-  `repo sync` on our base branch → `build.sh patch` (our patches must apply cleanly; a failure is fixed the same day)
-  → `build.sh build` → boot test in the container (§9) → publish `lordos-android-system.img`/`-vendor.img` in the
+  `build.sh bootstrap` (the only step that follows branches) → review the diff of the new
+  `manifests/<base>.pinned.xml` (every project at a commit SHA) and commit it → `build.sh sync` (refuses an
+  uncommitted pin or a project without a SHA) → `build.sh patch` (our patches must apply cleanly; a failure is fixed the same day)
+  → `build.sh build` (unsigned target-files) → `sign.sh` as the signing user (§6) → boot test in the container (§9) → publish `lordos-android-system.img`/`-vendor.img` in the
   LordOS APT repository as a package (`lordos-android-image`, signed with the APT key as every other package, by the
   maintainer). lord-droid swaps images on the next Android start; `/data` stays.
-- `repo manifest -r` of every build is kept in `image/lordos-android/manifests/` so a build can be reproduced exactly.
-- Waydroid's tree: follow its branch for our base; for 24 our fork rebases on Waydroid's changes when they appear.
+- Supply chain: Waydroid's manifest generator script is **not** run. `build.sh bootstrap` downloads only its three
+  manifest fragments from an immutable commit of `waydroid/android_vendor_waydroid`, each checked against the
+  sha256 in `manifests/waydroid.lock` (pinned 2026-12-06: lineage-20 at `4dced17d`, dev/lineage-23.2 at `d671dd12`);
+  a mismatch aborts. The fragments still name branches, so bootstrap ends by writing the fully pinned manifest,
+  which a person reviews and commits; every build syncs only that file. Moving a pin is a reviewed commit.
+- Waydroid's tree: follow its branch for our base by moving the pin; for 24 our fork rebases on Waydroid's changes
+  when they appear.
 - Major Android versions: evaluate when LineageOS ships the next base; move after it boots in the container.
 - WebView: Chromium-based WebView is part of the image and updated only with it; a WebView CVE outside the monthly
   cycle gets an out-of-band image.
