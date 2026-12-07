@@ -21,6 +21,7 @@ test: build/detect-test build/android-test build/lordos-bridge-test build/lordos
 	./build/detect-test
 	./build/android-test
 	sh tests/android_cli_test.sh
+	sh tests/clean_key_test.sh 2>/dev/null
 build/detect-test: tests/detect_test.c $(LIB) $(wildcard src/*.h)
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/detect_test.c $(LIB)

@@ -35,9 +35,10 @@ say "1. Waydroid from its official repository"
 if ! command -v waydroid >/dev/null 2>&1; then
     . /etc/os-release
     curl -fsSL https://repo.waydro.id/waydroid.gpg -o "$WORK/waydroid.gpg"
-    got=$(gpg --show-keys --with-colons "$WORK/waydroid.gpg" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
-    [ "$got" = "$WAYDROID_KEY_FPR" ] || { echo "run-mvp: Waydroid key fingerprint $got is not the expected one" >&2; exit 1; }
-    sudo install -m 0644 "$WORK/waydroid.gpg" /usr/share/keyrings/waydroid.gpg
+    # keep ONLY the pinned key: apt trusts every key in a signed-by file, so extra keys must not get in
+    sh "$(dirname "$0")/clean-key.sh" "$WORK/waydroid.gpg" "$WORK/waydroid-clean.gpg" "$WAYDROID_KEY_FPR" ||
+        { echo "run-mvp: the downloaded Waydroid key is not the pinned one" >&2; exit 1; }
+    sudo install -m 0644 "$WORK/waydroid-clean.gpg" /usr/share/keyrings/waydroid.gpg
     echo "deb [signed-by=/usr/share/keyrings/waydroid.gpg] https://repo.waydro.id/ ${VERSION_CODENAME} main" |
         sudo tee /etc/apt/sources.list.d/waydroid.list >/dev/null
     sudo apt-get update -q
