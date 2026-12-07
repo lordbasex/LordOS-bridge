@@ -37,6 +37,10 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # LOCAL_PATH is not set while product makefiles are read; the path is spelled out.
 DEVICE_PACKAGE_OVERLAYS += device/lordos/lordos_android_x86_64/overlay
 
+# Freeform windowing by default on the Android display (each app its own size and its own LordOS window).
+PRODUCT_COPY_FILES += \
+    device/lordos/lordos_android_x86_64/display_settings.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/display_settings.xml
+
 # Boot animation made by bootanimation/make-bootanimation.sh from LordOS's crown (original LordOS art); build.sh
 # copy-device puts it next to this file in the source tree (never committed).
 ifneq ($(wildcard device/lordos/lordos_android_x86_64/media/bootanimation.zip),)

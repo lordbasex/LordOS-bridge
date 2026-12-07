@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<!-- The Android display starts in freeform (desktop) windowing: every app is a task of its own size, which the
+     hwcomposer shows as a LordOS window of that size (hardware/waydroid patch 0005). Read by
+     DisplayWindowSettingsProvider from /product/etc; a setting the person changes in /data still wins.
+     "local:0" is the uniqueId of Waydroid's only display; windowingMode 5 is WINDOWING_MODE_FREEFORM. -->
+<display-settings>
+    <display name="local:0" windowingMode="5" />
+</display-settings>

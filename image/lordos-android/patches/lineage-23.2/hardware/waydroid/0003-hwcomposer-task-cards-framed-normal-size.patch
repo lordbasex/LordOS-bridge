@@ -1,5 +1,5 @@
 diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
-index ba87879..30248bf 100644
+index ba87879..e4be0a3 100644
 --- a/hwcomposer/wayland-hwc.cpp
 +++ b/hwcomposer/wayland-hwc.cpp
 @@ -77,6 +77,7 @@
@@ -10,42 +10,7 @@ index ba87879..30248bf 100644
  #include "tablet-unstable-v2-client-protocol.h"
  #include "pointer-constraints-unstable-v1-client-protocol.h"
  #include "pointer-gestures-unstable-v1-client-protocol.h"
-@@ -315,6 +316,34 @@ finished_calibrating(struct display *d)
-         property_set("ro.sf.lcd_density", lcd_density.c_str());
-     }
- 
-+    /* Multi-window mode shows every app as a normal desktop window of the
-+     * Android display's size, so the display must not be the whole work area
-+     * the bootstrap window was maximized to. waydroid.initial_width/height
-+     * (the host's default window size, set by the launcher) when they fit,
-+     * else two thirds of the work area. Only the starting size: unlike
-+     * persist.waydroid.width/height it is not pinned, so resizing the
-+     * focused card still resizes the display. */
-+    char pinned[PROPERTY_VALUE_MAX];
-+    if (property_get_bool("persist.waydroid.multi_windows", false)
-+            && property_get("persist.waydroid.width", pinned, nullptr) <= 0
-+            && property_get("persist.waydroid.height", pinned, nullptr) <= 0
-+            && d->req_width > 0 && d->req_height > 0) {
-+        int32_t w = property_get_int32("waydroid.initial_width", 0);
-+        int32_t h = property_get_int32("waydroid.initial_height", 0);
-+        if (w < 320 || h < 240 || w > d->req_width || h > d->req_height) {
-+            w = d->req_width / 3 * 2;
-+            h = d->req_height / 3 * 2;
-+        }
-+        if (w >= 320 && h >= 240) {
-+            ALOGI("multi-window: display %dx%d (work area %dx%d)", w, h, d->req_width, d->req_height);
-+            /* isMaximized stays: the full-UI window is still maximized
-+             * (and then sizes the display to the work area itself); only
-+             * task cards are not (window::create). */
-+            d->req_width = w;
-+            d->req_height = h;
-+        }
-+    }
-+
-     choose_width_height(d, d->req_width, d->req_height);
- }
- 
-@@ -1000,6 +1029,8 @@ void window::minimize() {
+@@ -1000,6 +1001,8 @@ void window::minimize() {
  }
  
  window::~window() {
@@ -54,7 +19,7 @@ index ba87879..30248bf 100644
      if (xdg_toplevel)
          xdg_toplevel_destroy(xdg_toplevel);
      if (xdg_surface)
-@@ -1136,6 +1167,10 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+@@ -1136,6 +1139,10 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
       * creates its bootstrap toplevel before the HIDL services are registered,
       * so the display is already sized by the time any task can post. */
      bool calibrating = conn->is_ctl && (!display->height || !display->width);
@@ -65,7 +30,7 @@ index ba87879..30248bf 100644
  
      wp_fractional_scale_v1* fs = nullptr;
      if (calibrating && conn->fractional_scale_manager) {
-@@ -1156,6 +1191,20 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+@@ -1156,6 +1163,19 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
          window->xdg_toplevel = xdg_surface_get_toplevel(window->xdg_surface);
          assert(window->xdg_toplevel);
          xdg_toplevel_add_listener(window->xdg_toplevel, &xdg_toplevel_listener, window.get());
@@ -75,8 +40,7 @@ index ba87879..30248bf 100644
 +         * Without xdg-decoration a host draws nothing around a client that
 +         * draws nothing itself. Before the first commit, as the protocol
 +         * wants; a host that answers client-side just leaves it unframed. */
-+        if (task_card && conn->decoration_manager
-+                && property_get_bool("persist.waydroid.server_side_decorations", true)) {
++        if (task_card && conn->decoration_manager) {
 +            window->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
 +                    conn->decoration_manager, window->xdg_toplevel);
 +            if (window->decoration)
@@ -86,7 +50,7 @@ index ba87879..30248bf 100644
      } else if (conn->shell) {
          window->shell_surface =
              wl_shell_get_shell_surface(conn->shell, window->surface);
-@@ -1183,7 +1232,7 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+@@ -1183,7 +1203,7 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
       * yet sent is missing from the creation params. qtmir snapshots app_id at
       * surface creation and ignores later changes, leaving the window
       * mislabeled under the generic "Waydroid" app. */
@@ -95,7 +59,7 @@ index ba87879..30248bf 100644
          window->set_maximize(true);
      }
  
-@@ -3623,6 +3672,9 @@ registry_handle_global(void *data, struct wl_registry *registry,
+@@ -3623,6 +3643,9 @@ registry_handle_global(void *data, struct wl_registry *registry,
          conn->wm_base = (struct xdg_wm_base*)wl_registry_bind(registry,
                  id, &xdg_wm_base_interface, 1);
          xdg_wm_base_add_listener(conn->wm_base, &xdg_wm_base_listener, conn);
@@ -105,7 +69,7 @@ index ba87879..30248bf 100644
      } else if(strcmp(interface, "wl_shell") == 0) {
          conn->shell = (struct wl_shell *)wl_registry_bind(
                  registry, id, &wl_shell_interface, 1);
-@@ -3960,6 +4012,7 @@ static void reset_wayland_globals(struct wl_conn *conn) {
+@@ -3960,6 +3983,7 @@ static void reset_wayland_globals(struct wl_conn *conn) {
      conn->android_wlegl = nullptr;
      conn->dmabuf = nullptr;
      conn->wm_base = nullptr;
@@ -113,7 +77,7 @@ index ba87879..30248bf 100644
      conn->tablet_manager = nullptr;
      conn->tablet_seat = nullptr;
      conn->pointer_constraints = nullptr;
-@@ -4132,6 +4185,8 @@ static void wl_conn_stop(struct wl_conn *conn) {
+@@ -4132,6 +4156,8 @@ static void wl_conn_stop(struct wl_conn *conn) {
  }
  
  static void wl_conn_destroy(struct wl_conn *conn) {
