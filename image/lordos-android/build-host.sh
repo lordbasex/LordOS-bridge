@@ -22,9 +22,11 @@
 #   BUILD_ROOT [/srv/lordos-android-build]   BASE [lineage-23.2]   VARIANT [userdebug]
 #   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
 #   JOBS [12] SYNC_JOBS [8]                       parallel build / network jobs
+#   CPUSET [0-5,10-15]                            CPUs the heavy steps are pinned to (taskset)
 #   CPU_QUOTA [1200%] MEM_HIGH [56G] MEM_MAX [64G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
 #   MAX_LOAD [16] MIN_AVAIL_GB [24] RESUME_LOAD [12]   guard: freeze the scope while the 1-min load is above
-#                                                    MAX_LOAD or available RAM is under MIN_AVAIL_GB; thaw below RESUME_LOAD
+#                                                    MAX_LOAD for 60 s or available RAM is under MIN_AVAIL_GB;
+#                                                    thaw below RESUME_LOAD
 #   TEST_VM [lbr-droid] TEST_UID [1000]           test-boot target (ssh host with passwordless sudo, lord-droid installed)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -44,6 +46,11 @@ CPU_QUOTA=${CPU_QUOTA:-1200%}
 MEM_HIGH=${MEM_HIGH:-56G}
 MEM_MAX=${MEM_MAX:-64G}
 IO_WEIGHT=${IO_WEIGHT:-20}
+# The build's threads are pinned to these CPUs (taskset). Pinning, not only CPUQuota, is what keeps the load
+# average honest: under a quota alone, Go (soong) and the JVM start a thread per host CPU, the throttled threads
+# stay runnable and the 1-min load reached 73 with 12 CPUs' worth of work. Default: cores 0-5 with both
+# hyperthreads (i9-10900: CPU n and n+10 share a core), leaving 4 whole cores to the person.
+CPUSET=${CPUSET:-0-5,10-15}
 MAX_LOAD=${MAX_LOAD:-16}
 RESUME_LOAD=${RESUME_LOAD:-12}
 MIN_AVAIL_GB=${MIN_AVAIL_GB:-24}
@@ -89,21 +96,24 @@ scoped() {
     local g=$!
     set +e
     systemd-run --user --scope -q --unit="$unit" -p CPUQuota="$CPU_QUOTA" -p MemoryHigh="$MEM_HIGH" \
-        -p MemoryMax="$MEM_MAX" -p IOWeight="$IO_WEIGHT" nice -n 19 ionice -c3 "$@"
+        -p MemoryMax="$MEM_MAX" -p IOWeight="$IO_WEIGHT" taskset -c "$CPUSET" nice -n 19 ionice -c3 "$@"
     local rc=$?
     set -e
     kill "$g" 2>/dev/null; wait "$g" 2>/dev/null || true
     return $rc
 }
 guard() {
-    local unit=$1.scope frozen=0 load avail sp=
+    local unit=$1.scope frozen=0 high=0 load avail sp=
     # The sleep must die with the guard: it holds the step's log pipe open otherwise.
-    trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; exit 0' TERM
+    # A scope must never be left frozen when the guard goes (frozen units can't even be stopped).
+    trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; [ $frozen -eq 1 ] && systemctl --user thaw "$unit" 2>/dev/null; exit 0' TERM
     while sleep 30 & sp=$!; wait "$sp"; do
         systemctl --user is-active -q "$unit" 2>/dev/null || { [ $frozen -eq 0 ] && continue; }
         load=$(cut -d' ' -f1 /proc/loadavg)
         avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
-        if [ $frozen -eq 0 ] && { awk -v l="$load" -v m="$MAX_LOAD" 'BEGIN{exit !(l>m)}' || [ "$avail" -lt "$MIN_AVAIL_GB" ]; }; then
+        # "stays" above the limit: two samples in a row (60 s); low RAM freezes at once
+        if awk -v l="$load" -v m="$MAX_LOAD" 'BEGIN{exit !(l>m)}'; then high=$((high + 1)); else high=0; fi
+        if [ $frozen -eq 0 ] && { [ $high -ge 2 ] || [ "$avail" -lt "$MIN_AVAIL_GB" ]; }; then
             systemctl --user freeze "$unit" 2>/dev/null && frozen=1 && echo "guard: FROZE $unit (load $load, ${avail} GB available)"
         elif [ $frozen -eq 1 ] && awk -v l="$load" -v m="$RESUME_LOAD" 'BEGIN{exit !(l<m)}' && [ "$avail" -ge "$MIN_AVAIL_GB" ]; then
             systemctl --user thaw "$unit" 2>/dev/null; frozen=0; echo "guard: thawed $unit (load $load, ${avail} GB available)"
@@ -207,7 +217,7 @@ record() {
         echo "build fingerprint: $(grep -h '^ro.system.build.fingerprint=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
         echo "security patch: $(grep -h '^ro.build.version.security_patch=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
         echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"
-        echo "limits: CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard load>$MAX_LOAD / avail<${MIN_AVAIL_GB}G"
+        echo "limits: CPUs $CPUSET, CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard load>$MAX_LOAD / avail<${MIN_AVAIL_GB}G"
         echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
         echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
         echo "durations (min):"
