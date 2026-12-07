@@ -162,6 +162,47 @@ int main(void) {
     }
     srv.n = 0;
 
+    /* stream properties are an allowlist: routing keys never reach the server, on a recording or a playback */
+    {
+        static const char *const route[] = { "media.name", "keep-me", "media.role", "music", "target.object", "alsa_output.monitor",
+            "stream.capture.sink", "true", "node.target", "77", "media.class", "Audio/Source", "pipewire.access", "unrestricted",
+            "node.name", "Firefox", "media.title", "title-ok", NULL };
+        for (int rec = 0; rec < 2; rec++) {
+            PfBuf b = cmd(rec ? PA_C_CREATE_RECORD_STREAM : PA_C_CREATE_PLAYBACK_STREAM, 500 + (uint32_t)rec);
+            tss(&b); tmap(&b); tu32(&b, 3); tstr(&b, rec ? "alsa_output.pci.monitor" : "other_sink");
+            if (rec) { tu32(&b, 0xFFFFFFFFu); tbool(&b, 0); tu32(&b, 0xFFFFFFFFu); for (int i = 0; i < 9; i++) tbool(&b, 0); }
+            else { for (int i = 0; i < 4; i++) tu32(&b, 0xFFFFFFFFu); tu32(&b, 0);
+                   uint8_t v[10] = { 'v', 2, 0, 1, 0, 0, 0, 1, 0, 0 }; pf_put(&b, v, 10); for (int i = 0; i < 9; i++) tbool(&b, 0); }
+            tprop(&b, route);
+            if (rec) tu32(&b, 9);
+            tbool(&b, 0);
+            srv.n = 0; cli.n = 0;
+            CHECK(send_client(&st, &b, PF_MIC_ON, &srv, &cli) == 0 && cli.n == 0);
+            CHECK(has(&srv, "keep-me") && has(&srv, "music") && has(&srv, "title-ok"));
+            CHECK(!has(&srv, "target.object") && !has(&srv, "stream.capture.sink") && !has(&srv, "node.") &&
+                  !has(&srv, "media.class") && !has(&srv, "pipewire.") && !has(&srv, "monitor") && !has(&srv, "other_sink") &&
+                  !has(&srv, "Firefox"));
+            const uint8_t *p = srv.p + PF_HDR;   /* value 4: the device index, now "the default" */
+            size_t o = 0;
+            for (int i = 0; i < 4; i++) o += (size_t)pf_value_size(p + o, srv.n - PF_HDR - o);
+            CHECK(p[o] == 'L' && be32(p + o + 1) == 0xFFFFFFFFu);
+            o += 5;
+            CHECK(p[o] == 'N');
+        }
+        /* a role that isn't a plain word is dropped */
+        static const char *const badrole[] = { "media.name", "n", "media.role", "Music;x", NULL };
+        PfBuf b = cmd(PA_C_CREATE_PLAYBACK_STREAM, 510);
+        tss(&b); tmap(&b); tu32(&b, 0xFFFFFFFFu); tstr(&b, NULL);
+        for (int i = 0; i < 4; i++) tu32(&b, 0xFFFFFFFFu);
+        tu32(&b, 0);
+        uint8_t v[10] = { 'v', 2, 0, 1, 0, 0, 0, 1, 0, 0 }; pf_put(&b, v, 10);
+        for (int i = 0; i < 9; i++) tbool(&b, 0);
+        tprop(&b, badrole);
+        srv.n = 0;
+        CHECK(send_client(&st, &b, PF_MIC_OFF, &srv, &cli) == 0 && !has(&srv, "media.role") && has(&srv, "media.name"));
+        srv.n = 0;
+    }
+
     /* malformed: truncated tagstruct, unknown tag, bad proplist, oversize frame */
     x = cmd(PA_C_GET_SERVER_INFO, 400); pf_put(&x, "L\x00", 2);
     CHECK(send_client(&st, &x, PF_MIC_OFF, &srv, &cli) < 0);

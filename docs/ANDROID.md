@@ -333,7 +333,12 @@ Waydroid's container every Android app could reach it (no SELinux in a container
   `audio` group (the HAL) reach it, not apps. `waydroid.pulse_runtime_path=/run/pulse`.
 - A child of the supervisor relays each connection to the person's `/run/user/<uid>/pulse/native`. It runs as the
   person (it has to reach their socket), not dumpable, `no_new_privs`, with a seccomp allowlist (no open, no exec,
-  `socket()` only for AF_UNIX), in the service's `supervisor/` cgroup, killed with the supervisor.
+  `socket()` only for AF_UNIX), in the service's `supervisor/` cgroup, killed with the supervisor. It runs in a mount
+  namespace whose root is a tmpfs holding only the person's socket (at `/native`) and a network namespace of its
+  own, so a parser bug can reach pipewire-pulse and nothing else of the person's (no other socket in
+  `/run/user/<uid>`, no abstract sockets). That socket is opened **as the person** (`O_PATH|O_NOFOLLOW`, checked to be
+  a socket the person owns) and handed to root over a socketpair for the bind mount: root never resolves a path in
+  the person's runtime directory.
 - Packet by packet (PulseAudio's 20-byte descriptor + tagstruct; frames capped at 1 MiB, each command parsed whole
   with bounds checks):
   - **Handshake**: AUTH must come first; protocol ≥ 13; the shm and memfd flags are cleared both ways, so no shared
@@ -341,15 +346,17 @@ Waydroid's container every Android app could reach it (no SELinux in a container
     connection; fds sent with a packet are dropped (recv without a control buffer).
   - **Identity**: SET_CLIENT_NAME is replaced, whatever Android sends: `application.name=Android`,
     `application.id=org.lordos.android`, `application.icon_name=android`, `application.process.id=<the proxy's pid>`,
-    `application.process.binary=lord-droid`. Stream properties lose `application.*` and `window.*` (pipewire-pulse
-    merges a stream's keys over the client's, so a stream could otherwise pose as another app).
+    `application.process.binary=lord-droid`. Stream properties are an **allowlist**: `media.name`, `media.title` and
+    a plain-word `media.role`; everything else is dropped, so no `application.*` / `window.*` (pipewire-pulse merges
+    a stream's keys over the client's) and no routing key (`target.object`, `node.*`, `stream.capture.sink`,
+    `media.class`, `pipewire.*`) that could point a recording at a monitor or another app's output.
   - **Allowlist**: create/delete its own playback stream, its own stream controls (cork, flush, trigger, prebuf,
     drain, buffer attributes, rate, name), latency queries, server info, sink lookup/info. Record stream, source
     lookup/info: only while the microphone is allowed. Everything else (modules, other clients' streams, volumes,
     defaults, sample cache, subscriptions, card profiles, extensions, proplist updates, a second AUTH) is answered
     `PA_ERR_ACCESS` by the proxy and never reaches the server.
-  - **Recording**: the source index and name are replaced by "the default", and `direct_on_input` by "none", so
-    Android can't pick a monitor or another app's stream.
+  - **Devices**: a playback's sink and a recording's source (index and name) are replaced by "the default", and a
+    recording's `direct_on_input` by "none", so Android can't pick a monitor, another app's stream or another sink.
 - **Microphone, off by default.** `run/mic` (root-owned) holds `0` or `1`; the proxy keeps a read-only fd opened
   before dropping root and re-reads it every second. `lord-droid start --mic` starts with it allowed;
   `lord-droid mic-on|mic-off <uid>` flips it while Android runs. Turning it off closes every connection that

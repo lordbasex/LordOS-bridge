@@ -448,6 +448,50 @@ static int start_wayland(const DroidCfg *c, int *close_wr) {
  * person's own pipewire-pulse. run/mic holds '1' while the microphone is allowed; the proxy keeps an fd to it
  * (opened here, as root) and re-reads it every second. Returns the proxy's pid, or -1 (Android then has no
  * sound). */
+/* The person's pulse socket, opened as the person (O_PATH, last component not followed) and checked to be a socket
+ * the person owns, handed back over a socketpair: root never resolves a path in the person's runtime directory, which
+ * the person controls (a swapped symlink would otherwise have root bind any file). -1 on failure. */
+static int person_socket(const DroidCfg *c, const char *path) {
+    int sp[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp)) return -1;
+    pid_t k = fork();
+    if (k == 0) {
+        close(sp[0]);
+        if (setgroups(0, NULL) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid)) _exit(1);
+        int fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != c->uid) _exit(2);
+        char b = 's';
+        union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
+        struct iovec io = { &b, 1 };
+        struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = u.buf, .msg_controllen = sizeof u.buf };
+        struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+        h->cmsg_level = SOL_SOCKET;
+        h->cmsg_type = SCM_RIGHTS;
+        h->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(h), &fd, sizeof fd);
+        _exit(sendmsg(sp[1], &m, 0) == 1 ? 0 : 3);
+    }
+    close(sp[1]);
+    int fd = -1, st = 0;
+    if (k > 0) {
+        char b;
+        union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
+        struct iovec io = { &b, 1 };
+        struct msghdr m = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = u.buf, .msg_controllen = sizeof u.buf };
+        if (recvmsg(sp[0], &m, MSG_CMSG_CLOEXEC) == 1) {
+            struct cmsghdr *h = CMSG_FIRSTHDR(&m);
+            if (h && h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS && h->cmsg_len == CMSG_LEN(sizeof(int)))
+                memcpy(&fd, CMSG_DATA(h), sizeof fd);
+        }
+        waitpid(k, &st, 0);
+    }
+    close(sp[0]);
+    if (fd >= 0 && (!WIFEXITED(st) || WEXITSTATUS(st))) { close(fd); fd = -1; }
+    if (fd < 0) logf_("sound: %s is not the person's own socket", path);
+    return fd;
+}
+
 static pid_t start_pulse(const DroidCfg *c) {
     char path[300], server[200];
     snprintf(path, sizeof path, "%s/mic", c->run);
@@ -497,7 +541,11 @@ static pid_t start_pulse(const DroidCfg *c) {
         int t = open(jn, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
         if (t < 0) _exit(4);
         close(t);
-        if (mount(server, jn, NULL, MS_BIND, NULL) || chdir(jail) || chroot(".") || chdir("/")) _exit(4);
+        int sock = person_socket(c, server);
+        char sp[64];
+        snprintf(sp, sizeof sp, "/proc/self/fd/%d", sock);
+        if (sock < 0 || mount(sp, jn, NULL, MS_BIND, NULL) || chdir(jail) || chroot(".") || chdir("/")) _exit(4);
+        close(sock);
         if (setgroups(0, NULL) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid))
             _exit(1);
         prctl(PR_SET_DUMPABLE, 0);

@@ -7,8 +7,10 @@
  * person's pipewire-pulse, packet by packet, as the person:
  *   - commands are an allowlist: play, record (only while the microphone is allowed), the stream's own controls and
  *     latency queries; everything else gets PA_ERR_ACCESS without reaching the server;
- *   - a recording always uses the default source (the requested source and direct_on_input are replaced), so it
- *     can't pick a monitor of other apps' sound;
+ *   - a stream always uses the default device: a playback's sink and a recording's source (and its
+ *     direct_on_input) are replaced, so a recording can't pick a monitor of other apps' sound;
+ *   - a stream's properties are an allowlist (media.name, media.title, a plain media.role): no routing keys
+ *     (target.object, node.*, stream.capture.sink, media.class, pipewire.*), no application.* / window.*;
  *   - the client's properties are replaced: one client "Android" (application.id org.lordos.android, the proxy's own
  *     pid), whatever Android says;
  *   - shared memory and memfd are switched off in the handshake, so every byte goes through the proxy and no fd

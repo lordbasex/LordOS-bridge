@@ -88,8 +88,16 @@ static int put_prop(PfBuf *b, const char *k, const char *v) {
     return pf_put(b, "t", 1) || pf_put(b, k, kl) || put_u32(b, (uint32_t)vl) || pf_put(b, x, 5) || pf_put(b, v, vl);
 }
 
-/* A stream's properties without the ones that say who the client is: application.*, window.* (pipewire-pulse
- * merges a stream's keys over the client's, so a stream could otherwise pose as another app). */
+/* A stream's properties: an allowlist. Only what names the stream for the person (media.name, media.title) and a
+ * plain media.role survive; everything else is dropped: application.* and window.* (pipewire-pulse merges a stream's
+ * keys over the client's, so a stream could pose as another app), and every routing or node key (target.object,
+ * node.target, node.*, stream.capture.sink, media.class, pipewire.*, …), which could send a recording to a monitor or
+ * another app's output, or a playback to another sink. */
+static int role_ok(const uint8_t *v, uint32_t l) {
+    if (l < 2 || l > 17 || v[l - 1]) return 0;
+    for (uint32_t i = 0; i + 1 < l; i++) if (v[i] < 'a' || v[i] > 'z') return 0;
+    return 1;
+}
 static int put_stream_props(PfBuf *b, const uint8_t *p, size_t n) {
     if (pf_put(b, "P", 1)) return -1;
     size_t o = 1;
@@ -97,12 +105,14 @@ static int put_stream_props(PfBuf *b, const uint8_t *p, size_t n) {
         long k = pf_value_size(p + o, n - o);
         const char *key = (const char *)p + o + 1;
         size_t start = o;
-        o += (size_t)k;
-        o += 5;
+        o += (size_t)k + 5;
         long x = pf_value_size(p + o, n - o);
+        const uint8_t *val = p + o + 5;
+        uint32_t vl = (uint32_t)(x - 5);
         o += (size_t)x;
-        if (!strncmp(key, "application.", 12) || !strncmp(key, "window.", 7)) continue;
-        if (pf_put(b, p + start, o - start)) return -1;
+        int keep = !strcmp(key, "media.name") || !strcmp(key, "media.title") ||
+                   (!strcmp(key, "media.role") && role_ok(val, vl));
+        if (keep && pf_put(b, p + start, o - start)) return -1;
     }
     return pf_put(b, "N", 1);
 }
@@ -143,18 +153,18 @@ static int allowed(uint32_t cmd, int mic) {
     }
 }
 
-/* Re-encode a create-stream command: the values are walked one by one; the stream's proplist loses its identity
- * keys; for a recording, the source (values 4 and 5) becomes "the default" and direct_on_input (the first u32 after
- * the proplist) "none". */
+/* Re-encode a create-stream command: the values are walked one by one; the stream's proplist keeps only the allowed
+ * keys; the device (values 4 and 5: the sink of a playback, the source of a recording) becomes "the default", and a
+ * recording's direct_on_input (the first u32 after the proplist) "none". */
 static int rewrite_create(const uint8_t *p, size_t n, int record, PfBuf *out) {
     size_t o = 0;
     int after_props = 0;
     for (int i = 0; o < n; i++) {
         long s = pf_value_size(p + o, n - o);
         if (s < 0 || i > 64) return -1;
-        if (record && i == 4) {
+        if (i == 4) {
             if (p[o] != 'L' || put_u32(out, 0xFFFFFFFFu)) return -1;
-        } else if (record && i == 5) {
+        } else if (i == 5) {
             if ((p[o] != 't' && p[o] != 'N') || pf_put(out, "N", 1)) return -1;
         } else if (p[o] == 'P' && !after_props) {
             if (put_stream_props(out, p + o, (size_t)s)) return -1;
