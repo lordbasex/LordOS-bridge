@@ -15,6 +15,8 @@ TARGET_NATIVE_BRIDGE_CPU_VARIANT :=
 # cbindgen on the build host; Waydroid's x86_64 board adds it. Left out of the TEST image (no Rust toolchain on the
 # shared host); the GL drivers, Intel/AMD Vulkan, lavapipe (swrast) and virtio stay.
 BOARD_MESA3D_VULKAN_DRIVERS := $(filter-out nouveau,$(BOARD_MESA3D_VULKAN_DRIVERS))
+# Flattened APEX payloads (flatten-apex.py, docs/ANDROID-IMAGE.md §3.5): their executables need 0755.
+TARGET_FS_CONFIG_GEN += device/lordos/lordos_android_x86_64/config.fs
 
 # Signing fails closed. A user build must declare how it is signed; it never falls back silently to the
 # AOSP/LineageOS test keys:

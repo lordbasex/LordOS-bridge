@@ -24,6 +24,7 @@ PRODUCT_PACKAGES += LordOSSlim LordOSHome
 # and apps that only use them optionally see "not present".
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.lordos.android=1 \
+    ro.lordos.apex.flattened=true \
     ro.radio.noril=1 \
     ro.telephony.default_network= \
     config.disable_bluetooth=true \

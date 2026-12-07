@@ -10,6 +10,7 @@
 #   build-host.sh sync         sync exactly the committed pinned manifest
 #   build-host.sh patch        apply Waydroid's patches and patches/$BASE/ (build.sh patch)
 #   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record
+#   build-host.sh make <targets>   m <targets> in the build scope (a quick check of one module)
 #   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
 #   build-host.sh stop         thaw and stop a running step's scope (never kill build processes by name)
 #   build-host.sh status       steps done, durations, disk, running scopes, load
@@ -216,26 +217,40 @@ bootstrap() { scoped bootstrap env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE
 sync_() { scoped sync env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$SYNC_JOBS" "$HERE/build.sh" sync; }
 patch_() { bsh "$JOBS" patch; }
 
-build_() {
-    [ "$VARIANT" = userdebug ] || die "build-host.sh builds TEST images only (VARIANT=userdebug); release builds use build.sh + sign.sh"
-    [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host never uses signing keys"
-    "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
-    bsh "$JOBS" copy-device       # after the art: the overlay's wallpaper is generated into device/
-    scoped build bash -c "
+# lunch inside the build scope; the commands that follow run with the product's environment.
+lunch_and() {
+    scoped "$1" bash -c "
         set -eo pipefail
         cd '$TOP'
         source build/envsetup.sh >/dev/null
         # Android 14+ lunch takes <product>-<release>-<variant>; LineageOS names its release config here.
         source vendor/lineage/vars/aosp_target_release
-        lunch $PRODUCT-\$aosp_target_release-$VARIANT
+        lunch $PRODUCT-\$aosp_target_release-$VARIANT >/dev/null
         # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
         # lineage_*; ours is not, so say it is a Lineage build of this device.
         export LINEAGE_BUILD=lordos_android_x86_64
-        m -j$JOBS systemimage vendorimage simg2img
         echo \"OUT=\$OUT\" > '$STATE/out.env'
+        $2
     "
+}
+
+build_() {
+    [ "$VARIANT" = userdebug ] || die "build-host.sh builds TEST images only (VARIANT=userdebug); release builds use build.sh + sign.sh"
+    [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host never uses signing keys"
+    "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
+    bsh "$JOBS" copy-device       # after the art: the overlay's wallpaper is generated into device/
+    # 1. everything, plus the host tools that unpack APEX payloads
+    lunch_and build "m -j$JOBS systemimage vendorimage simg2img deapexer debugfs_static fsck.erofs"
+    # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree,
+    #    then the images are packed again (their outputs are removed so ninja repacks them with the new files)
+    lunch_and flatten "python3 -I '$HERE/flatten-apex.py' \"\$OUT\" \"\$ANDROID_HOST_OUT\" &&
+        rm -f \"\$OUT/system.img\" \"\$OUT/vendor.img\" \"\$OUT/obj/PACKAGING/system_intermediates/system.img\" \"\$OUT/obj/PACKAGING/vendor_intermediates/vendor.img\" &&
+        m -j$JOBS systemimage vendorimage"
     collect
 }
+
+# Any make targets in the build scope, for a quick check of one module: build-host.sh make apexd
+make_() { lunch_and make "m -j$JOBS $*"; }
 
 # Raw ext4 images (lord-droid loop-mounts them), the TEST label and the build record next to them.
 collect() {
@@ -368,6 +383,7 @@ case ${1:-} in
     patch) step patch patch_ ;;
     build) deps >/dev/null && step build build_ ;;
     collect) step collect collect ;;
+    make) shift; deps >/dev/null && step make make_ "$@" ;;
     test-boot) step test-boot test_boot ;;
     status) status ;;
     stop) stop_ ;;
