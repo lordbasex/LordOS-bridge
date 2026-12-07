@@ -70,8 +70,10 @@ REPO_SHA256=05f571deafd6ed6da0d20fa707dde29aa5624dbf35553d697a40dbdd4c8d178a
 REPO_KEY_FPR=8BB9AD793E8E6153AF0F9A4416530D5E920F5C65     # "Repo Maintainer <repo@android.kernel.org>"
 
 # Host packages (Debian 13). The AOSP tree brings its own JDK, clang, flex/bison/m4, make and ninja.
-DEPS_PKGS="git git-lfs python3 curl zip unzip rsync gnupg imagemagick librsvg2-bin libxml2-utils openssh-client"
-DEPS_CMDS="git git-lfs python3 curl zip unzip rsync gpg convert rsvg-convert xmllint ssh scp systemd-run"
+# Waydroid's Mesa is built with meson outside soong (external/mesa3d/android/mesa3d_cross.mk calls the host's
+# meson, ninja, bison, flex, glslangValidator and python3 with mako).
+DEPS_PKGS="git git-lfs python3 curl zip unzip rsync gnupg imagemagick librsvg2-bin libxml2-utils openssh-client meson ninja-build python3-mako glslang-tools bison flex"
+DEPS_CMDS="git git-lfs python3 curl zip unzip rsync gpg convert rsvg-convert xmllint ssh scp systemd-run meson ninja glslangValidator bison flex"
 
 export PATH=$BUILD_ROOT/bin:$PATH
 mkdir -p "$LOGS" "$STATE"
@@ -173,6 +175,7 @@ deps() {
     for c in $DEPS_CMDS; do
         if command -v "$c" >/dev/null; then printf '  ok       %s\n' "$c"; else printf '  MISSING  %s\n' "$c"; miss=1; fi
     done
+    if python3 -c 'import mako' 2>/dev/null; then echo "  ok       python3 mako"; else echo "  MISSING  python3 mako"; miss=1; fi
     echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
     if [ $miss -ne 0 ]; then
         echo "install with (needs the machine owner's OK; this script never runs sudo):"

@@ -11,6 +11,10 @@ TARGET_NATIVE_BRIDGE_ABI :=
 TARGET_NATIVE_BRIDGE_ARCH :=
 TARGET_NATIVE_BRIDGE_ARCH_VARIANT :=
 TARGET_NATIVE_BRIDGE_CPU_VARIANT :=
+# Mesa's Vulkan driver for NVIDIA (nouveau/NVK) is written in Rust and needs rustc with Android targets, bindgen and
+# cbindgen on the build host; Waydroid's x86_64 board adds it. Left out of the TEST image (no Rust toolchain on the
+# shared host); the GL drivers, Intel/AMD Vulkan, lavapipe (swrast) and virtio stay.
+BOARD_MESA3D_VULKAN_DRIVERS := $(filter-out nouveau,$(BOARD_MESA3D_VULKAN_DRIVERS))
 
 # Signing fails closed. A user build must declare how it is signed; it never falls back silently to the
 # AOSP/LineageOS test keys:

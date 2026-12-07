@@ -211,8 +211,12 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
   manifest's and patches' hashes, the fingerprint and security patch, host, limits, tool and package versions,
   per-step durations, output sizes and sha256s.
 - **Host packages** (Debian 13): `git git-lfs python3 curl zip unzip rsync gnupg imagemagick librsvg2-bin
-  libxml2-utils openssh-client`. The tree brings its own JDK, clang, make/ninja and flex/bison/m4. On 2026-12-06
-  `zip`, `imagemagick` and `libxml2-utils` were the ones missing on the maintainer's machine (installed with his OK).
+  libxml2-utils openssh-client meson ninja-build python3-mako glslang-tools bison flex`. The tree brings its own
+  JDK, clang and make/ninja for soong. Waydroid's Mesa is the exception: it is built with the host's meson, ninja,
+  bison, flex, glslangValidator and python3-mako. On 2026-12-06 the maintainer's machine was missing `zip`,
+  `imagemagick` and `libxml2-utils`, which were installed with his OK. The Mesa tools were found missing on
+  2026-12-07, at 49 % of the first build. Mesa's NVIDIA Vulkan driver (NVK) would also need a Rust toolchain
+  with Android targets, so the TEST image leaves it out (`BoardConfig.mk`).
 - **test-boot** moves Waydroid's images and the VM person's Android `/data` aside and always puts them back (also
   on failure). If Android was running, it is restarted with `--multiwin`. The step writes to `~/COORD-droid.txt` and
   refuses to run while `~/COORD-droid-busy` exists. It installs this branch's lord-droid as
@@ -376,5 +380,6 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | 1-minute load near 70 with `CPUQuota` alone | soong (Go) and the JVM start one thread per host CPU; throttled threads stay runnable | heavy steps run under `taskset -c 0-5,10-15` (`CPUSET`) |
 | `systemctl --user stop`: "Cannot perform operation on frozen unit" | a step was stopped while the guard had its scope frozen | `systemctl --user thaw <unit>` first; the guard now thaws on exit |
 | `llvm22-min-tblgen: error while loading shared libraries: libncurses.so.5` | Waydroid's `external/llvm-project` (android-generic, for Mesa) links host tools with `-lncurses`, which resolves to ncurses 5 from the prebuilt glibc 2.17 sysroot. Debian 13 has no libncurses5 | `patches/lineage-23.2/external/llvm-project/0001-host-tools-without-ncurses.patch` drops `-lncurses`, which is unused since LLVM 19 no longer calls `setupterm()` |
+| `meson: command not found` at `MESON_MESA3D/.build.timestamp` (49 % of the build) | Waydroid's Mesa is built by `external/mesa3d/android/mesa3d_cross.mk` with the host's meson, ninja, bison, flex, glslangValidator and python3-mako, outside soong's hermetic tools | `build-host.sh deps` now lists these packages. NVK (nouveau Vulkan, Rust) is dropped from `BOARD_MESA3D_VULKAN_DRIVERS` so that no Rust toolchain is needed |
 | Waydroid's 23.2 board builds `system.img` as erofs | — | our `BoardConfig.mk` sets ext4, because lord-droid and `sign.sh` accept ext4 only |
 | Android 16 has no `system/etc/init/bpfloader.rc`; lord-droid's edit of it failed | netbpfload runs from the Tethering APEX | lord-droid edits that file only when it exists. Waydroid's base-patches-36 already let netbpfload/netd run without `bpf(2)` |
