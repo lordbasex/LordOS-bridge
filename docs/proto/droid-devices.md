@@ -36,9 +36,13 @@ real camera ──(lord-server: camera permission for "Android", capgate_video_o
     (`uid=<n>`, 0600, outside every container), never by what a container's `/dev` says. Lending is refused while
     another person holds the lease and their Android runs; an unreadable or malformed lease counts as held; a lease
     whose holder's Android no longer runs is stale (its `/dev` died with it) and is taken over. The lease is released
-    only after a return that reset the filter and left no node. As extra checks (fail closed): another person's unit
-    whose `DeviceAllow` names the device, or whose `/dev` holds a node of it, or that can't be inspected, also means
-    "held"; the `/dev` scans count hitting their depth or entry caps as "held" / "not clean".
+    only after a return that reset the filter and left no node. The other authority is the other units' cgroup filter:
+    a unit whose `DeviceAllow` names the device holds it (a container can't open a device its filter doesn't allow,
+    whatever its `/dev` contains). Another container's `/dev` belongs to that person, so it is never allowed to deny
+    someone their **own** loopback: it is scanned only for the shared `LordOS Android` device, where a filter that
+    can't be read or a scan that is inconclusive (its depth or entry caps, a directory it can't open) counts as held.
+    Tested: another uid's container with 5000 entries and nesting past the cap in its `/dev` does not block lending
+    `LordOS Android <uid>`, and does block the shared device (`prototype/android/camera-dos-test.sh`).
   - sets the unit's device filter to its baseline plus that one node (`systemctl set-property --runtime`, the list
     emptied first with `DeviceAllow=`).
   - creates the node **inside the container's mount namespace** (a child `setns`es into it, so every path and every
