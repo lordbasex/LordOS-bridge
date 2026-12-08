@@ -63,7 +63,7 @@ chmod 755 "$W/nsenter"
 mount --bind "$W/nsenter" /usr/bin/nsenter || { echo "droid-app-cli-test: skipped: can't bind over /usr/bin/nsenter"; exit 0; }
 export FAKE="$W" FAKE_UID="$U" FAKE_VC=7 FAKE_MODE=ok FAKE_SLOWREAD=
 sleep 300 & ALIVE=$!
-CG=$(sed -n 's/^0:://p' "/proc/$ALIVE/cgroup")
+CG=/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/$ALIVE/cgroup")   # as container.c writes it: the filesystem path
 state() { printf 'pid=%s\nstarted=1.000\nlauncher_s=%s\ncgroup=%s/android\nrender=\nshared=on\n' "$ALIVE" "$1" "${2:-$CG}" > "$R/state"; chmod 640 "$R/state"; }
 head -c 5000 /dev/urandom > "$W/a.apk"
 SHA=$(sha256sum "$W/a.apk" | cut -c1-64)
@@ -89,7 +89,7 @@ state -1.00
 check "not running (launcher not up)" "$(inst org.a.b 7 5000)" 5
 check "remove an image app" "$(rem com.android.settings)" 3
 check "remove org.lordos.*" "$(rem org.lordos.home)" 3
-state 12.50 /not/its/unit
+state 12.50 /sys/fs/cgroup/system.slice/lordos-android-9999.service
 check "a pid outside Android's unit isn't entered" "$(inst org.a.b 7 5000)" 5
 state 12.50
 

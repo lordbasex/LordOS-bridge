@@ -192,8 +192,13 @@ int droid_state_lock(const char *run) {
 }
 
 int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg) {
-    /* the state's cgroup= is "<the unit's cgroup>/android"; the pid must be in that unit's tree (cgroup v2's "0::" line) */
-    if (!proc_cgroup || !state_cg || state_cg[0] != '/') return 0;
+    /* the state's cgroup= is the supervisor's cg_svc (container.c): "/sys/fs/cgroup<the unit's cgroup>/android", a
+     * filesystem path, while /proc/<pid>/cgroup's "0::" line holds the path inside the hierarchy: drop the mount point
+     * first. The pid must be in that unit's tree. */
+    static const char mnt[] = "/sys/fs/cgroup";
+    if (!proc_cgroup || !state_cg || strncmp(state_cg, mnt, sizeof mnt - 1)) return 0;
+    state_cg += sizeof mnt - 1;
+    if (state_cg[0] != '/') return 0;
     const char *slash = strrchr(state_cg, '/');
     size_t un = (size_t)(slash - state_cg);
     if (!un) return 0;
