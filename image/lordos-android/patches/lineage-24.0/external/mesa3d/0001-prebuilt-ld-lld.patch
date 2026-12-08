@@ -1,0 +1,14 @@
+diff --git a/android/mesa3d_cross.mk b/android/mesa3d_cross.mk
+index 53e8870..8b0fc35 100644
+--- a/android/mesa3d_cross.mk
++++ b/android/mesa3d_cross.mk
+@@ -252,7 +252,8 @@ $(MESON_GEN_FILES_TARGET): PREPROCESS_MESON_CONFIGS:=$(PREPROCESS_MESON_CONFIGS)
+ $(MESON_GEN_FILES_TARGET): MESON_GEN_DIR:=$(MESON_GEN_DIR)
+ $(MESON_GEN_FILES_TARGET): $(sort $(shell find -L $(MESA3D_TOP) -not -path '*/\.*'))
+ 	mkdir -p $(dir $@)
+-	echo -e '#!/bin/bash -e\nexec ld.lld "$${@/-lc++/}"' > $(dir $@)/ld.lld
++	# lordos-android: the prebuilt clang's own ld.lld (a host lld is not a build dependency)
++	echo -e '#!/bin/bash -e\nexec $(AOSP_ABSOLUTE_PATH)/$(dir $(firstword $(PRIVATE_CC)))ld.lld "$${@/-lc++/}"' > $(dir $@)/ld.lld
+ 	chmod +x $(dir $@)/ld.lld
+ 	echo -e "[properties]\n"                                                                                                  \
+ 		"c_args = [$(foreach flag,$(call filter-c-flags,$(m-c-flags)),'$(flag)', ) \

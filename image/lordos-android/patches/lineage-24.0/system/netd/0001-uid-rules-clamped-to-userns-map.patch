@@ -1,0 +1,57 @@
+diff --git a/server/RouteController.cpp b/server/RouteController.cpp
+index 2f0e8e2..4601ec0 100644
+--- a/server/RouteController.cpp
++++ b/server/RouteController.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include "RouteController.h"
+ 
++#include <stdio.h>
+ #include <arpa/inet.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -100,6 +101,27 @@ rtattr FRATTR_FWMARK    = { U16_RTA_LENGTH(sizeof(uint32_t)),           FRA_FWMA
+ rtattr FRATTR_FWMASK    = { U16_RTA_LENGTH(sizeof(uint32_t)),           FRA_FWMASK };
+ rtattr FRATTR_UID_RANGE = { U16_RTA_LENGTH(sizeof(fib_rule_uid_range)), FRA_UID_RANGE };
+ 
++// lordos-android: the highest uid mapped in this process's user namespace (all of them outside one).
++static uid_t maxMappedUid() {
++    static const uid_t cached = [] {
++        uid_t best = 0;
++        bool any = false;
++        if (FILE* f = fopen("/proc/self/uid_map", "re")) {
++            unsigned long inside, outside, count;
++            while (fscanf(f, "%lu %lu %lu", &inside, &outside, &count) == 3) {
++                if (count == 0) continue;
++                unsigned long long last = (unsigned long long)inside + count - 1;
++                if (last >= INVALID_UID) last = INVALID_UID - 1;
++                if (!any || last > best) best = (uid_t)last;
++                any = true;
++            }
++            fclose(f);
++        }
++        return any ? best : (uid_t)(INVALID_UID - 1);
++    }();
++    return cached;
++}
++
+ rtattr RTATTR_TABLE     = { U16_RTA_LENGTH(sizeof(uint32_t)),           RTA_TABLE };
+ rtattr RTATTR_OIF       = { U16_RTA_LENGTH(sizeof(uint32_t)),           RTA_OIF };
+ rtattr RTATTR_PRIO      = { U16_RTA_LENGTH(sizeof(uint32_t)),           RTA_PRIORITY };
+@@ -298,6 +320,16 @@ int padInterfaceName(const char* input, char* name, size_t* length, uint16_t* pa
+ 
+     bool isUidRule = (uidStart != INVALID_UID);
+ 
++    // lordos-android: in lord-droid's user namespace only part of the uid space is mapped, and the kernel
++    // refuses (EINVAL) a rule whose uid range names an unmapped uid, such as the per-app default-network rules
++    // that cover every uid (0-4294967294). No process can run as an unmapped uid, so clamp the range to the
++    // mapped part; a range wholly outside it matches nobody and is skipped.
++    if (isUidRule) {
++        const uid_t maxUid = maxMappedUid();
++        if (uidStart > maxUid) return 0;
++        if (uidEnd > maxUid) uidEnd = maxUid;
++    }
++
+     // Assemble a rule request and put it in an array of iovec structures.
+     fib_rule_hdr rule = {
+         .action = ruleType,

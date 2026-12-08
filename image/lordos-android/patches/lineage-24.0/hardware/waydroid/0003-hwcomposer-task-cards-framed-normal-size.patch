@@ -1,0 +1,111 @@
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index ba87879..e4be0a3 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -77,6 +77,7 @@
+ #include "viewporter-client-protocol.h"
+ #include "presentation-time-client-protocol.h"
+ #include "xdg-shell-client-protocol.h"
++#include "xdg-decoration-unstable-v1-client-protocol.h"
+ #include "tablet-unstable-v2-client-protocol.h"
+ #include "pointer-constraints-unstable-v1-client-protocol.h"
+ #include "pointer-gestures-unstable-v1-client-protocol.h"
+@@ -1000,6 +1001,8 @@ void window::minimize() {
+ }
+ 
+ window::~window() {
++    if (decoration)
++        zxdg_toplevel_decoration_v1_destroy(decoration);
+     if (xdg_toplevel)
+         xdg_toplevel_destroy(xdg_toplevel);
+     if (xdg_surface)
+@@ -1136,6 +1139,10 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+      * creates its bootstrap toplevel before the HIDL services are registered,
+      * so the display is already sized by the time any task can post. */
+     bool calibrating = conn->is_ctl && (!display->height || !display->width);
++    /* An app's own card in multi-window mode (not the full UI, not a helper
++     * window such as the keyboard): a normal desktop window, not maximized. */
++    const bool task_card = display->per_task_windows.load()
++            && window->taskID != "0" && window->taskID != "none";
+ 
+     wp_fractional_scale_v1* fs = nullptr;
+     if (calibrating && conn->fractional_scale_manager) {
+@@ -1156,6 +1163,19 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+         window->xdg_toplevel = xdg_surface_get_toplevel(window->xdg_surface);
+         assert(window->xdg_toplevel);
+         xdg_toplevel_add_listener(window->xdg_toplevel, &xdg_toplevel_listener, window.get());
++
++        /* A task card is an app window on the host desktop: ask the host to
++         * frame it (title bar, move, resize) the way it frames its own apps.
++         * Without xdg-decoration a host draws nothing around a client that
++         * draws nothing itself. Before the first commit, as the protocol
++         * wants; a host that answers client-side just leaves it unframed. */
++        if (task_card && conn->decoration_manager) {
++            window->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
++                    conn->decoration_manager, window->xdg_toplevel);
++            if (window->decoration)
++                zxdg_toplevel_decoration_v1_set_mode(window->decoration,
++                        ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
++        }
+     } else if (conn->shell) {
+         window->shell_surface =
+             wl_shell_get_shell_surface(conn->shell, window->surface);
+@@ -1183,7 +1203,7 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+      * yet sent is missing from the creation params. qtmir snapshots app_id at
+      * surface creation and ignores later changes, leaving the window
+      * mislabeled under the generic "Waydroid" app. */
+-    if (display->isMaximized || calibrating) {
++    if (calibrating || (display->isMaximized && !task_card)) {
+         window->set_maximize(true);
+     }
+ 
+@@ -3623,6 +3643,9 @@ registry_handle_global(void *data, struct wl_registry *registry,
+         conn->wm_base = (struct xdg_wm_base*)wl_registry_bind(registry,
+                 id, &xdg_wm_base_interface, 1);
+         xdg_wm_base_add_listener(conn->wm_base, &xdg_wm_base_listener, conn);
++    } else if (strcmp(interface, "zxdg_decoration_manager_v1") == 0) {
++        conn->decoration_manager = (struct zxdg_decoration_manager_v1 *)wl_registry_bind(
++                registry, id, &zxdg_decoration_manager_v1_interface, 1);
+     } else if(strcmp(interface, "wl_shell") == 0) {
+         conn->shell = (struct wl_shell *)wl_registry_bind(
+                 registry, id, &wl_shell_interface, 1);
+@@ -3960,6 +3983,7 @@ static void reset_wayland_globals(struct wl_conn *conn) {
+     conn->android_wlegl = nullptr;
+     conn->dmabuf = nullptr;
+     conn->wm_base = nullptr;
++    conn->decoration_manager = nullptr;
+     conn->tablet_manager = nullptr;
+     conn->tablet_seat = nullptr;
+     conn->pointer_constraints = nullptr;
+@@ -4132,6 +4156,8 @@ static void wl_conn_stop(struct wl_conn *conn) {
+ }
+ 
+ static void wl_conn_destroy(struct wl_conn *conn) {
++    if (conn->decoration_manager)
++        zxdg_decoration_manager_v1_destroy(conn->decoration_manager);
+     if (conn->wm_base)
+         xdg_wm_base_destroy(conn->wm_base);
+ 
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index e2127c6..440cc47 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -224,6 +224,8 @@ struct wl_conn {
+     struct android_wlegl *android_wlegl;
+     struct zwp_linux_dmabuf_v1 *dmabuf;
+     struct xdg_wm_base *wm_base;
++    /* xdg-decoration: task cards ask the host for its own frame (LordOS) */
++    struct zxdg_decoration_manager_v1 *decoration_manager = nullptr;
+     struct zwp_tablet_manager_v2* tablet_manager;
+     struct zwp_tablet_seat_v2 *tablet_seat;
+     struct zwp_pointer_constraints_v1 *pointer_constraints;
+@@ -336,6 +338,9 @@ struct window {
+     struct wl_shell_surface *shell_surface;
+     struct xdg_surface *xdg_surface;
+     struct xdg_toplevel *xdg_toplevel;
++    /* Server-side frame for a task card (see window::create); destroyed
++     * before xdg_toplevel, as xdg-decoration requires. */
++    struct zxdg_toplevel_decoration_v1 *decoration = nullptr;
+ 
+     /* Used for the background color */
+     bool dedicated_background_surface;

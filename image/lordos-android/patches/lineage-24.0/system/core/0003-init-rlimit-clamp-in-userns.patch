@@ -1,0 +1,26 @@
+diff --git a/init/service_utils.cpp b/init/service_utils.cpp
+index 9343962..1f95324 100644
+--- a/init/service_utils.cpp
++++ b/init/service_utils.cpp
+@@ -286,6 +286,21 @@ Result<void> SetProcessAttributes(const ProcessAttributes& attr, InterprocessFif
+ 
+     for (const auto& rlimit : attr.rlimits) {
+         if (setrlimit(rlimit.first, &rlimit.second) == -1) {
++            // lordos-android: in lord-droid's user namespace init has no CAP_SYS_RESOURCE over the host, so a
++            // service cannot get a hard limit above the one init itself runs with (init.rc lowers memlock to
++            // 64 KiB; keystore2 and netd ask for more), and init aborted keystore2, a critical process, on
++            // every start. On EPERM, clamp to the hard limit we have; the service runs with that limit.
++            struct rlimit have, clamped = rlimit.second;
++            if (errno == EPERM && getrlimit(rlimit.first, &have) == 0) {
++                if (clamped.rlim_max > have.rlim_max) clamped.rlim_max = have.rlim_max;
++                if (clamped.rlim_cur > clamped.rlim_max) clamped.rlim_cur = clamped.rlim_max;
++                if (setrlimit(rlimit.first, &clamped) == 0) {
++                    LOG(WARNING) << "setrlimit(" << rlimit.first << ") clamped to the hard limit "
++                                 << clamped.rlim_max;
++                    continue;
++                }
++                errno = EPERM;
++            }
+             return ErrnoErrorf("setrlimit({}, {{rlim_cur={}, rlim_max={}}}) failed", rlimit.first,
+                                rlimit.second.rlim_cur, rlimit.second.rlim_max);
+         }

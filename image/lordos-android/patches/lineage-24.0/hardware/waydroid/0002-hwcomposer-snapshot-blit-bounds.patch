@@ -1,0 +1,33 @@
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 64f7a4b..ba87879 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -121,11 +121,26 @@ static bool load_task_snapshot_file(struct window *window, struct buffer *buf) {
+         size_t src_size = (size_t)hdr.row_bytes * hdr.height;
+         std::vector<uint8_t> src(src_size);
+         ok = read(fd, src.data(), src_size) == (ssize_t)src_size;
++        /* The card buffer is written row by row at 4 bytes a pixel and a
++         * stride of width * 4 (create_shm_wl_buffer): refuse any buffer that
++         * is not a 32 bpp SHM mapping at least that large, so a metadata size
++         * or format that disagrees with the mapping can never write past it. */
++        const uint32_t dw = buf->metadata.width, dh = buf->metadata.height;
++        const uint32_t fmt = buf->metadata.format;
++        const uint64_t dstride = (uint64_t)dw * 4;
++        if (ok && !(buf->isShm && buf->shm_data && buf->shm_data != MAP_FAILED
++                    && (fmt == HAL_PIXEL_FORMAT_RGBA_8888 || fmt == HAL_PIXEL_FORMAT_RGBX_8888
++                        || fmt == HAL_PIXEL_FORMAT_BGRA_8888)
++                    && dw > 0 && dh > 0 && dw < 16384 && dh < 16384
++                    && buf->size > 0 && dstride * dh <= (uint64_t)buf->size)) {
++            ALOGW("task %s: snapshot not blitted, card buffer %ux%u format %u size %d does not fit",
++                  window->taskID.c_str(), dw, dh, fmt, buf->size);
++            ok = false;
++        }
+         if (ok) {
+-            uint32_t dw = buf->metadata.width, dh = buf->metadata.height;
+             for (uint32_t y = 0; y < dh; y++) {
+                 const uint8_t *srow = src.data() + (size_t)((uint64_t)y * hdr.height / dh) * hdr.row_bytes;
+-                uint32_t *drow = (uint32_t *)buf->shm_data + (size_t)y * dw;
++                uint32_t *drow = (uint32_t *)((uint8_t *)buf->shm_data + (size_t)y * dstride);
+                 for (uint32_t x = 0; x < dw; x++) {
+                     uint32_t c = ((const uint32_t *)srow)[(uint64_t)x * hdr.width / dw];
+                     drow[x] = (c & 0xFF00FF00) | ((c & 0xFF0000) >> 16) | ((c & 0xFF) << 16);

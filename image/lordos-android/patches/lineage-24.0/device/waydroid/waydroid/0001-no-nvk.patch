@@ -1,0 +1,15 @@
+diff --git a/device.mk b/device.mk
+index a8a21b8..2e810f3 100644
+--- a/device.mk
++++ b/device.mk
+@@ -138,8 +138,8 @@ ifneq ($(filter %_x86 %_x86_64,$(TARGET_PRODUCT)),)
+ PRODUCT_PACKAGES += \
+     vulkan.intel \
+     vulkan.intel_hasvk \
+-    vulkan.radeon \
+-    vulkan.nouveau
++    vulkan.radeon
++# lordos-android: no vulkan.nouveau (NVK needs a Rust toolchain with Android targets on the build host)
+ else
+ PRODUCT_PACKAGES += \
+     vulkan.freedreno \

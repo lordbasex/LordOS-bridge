@@ -1,0 +1,380 @@
+diff --git a/hwcomposer/Android.bp b/hwcomposer/Android.bp
+index 9b6919a..bca8cd3 100644
+--- a/hwcomposer/Android.bp
++++ b/hwcomposer/Android.bp
+@@ -36,6 +36,7 @@ cc_library_shared {
+         "vendor.waydroid.display@1.3",
+         "vendor.waydroid.task@1.0",
+         "vendor.waydroid.task@1.1",
++        "vendor.waydroid.task@1.2",
+         "vendor.waydroid.window@1.0",
+         "vendor.waydroid.window@1.1",
+         "vendor.waydroid.window@1.2",
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index d11c3ee..5e74000 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -574,6 +574,54 @@ window_owns_display_geometry(struct window *window)
+     return !display->seen_activation.load();
+ }
+ 
++/* The host resized a freeform task's card (kTaskFrames): resize the task the
++ * same, keeping its origin, moved back inside the display if the new size
++ * would leave it. The configure is surface coordinates from the host; the
++ * task frame is display pixels from SurfaceFlinger. Everything is bounded to
++ * the display and computed in 64 bits; only a card's own task is resized. */
++static void request_task_resize(struct window *window, int32_t width, int32_t height)
++{
++    struct display *display = window->conn->dpy;
++    constexpr int64_t kMinW = 160, kMinH = 120, kMaxEdge = 16384;
++    if (display->task_resize == nullptr || width <= 1 || height <= 1
++            || width > kMaxEdge || height > kMaxEdge)
++        return;
++    const std::string &id = window->taskID;
++    if (id.empty() || id.size() > 10 || !std::all_of(id.begin(), id.end(), [](char c) { return c >= '0' && c <= '9'; }))
++        return;
++    const unsigned long long tid = strtoull(id.c_str(), nullptr, 10);
++    if (tid == 0 || tid > INT32_MAX)
++        return;
++
++    int64_t fx, fy, fw, fh, dw, dh;
++    {
++        std::scoped_lock lock(display->windowsMutex);
++        fx = window->frame_x; fy = window->frame_y;
++        fw = window->frame_w; fh = window->frame_h;
++        dw = display->width; dh = display->height;
++    }
++    /* No frame yet: the task has not drawn, there is nothing to resize. */
++    if (fw <= 0 || fh <= 0 || dw < kMinW || dh < kMinH || dw > kMaxEdge || dh > kMaxEdge)
++        return;
++    const double scale = display->scale > 0 ? display->scale : 1.0;
++    const int64_t w = std::clamp<int64_t>(llround(width * scale), kMinW, dw);
++    const int64_t h = std::clamp<int64_t>(llround(height * scale), kMinH, dh);
++    if (w == fw && h == fh) {
++        window->requested_w = window->requested_h = 0;
++        return;
++    }
++    if (w == window->requested_w && h == window->requested_h)
++        return;
++    const int64_t left = std::clamp<int64_t>(fx, 0, dw - w);
++    const int64_t top = std::clamp<int64_t>(fy, 0, dh - h);
++    window->requested_w = w;
++    window->requested_h = h;
++    auto ret = display->task_resize->resizeTask((uint32_t)tid, (int32_t)left, (int32_t)top,
++                                                (int32_t)(left + w), (int32_t)(top + h));
++    if (!ret.isOk() || !(bool)ret)
++        ALOGW("resizeTask %s to %" PRId64 "x%" PRId64 " not done", id.c_str(), w, h);
++}
++
+ static bool accept_card_geometry(struct window *window, int32_t width, int32_t height)
+ {
+     if (window->conn->is_ctl) return true;
+@@ -702,6 +750,14 @@ xdg_toplevel_handle_configure(void *data, struct xdg_toplevel *,
+ 		return;
+ 	}
+ 
++    /* A freeform card's configure is about its task only. */
++    if (kTaskFrames && display->per_task_windows.load() && window->conn->is_ctl
++            && window->taskID != "0" && window->taskID != "none") {
++        window->owns_display_geometry = false;
++        request_task_resize(window, width, height);
++        return;
++    }
++
+     /* A task toplevel's configure describes its card, not the Android
+      * display. Lomiri sizes each card differently in the spread, and a tiling
+      * host resizes every card whenever any window appears, so only the window
+@@ -4441,6 +4497,8 @@ create_display(const char *gralloc)
+     display->task = IWaydroidTask::getService();
+     if (display->task != nullptr && property_get_bool("persist.waydroid.targeted_input", true))
+         display->task_input = ::vendor::waydroid::task::V1_1::IWaydroidTask::castFrom(display->task);
++    if (display->task != nullptr && kTaskFrames)
++        display->task_resize = ::vendor::waydroid::task::V1_2::IWaydroidTask::castFrom(display->task);
+     display->deactivate_thread = std::thread(deactivate_worker, display);
+     display->resize_thread = std::thread(resize_worker, display);
+     display->conn_worker_thread = std::thread(conn_worker, display);
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index fee3d8f..f8bd368 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -54,6 +54,7 @@
+ #include <cutils/properties.h>
+ #include <vendor/waydroid/task/1.0/IWaydroidTask.h>
+ #include <vendor/waydroid/task/1.1/IWaydroidTask.h>
++#include <vendor/waydroid/task/1.2/IWaydroidTask.h>
+ #include <wayland-util.h>
+ #include <wayland-client.h>
+ 
+@@ -379,6 +380,10 @@ struct window {
+      * under windowsMutex. */
+     int32_t frame_x = 0, frame_y = 0, frame_w = 0, frame_h = 0;
+     int32_t applied_x = 0, applied_y = 0, applied_w = 0, applied_h = 0;
++    /* The size last asked of Android for this task (resizeTask), so a
++     * configure repeating it, or Android's adjusted answer, asks nothing
++     * more. Wayland thread only. */
++    int64_t requested_w = 0, requested_h = 0;
+ 
+     std::atomic<bool> configured;
+ 
+@@ -892,6 +897,8 @@ struct display {
+     sp<IWaydroidTask> task;
+     /* Set when task@1.1 is there and persist.waydroid.targeted_input allows. */
+     sp<::vendor::waydroid::task::V1_1::IWaydroidTask> task_input;
++    /* task@1.2, for resizing a freeform task when the host resizes its card. */
++    sp<::vendor::waydroid::task::V1_2::IWaydroidTask> task_resize;
+ 
+     const hwc_procs_t *procs;
+     bool needHotplug;
+diff --git a/interfaces/task/1.0/default/Android.bp b/interfaces/task/1.0/default/Android.bp
+index dc9dc13..98284d5 100644
+--- a/interfaces/task/1.0/default/Android.bp
++++ b/interfaces/task/1.0/default/Android.bp
+@@ -37,5 +37,6 @@ cc_binary {
+         "libutils",
+         "vendor.waydroid.task@1.0",
+         "vendor.waydroid.task@1.1",
++        "vendor.waydroid.task@1.2",
+     ],
+ }
+diff --git a/interfaces/task/1.0/default/WaydroidTask.cpp b/interfaces/task/1.0/default/WaydroidTask.cpp
+index a0daa71..cb17f2e 100644
+--- a/interfaces/task/1.0/default/WaydroidTask.cpp
++++ b/interfaces/task/1.0/default/WaydroidTask.cpp
+@@ -17,6 +17,7 @@
+ #include "WaydroidTask.h"
+ 
+ #include <android/api-level.h>
++#include <cstdint>
+ #include <log/log.h>
+ #include <utils/String16.h>
+ #include <utils/String8.h>
+@@ -207,6 +208,37 @@ Return<void> WaydroidTask::getAppName(const hidl_string& packageName, getAppName
+     return Void();
+ }
+ 
++/* The host resized the window that shows this task. Only a sane rectangle
++ * goes to Android: non-negative, at least a usable window, at most a large
++ * display, sizes computed in 64 bits. Android clamps it further to the display
++ * and the app's own minimum size, and refuses tasks that cannot be resized
++ * (resizeTask checks canResizeTask, so only freeform tasks move). */
++static constexpr int32_t kMinTaskWidth = 160, kMinTaskHeight = 120, kMaxTaskEdge = 16384;
++
++Return<bool> WaydroidTask::resizeTask(uint32_t taskID, int32_t left, int32_t top, int32_t right,
++                                      int32_t bottom) {
++    const int64_t w = (int64_t)right - left, h = (int64_t)bottom - top;
++    if (taskID == 0 || taskID > (uint32_t)INT32_MAX || left < 0 || top < 0
++            || right > kMaxTaskEdge || bottom > kMaxTaskEdge
++            || w < kMinTaskWidth || h < kMinTaskHeight) {
++        ALOGW("resizeTask(%u): refused rectangle %d,%d-%d,%d", taskID, left, top, right, bottom);
++        return false;
++    }
++    sp<IActivityTaskManager> atm = getActivityTaskManager();
++    if (atm == nullptr) {
++        ALOGE("resizeTask(%u): activity_task service unavailable", taskID);
++        return false;
++    }
++    /* RESIZE_MODE_USER: a resize the person made (keeps the window). */
++    constexpr int32_t kResizeModeUser = 1;
++    auto status = atm->resizeTask((int32_t)taskID, left, top, right, bottom, kResizeModeUser);
++    if (!status.isOk()) {
++        ALOGE("resizeTask(%u) failed: %s", taskID, status.toString8().c_str());
++        return false;
++    }
++    return true;
++}
++
+ }  // namespace implementation
+ }  // namespace V1_0
+ }  // namespace task
+diff --git a/interfaces/task/1.0/default/WaydroidTask.h b/interfaces/task/1.0/default/WaydroidTask.h
+index d1d4d6a..38de370 100644
+--- a/interfaces/task/1.0/default/WaydroidTask.h
++++ b/interfaces/task/1.0/default/WaydroidTask.h
+@@ -18,7 +18,7 @@
+ 
+ #include <binder/IBinder.h>
+ #include <binder/IServiceManager.h>
+-#include <vendor/waydroid/task/1.1/IWaydroidTask.h>
++#include <vendor/waydroid/task/1.2/IWaydroidTask.h>
+ #include <hidl/MQDescriptor.h>
+ #include <hidl/Status.h>
+ 
+@@ -49,7 +49,7 @@ using ::lineageos::waydroid::IPlatform;
+ 
+ using TouchPoint = ::vendor::waydroid::task::V1_1::IWaydroidTask::TouchPoint;
+ 
+-struct WaydroidTask : public ::vendor::waydroid::task::V1_1::IWaydroidTask {
++struct WaydroidTask : public ::vendor::waydroid::task::V1_2::IWaydroidTask {
+     // Methods from ::vendor::waydroid::task::V1_0::IWaydroidTask follow.
+     Return<void> setFocusedTask(uint32_t taskID) override;
+     Return<void> removeTask(uint32_t taskID) override;
+@@ -59,6 +59,9 @@ struct WaydroidTask : public ::vendor::waydroid::task::V1_1::IWaydroidTask {
+     Return<bool> injectTaskTouch(uint32_t taskID, int32_t action, int64_t downTime,
+                                  int64_t eventTime, const hidl_vec<TouchPoint>& pointers) override;
+     Return<void> setKeyTarget(uint32_t taskID) override;
++    // Methods from ::vendor::waydroid::task::V1_2::IWaydroidTask follow.
++    Return<bool> resizeTask(uint32_t taskID, int32_t left, int32_t top, int32_t right,
++                            int32_t bottom) override;
+   private:
+     sp<IActivityTaskManager> getActivityTaskManager();
+     sp<IPlatform> getPlatform();
+diff --git a/interfaces/task/1.0/default/binder-interfaces/IActivityTaskManager.cpp b/interfaces/task/1.0/default/binder-interfaces/IActivityTaskManager.cpp
+index a6c2c82..619a143 100644
+--- a/interfaces/task/1.0/default/binder-interfaces/IActivityTaskManager.cpp
++++ b/interfaces/task/1.0/default/binder-interfaces/IActivityTaskManager.cpp
+@@ -22,6 +22,9 @@ IMPLEMENT_META_INTERFACE(ActivityTaskManager, "android.app.IActivityTaskManager"
+ ::android::binder::Status IActivityTaskManagerDefault::removeAllVisibleRecentTasks() {
+   return ::android::binder::Status::fromStatusT(::android::UNKNOWN_TRANSACTION);
+ }
++::android::binder::Status IActivityTaskManagerDefault::resizeTask(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) {
++  return ::android::binder::Status::fromStatusT(::android::UNKNOWN_TRANSACTION);
++}
+ 
+ }  // namespace app
+ 
+@@ -125,6 +128,38 @@ BpActivityTaskManager::BpActivityTaskManager(const ::android::sp<::android::IBin
+   return _aidl_status;
+ }
+ 
++::android::binder::Status BpActivityTaskManager::resizeTask(int32_t taskId, int32_t left, int32_t top,
++                                                         int32_t right, int32_t bottom, int32_t resizeMode) {
++  /* IActivityTaskManager.aidl: void resizeTask(int taskId, in Rect bounds, int resizeMode).
++   * A non-null typed parcelable is an int32 1 followed by Rect.writeToParcel
++   * (left, top, right, bottom). */
++  ::android::Parcel _aidl_data;
++  ::android::Parcel _aidl_reply;
++  ::android::status_t _aidl_ret_status = ::android::OK;
++  ::android::binder::Status _aidl_status;
++  _aidl_ret_status = _aidl_data.writeInterfaceToken(getInterfaceDescriptor());
++  if (_aidl_ret_status == ::android::OK) _aidl_ret_status = _aidl_data.writeInt32(taskId);
++  if (_aidl_ret_status == ::android::OK) _aidl_ret_status = _aidl_data.writeInt32(1);
++  if (_aidl_ret_status == ::android::OK) _aidl_ret_status = _aidl_data.writeInt32(left);
++  if (_aidl_ret_status == ::android::OK) _aidl_ret_status = _aidl_data.writeInt32(top);
++  if (_aidl_ret_status == ::android::OK) _aidl_ret_status = _aidl_data.writeInt32(right);
++  if (_aidl_ret_status == ::android::OK) _aidl_ret_status = _aidl_data.writeInt32(bottom);
++  if (_aidl_ret_status == ::android::OK) _aidl_ret_status = _aidl_data.writeInt32(resizeMode);
++  if (_aidl_ret_status != ::android::OK) {
++    _aidl_status.setFromStatusT(_aidl_ret_status);
++    return _aidl_status;
++  }
++  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 49 /* resizeTask */, _aidl_data, &_aidl_reply);
++  if (_aidl_ret_status != ::android::OK) {
++    _aidl_status.setFromStatusT(_aidl_ret_status);
++    return _aidl_status;
++  }
++  _aidl_ret_status = _aidl_status.readFromParcel(_aidl_reply);
++  if (_aidl_ret_status != ::android::OK)
++    _aidl_status.setFromStatusT(_aidl_ret_status);
++  return _aidl_status;
++}
++
+ }  // namespace app
+ 
+ }  // namespace android
+diff --git a/interfaces/task/1.0/default/binder-interfaces/include/android/app/BpActivityTaskManager.h b/interfaces/task/1.0/default/binder-interfaces/include/android/app/BpActivityTaskManager.h
+index 016e6b9..51b37d4 100644
+--- a/interfaces/task/1.0/default/binder-interfaces/include/android/app/BpActivityTaskManager.h
++++ b/interfaces/task/1.0/default/binder-interfaces/include/android/app/BpActivityTaskManager.h
+@@ -17,6 +17,8 @@ public:
+   ::android::binder::Status setFocusedTask(int32_t taskId) override;
+   ::android::binder::Status removeTask(int32_t taskId, bool* _aidl_return) override;
+   ::android::binder::Status removeAllVisibleRecentTasks() override;
++  ::android::binder::Status resizeTask(int32_t taskId, int32_t left, int32_t top,
++                                       int32_t right, int32_t bottom, int32_t resizeMode) override;
+ };  // class BpActivityTaskManager
+ 
+ }  // namespace app
+diff --git a/interfaces/task/1.0/default/binder-interfaces/include/android/app/IActivityTaskManager.h b/interfaces/task/1.0/default/binder-interfaces/include/android/app/IActivityTaskManager.h
+index ddaac5c..6c3735e 100644
+--- a/interfaces/task/1.0/default/binder-interfaces/include/android/app/IActivityTaskManager.h
++++ b/interfaces/task/1.0/default/binder-interfaces/include/android/app/IActivityTaskManager.h
+@@ -17,6 +17,9 @@ public:
+   virtual ::android::binder::Status setFocusedTask(int32_t taskId) = 0;
+   virtual ::android::binder::Status removeTask(int32_t taskId, bool* _aidl_return) = 0;
+   virtual ::android::binder::Status removeAllVisibleRecentTasks() = 0;
++  /* bounds: left, top, right, bottom (android.graphics.Rect) */
++  virtual ::android::binder::Status resizeTask(int32_t taskId, int32_t left, int32_t top,
++                                               int32_t right, int32_t bottom, int32_t resizeMode) = 0;
+ };  // class IActivityTaskManager
+ 
+ class IActivityTaskManagerDefault : public IActivityTaskManager {
+@@ -25,6 +28,7 @@ public:
+   ::android::binder::Status setFocusedTask(int32_t taskId) override;
+   ::android::binder::Status removeTask(int32_t taskId, bool* _aidl_return) override;
+   ::android::binder::Status removeAllVisibleRecentTasks() override;
++  ::android::binder::Status resizeTask(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) override;
+ 
+ };
+ 
+diff --git a/interfaces/task/1.0/default/service.cpp b/interfaces/task/1.0/default/service.cpp
+index c13cc94..242eb5c 100644
+--- a/interfaces/task/1.0/default/service.cpp
++++ b/interfaces/task/1.0/default/service.cpp
+@@ -25,7 +25,7 @@
+ using android::hardware::configureRpcThreadpool;
+ using android::hardware::joinRpcThreadpool;
+ 
+-using vendor::waydroid::task::V1_1::IWaydroidTask;
++using vendor::waydroid::task::V1_2::IWaydroidTask;
+ using vendor::waydroid::task::V1_0::implementation::WaydroidTask;
+ 
+ using android::OK;
+diff --git a/interfaces/task/1.2/Android.bp b/interfaces/task/1.2/Android.bp
+new file mode 100644
+index 0000000..95aaa21
+--- /dev/null
++++ b/interfaces/task/1.2/Android.bp
+@@ -0,0 +1,16 @@
++// This file is autogenerated by hidl-gen -Landroidbp.
++
++hidl_interface {
++    name: "vendor.waydroid.task@1.2",
++    root: "vendor.waydroid",
++    system_ext_specific: true,
++    srcs: [
++        "IWaydroidTask.hal",
++    ],
++    interfaces: [
++        "android.hidl.base@1.0",
++        "vendor.waydroid.task@1.0",
++        "vendor.waydroid.task@1.1",
++    ],
++    gen_java: true,
++}
+diff --git a/interfaces/task/1.2/IWaydroidTask.hal b/interfaces/task/1.2/IWaydroidTask.hal
+new file mode 100644
+index 0000000..34e5624
+--- /dev/null
++++ b/interfaces/task/1.2/IWaydroidTask.hal
+@@ -0,0 +1,31 @@
++/*
++ * Copyright (C) 2026 The Waydroid Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package vendor.waydroid.task@1.2;
++
++import @1.1::IWaydroidTask;
++
++interface IWaydroidTask extends @1.1::IWaydroidTask {
++    /**
++     * Resize (and place) a freeform task, as when the person resizes the
++     * host window that shows it. Display pixels, right and bottom exclusive.
++     * The service refuses a rectangle that is empty, smaller than a usable
++     * window or not inside the display; Android may still adjust it (minimum
++     * sizes, aspect ratio). Returns false when refused or when Android could
++     * not be asked.
++     */
++    resizeTask(uint32_t taskID, int32_t left, int32_t top, int32_t right, int32_t bottom)
++        generates (bool requested);
++};
