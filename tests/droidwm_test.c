@@ -194,7 +194,48 @@ static void fuzz(void) {
         uint32_t w, h;
         dw_png_check((unsigned char *)buf, n, &w, &h);
         dw_png_check_export((unsigned char *)buf, n);
+        dw_state_ready(buf, n);                                        /* the state file is root's, but read as untrusted */
     }
+}
+
+/* waiting for an Android that is starting (ws237: launch 40 ms after android-start, 23 s before the launcher) */
+static void t_wait(void) {
+    const char *up = "pid=1234\nstarted=100.000\nlauncher_s=23.41\ncgroup=/x/android\nrender=\nshared=on\n";
+    const char *starting = "pid=1234\nstarted=100.000\nlauncher_s=-1.00\ncgroup=/x/android\n";
+    CHECK(dw_state_ready(up, strlen(up)) == 1);
+    CHECK(dw_state_ready(starting, strlen(starting)) == 0);
+    CHECK(dw_state_ready("pid=1\n", 6) == 0);                         /* no launcher_s line yet */
+    CHECK(dw_state_ready("", 0) == 0);
+    CHECK(dw_state_ready(NULL, 0) == -1);
+    CHECK(dw_state_ready("launcher_s=0.00\n", 16) == 1);
+    CHECK(dw_state_ready("launcher_s=7", 12) == 1);                     /* no final newline */
+    CHECK(dw_state_ready("launcher_s=\n", 12) == 0);
+    CHECK(dw_state_ready("launcher_s=abc\n", 15) == 0);
+    CHECK(dw_state_ready("launcher_s=1.2.3\n", 17) == 0);
+    CHECK(dw_state_ready("launcher_s=nan\n", 15) == 0);
+    CHECK(dw_state_ready("xlauncher_s=5\n", 14) == 0);                 /* exact key only */
+    CHECK(dw_state_ready("launcher_s=5", 5) == 0);                      /* the length bounds the read */
+    CHECK(dw_state_ready("busy=install\nlauncher_s=3.00\n", 28) == 1);
+
+    /* frozen: "not running" at once, whatever else */
+    CHECK(dw_wait_step(1, 1, 0, 1) == DW_WAIT_OFF);
+    CHECK(dw_wait_step(1, 1, 1, 1) == DW_WAIT_OFF);
+    /* ready, or the state can't be read: the request goes, its answer decides */
+    CHECK(dw_wait_step(0, 1, 1, 1) == DW_WAIT_CALL);
+    CHECK(dw_wait_step(0, 1, -1, 1) == DW_WAIT_CALL);
+    CHECK(dw_wait_step(0, 1, 1, 0) == DW_WAIT_CALL);
+    /* starting: wait while time remains, then "not running" */
+    CHECK(dw_wait_step(0, 1, 0, 1) == DW_WAIT_POLL);
+    CHECK(dw_wait_step(0, 1, 0, 0) == DW_WAIT_OFF);
+    /* no unit (stopped): no waiting, the request answers at once as before */
+    CHECK(dw_wait_step(0, 0, 0, 1) == DW_WAIT_CALL);
+    CHECK(dw_wait_step(0, 0, 1, 1) == DW_WAIT_CALL);
+
+    CHECK(dw_wait_again(1, 0, 1, 1) == 1);
+    CHECK(dw_wait_again(0, 0, 1, 1) == 0);                              /* an answer is taken as it is */
+    CHECK(dw_wait_again(1, 1, 1, 1) == 0);                              /* paused meanwhile */
+    CHECK(dw_wait_again(1, 0, 0, 1) == 0);                              /* stopped meanwhile */
+    CHECK(dw_wait_again(1, 0, 1, 0) == 0);                              /* time is up */
 }
 
 int main(void) {
@@ -204,6 +245,7 @@ int main(void) {
     t_png();
     t_png_export();
     t_export_list();
+    t_wait();
     fuzz();
     if (fails) { fprintf(stderr, "%d failures\n", fails); return 1; }
     puts("droidwm: all tests passed");

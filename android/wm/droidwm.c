@@ -269,3 +269,32 @@ int dw_pkg_hidden(const char *pkg) {
     for (int i = 0; sys[i]; i++) if (pkg && !strcmp(pkg, sys[i])) return 1;
     return 0;
 }
+
+int dw_state_ready(const char *text, size_t len) {
+    if (!text) return -1;
+    for (size_t i = 0; i < len;) {
+        size_t e = i;
+        while (e < len && text[e] != '\n') e++;
+        if (e - i > 11 && !memcmp(text + i, "launcher_s=", 11)) {
+            /* lord-droid writes "%.2f": -1.00 until the launcher is up, then its seconds after start */
+            size_t k = i + 11, digits = 0;
+            if (text[k] == '-') return 0;
+            for (; k < e && text[k] >= '0' && text[k] <= '9'; k++) digits++;
+            if (k < e && text[k] == '.') for (k++; k < e && text[k] >= '0' && text[k] <= '9'; k++) {}
+            return digits && k == e ? 1 : 0;
+        }
+        i = e + 1;
+    }
+    return 0;
+}
+
+int dw_wait_step(int frozen, int unit, int state, int left) {
+    if (frozen) return DW_WAIT_OFF;                  /* paused: nothing to wait for (LordOS thaws before it asks) */
+    if (state == 1 || state < 0) return DW_WAIT_CALL;  /* ready, or can't tell: the answer decides */
+    if (!unit) return DW_WAIT_CALL;                  /* no unit: the call answers "not running" at once, as before */
+    return left ? DW_WAIT_POLL : DW_WAIT_OFF;        /* starting: wait, bounded */
+}
+
+int dw_wait_again(int not_ready, int frozen, int unit, int left) {
+    return not_ready && !frozen && unit && left;
+}

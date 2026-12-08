@@ -67,4 +67,22 @@ int dw_applist_is_export(const char *text, size_t len);
  * Android's Settings stays visible, as "Android settings". */
 int dw_pkg_hidden(const char *pkg);
 
+/* Waiting for an Android that is starting (lord-droid-wm launch right after LordOS started it: the unit is up ~20 s
+ * before Android's launcher is). The supervisor's state file (/run/lordos-android/<uid>/state, root's, mode 0644):
+ * 1 when its "launcher_s=" line holds a value >= 0 (the launcher is up), 0 when it says -1 or has no such line (still
+ * starting, or restarting its system services), -1 for no text. Only decides whether to wait: the root side checks
+ * every request again whatever this says. */
+int dw_state_ready(const char *text, size_t len);
+
+/* One step of the wait before a request. frozen: the unit's cgroup is frozen (LordOS paused Android); unit: the unit's
+ * cgroup exists (started or starting); state: dw_state_ready's answer, or -1 when the file can't be read (ENOENT is 0);
+ * left: time remains. DW_WAIT_CALL send the request now; DW_WAIT_POLL look again shortly; DW_WAIT_OFF answer "Android
+ * is not running" (exit 3) at once: paused, stopped, or still not ready when the time ran out. */
+enum { DW_WAIT_CALL, DW_WAIT_POLL, DW_WAIT_OFF };
+int dw_wait_step(int frozen, int unit, int state, int left);
+
+/* After a request: 1 when its answer means "not ready yet" (not_ready: no socket, or "err no-list"/"err busy") and the
+ * unit is still starting (up, not frozen) with time left: wait and send it again; 0 to take the answer as it is. */
+int dw_wait_again(int not_ready, int frozen, int unit, int left);
+
 #endif

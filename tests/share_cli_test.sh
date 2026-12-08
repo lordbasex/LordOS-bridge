@@ -14,6 +14,8 @@ trap 'kill $srv 2>/dev/null; wait $srv 2>/dev/null; rm -rf "$t"' EXIT
 i=0; while [ ! -S "$t/run/ctl.sock" ] && [ $i -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
 S="$t/run/ctl.sock"
 fails=0
+# hermetic: never this machine's own Android unit (a LordOS desktop may run one); no unit by default
+LORD_DROID_CGROUP="$t/nounit"; export LORD_DROID_CGROUP
 u=$(id -u)
 check() {   # expected-rc expected-stdout args...
     want_rc=$1 want_out=$2
@@ -59,6 +61,44 @@ out=$(LORD_DROID_CGROUP="$t/cg" LORD_DROID_CTL="$S" ./build/lord-droid-wm launch
 [ "$rc" = 3 ] && [ -z "$out" ] || { echo "FAIL: frozen -> rc $rc '$out' (want 3)" >&2; fails=$((fails + 1)); }
 echo 0 > "$t/cg/cgroup.freeze"
 check 7 "[app][$u][launch][org.fdroid.fdroid]" launch org.fdroid.fdroid
+
+# Android starting (ws237): the unit up, its launcher not yet. launch waits, then goes through once launcher_s is set;
+# a paused or stopped unit still answers 3 at once, and so does one still not ready when the wait runs out.
+mkdir -p "$t/unit"; echo 0 > "$t/unit/cgroup.freeze"
+wl() { LORD_DROID_CGROUP="$t/unit" LORD_DROID_WAIT_S=${W:-10} LORD_DROID_CTL="$S" ./build/lord-droid-wm "$@" 2>/dev/null; }
+printf 'pid=1\nstarted=1.000\nlauncher_s=-1.00\n' > "$t/run/state"
+( sleep 1.5; printf 'pid=1\nstarted=1.000\nlauncher_s=23.41\n' > "$t/run/state.new"; mv "$t/run/state.new" "$t/run/state" ) & bg=$!
+t0=$(date +%s.%N); out=$(wl launch org.fdroid.fdroid); rc=$?; t1=$(date +%s.%N)
+wait $bg
+[ "$rc" = 7 ] && [ "$out" = "[app][$u][launch][org.fdroid.fdroid]" ] || { echo "FAIL: starting -> rc $rc '$out' (want 7)" >&2; fails=$((fails + 1)); }
+awk "BEGIN { exit !($t1 - $t0 >= 1.2) }" || { echo "FAIL: launch did not wait for the launcher" >&2; fails=$((fails + 1)); }
+rm -f "$t/run/state"   # the unit up, no state file yet (the supervisor still setting up): waits too
+( sleep 1; printf 'launcher_s=2.00\n' > "$t/run/state" ) & bg=$!
+out=$(wl launch org.fdroid.fdroid); rc=$?; wait $bg
+[ "$rc" = 7 ] || { echo "FAIL: no state yet -> rc $rc (want 7)" >&2; fails=$((fails + 1)); }
+printf 'launcher_s=-1.00\n' > "$t/run/state"
+( sleep 1; echo 1 > "$t/unit/cgroup.freeze" ) & bg=$!
+t0=$(date +%s); out=$(wl launch org.fdroid.fdroid); rc=$?; t1=$(date +%s); wait $bg
+[ "$rc" = 3 ] && [ -z "$out" ] && [ $((t1 - t0)) -lt 5 ] || { echo "FAIL: paused while waiting -> rc $rc '$out' (want 3 soon)" >&2; fails=$((fails + 1)); }
+echo 0 > "$t/unit/cgroup.freeze"
+mkdir -p "$t/unit2"; echo 0 > "$t/unit2/cgroup.freeze"
+( sleep 1; rm -rf "$t/unit2" ) & bg=$!
+t0=$(date +%s); out=$(LORD_DROID_CGROUP="$t/unit2" LORD_DROID_WAIT_S=10 LORD_DROID_CTL="$S" ./build/lord-droid-wm launch org.fdroid.fdroid 2>/dev/null); rc=$?; t1=$(date +%s); wait $bg
+[ "$rc" = 7 ] && [ $((t1 - t0)) -lt 5 ] || { echo "FAIL: stopped while waiting -> rc $rc (want the request sent at once: 7 here)" >&2; fails=$((fails + 1)); }
+t0=$(date +%s); out=$(W=1 wl launch org.fdroid.fdroid); rc=$?; t1=$(date +%s)
+[ "$rc" = 3 ] && [ -z "$out" ] || { echo "FAIL: never ready -> rc $rc '$out' (want 3)" >&2; fails=$((fails + 1)); }
+[ $((t1 - t0)) -lt 4 ] || { echo "FAIL: the wait was not bounded" >&2; fails=$((fails + 1)); }
+echo 1 > "$t/unit/cgroup.freeze"
+out=$(wl launch org.fdroid.fdroid); rc=$?
+[ "$rc" = 3 ] || { echo "FAIL: paused before -> rc $rc (want 3)" >&2; fails=$((fails + 1)); }
+echo 0 > "$t/unit/cgroup.freeze"
+out=$(LORD_DROID_WAIT_S=1 LORD_DROID_CGROUP="$t/unit" LORD_DROID_CTL="$S" ./build/lord-droid-wm share-targets image/png 2>/dev/null); rc=$?
+[ "$rc" = 7 ] || { echo "FAIL: share-targets doesn't wait -> rc $rc (want 7)" >&2; fails=$((fails + 1)); }
+# the socket not there yet while the unit starts (launcher_s already set by a stale file): waits for it too
+printf 'launcher_s=2.00\n' > "$t/run/state"
+out=$(LORD_DROID_WAIT_S=1 LORD_DROID_CGROUP="$t/unit" LORD_DROID_CTL="$t/run/none.sock" ./build/lord-droid-wm launch org.fdroid.fdroid 2>/dev/null); rc=$?
+[ "$rc" = 3 ] || { echo "FAIL: no socket while starting -> rc $rc (want 3 after the wait)" >&2; fails=$((fails + 1)); }
+rm -f "$t/run/state"
 
 # sync through the socket, into a scratch XDG_DATA_HOME
 x="$t/xdg"

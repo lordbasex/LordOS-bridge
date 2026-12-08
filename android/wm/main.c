@@ -16,7 +16,9 @@
  * (/run/lordos-android/<uid>/ctl.sock, android/launcher/ctlproto.h; decision B, approved 2026-12-08): one request line a
  * call, checked here with the same grammar the root side checks again (package grammar and Android's installed list,
  * drop ids, MIME types, settings values, sizes). Exit codes: the verb's own, 2 refused, 3 Android isn't running,
- * 4 not an installed app. Extra verbs: `info PACKAGE` (App info), `apply-settings KEY=VALUE...` (locale, tz, dark,
+ * 4 not an installed app. `launch` (and, briefly, `share` and `info`) wait for an Android that is still starting (its
+ * unit up, its launcher not yet: the state file's launcher_s) instead of answering 3 at once; paused or stopped still
+ * answer 3 at once (ctl_verb). Extra verbs: `info PACKAGE` (App info), `apply-settings KEY=VALUE...` (locale, tz, dark,
  * accent), `resize PACKAGE WIDTH HEIGHT` (hook N2).
  *
  * sync and watch read the export of our image's LordOSIconExport (docs/ANDROID.md §3.2) through the socket's `list` and
@@ -48,6 +50,8 @@
 
 
 #define LIST_MAX (1 << 20)
+#define WAIT_LAUNCH_S 120                                   /* launch: Android started on demand (ctl_verb) */
+#define WAIT_SHORT_S  8                                     /* share, info: inside lord-server's 30 s verb limit */
 #define WM_PROG     "/usr/lib/lordos/bin/lord-droid-wm"     /* what the entries' Exec= runs */
 static char ctl_sock[200];                                  /* /run/lordos-android/<uid>/ctl.sock (LORD_DROID_CTL: tests) */
 
@@ -111,18 +115,52 @@ static int same_file(const char *path, const char *data, size_t n) {
 /* One request on the person's control socket (ctlproto.h). The answer's exit code (>= 0) with its output in *out
  * (malloc'd, NUL-terminated, at most CTL_OUT_MAX bytes); -1: no socket (Android isn't running); -2: "err <word>" (in
  * err); -3: anything else. 35 s at most. */
-/* 1 while LordOS has the person's Android paused (systemctl freeze of lordos-android-<uid>.service: the supervisor is
- * frozen too, so a request would wait for nothing); LORD_DROID_CGROUP: tests */
-static int android_frozen(void) {
-    char p[300], c = 0;
+/* the person's Android unit's cgroup folder (lordos-android-<uid>.service); LORD_DROID_CGROUP: tests */
+static void unit_cgroup(char *p, size_t n) {
     const char *e = getenv("LORD_DROID_CGROUP");
-    if (e && e[0] == '/') snprintf(p, sizeof p, "%.250s/cgroup.freeze", e);
-    else snprintf(p, sizeof p, "/sys/fs/cgroup/system.slice/lordos-android-%u.service/cgroup.freeze", (unsigned)getuid());
+    if (e && e[0] == '/') snprintf(p, n, "%.250s", e);
+    else snprintf(p, n, "/sys/fs/cgroup/system.slice/lordos-android-%u.service", (unsigned)getuid());
+}
+
+/* 1 while LordOS has the person's Android paused (systemctl freeze of lordos-android-<uid>.service: the supervisor is
+ * frozen too, so a request would wait for nothing) */
+static int android_frozen(void) {
+    char d[280], p[300], c = 0;
+    unit_cgroup(d, sizeof d);
+    snprintf(p, sizeof p, "%s/cgroup.freeze", d);
     int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return 0;
     int r = read(fd, &c, 1) == 1 && c == '1';
     close(fd);
     return r;
+}
+
+/* 1 while the unit runs (started or still starting): its cgroup exists */
+static int android_unit_up(void) {
+    char d[280];
+    struct stat st;
+    unit_cgroup(d, sizeof d);
+    return !stat(d, &st) && S_ISDIR(st.st_mode);
+}
+
+/* the supervisor's state file next to the control socket: dw_state_ready's answer (0 also when there is none yet),
+ * -1 when it can't be read */
+static int android_state(void) {
+    char p[sizeof ctl_sock + 8], b[4096];
+    const char *slash = strrchr(ctl_sock, '/');
+    if (!slash) return -1;
+    snprintf(p, sizeof p, "%.*s/state", (int)(slash - ctl_sock), ctl_sock);
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    ssize_t n = read(fd, b, sizeof b);
+    close(fd);
+    return n < 0 ? -1 : dw_state_ready(b, (size_t)n);
+}
+
+static double mono_s(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + t.tv_nsec / 1e9;
 }
 
 static int ctl_call(const char *line, char **out, size_t *outn, char *err, size_t en) {
@@ -167,11 +205,35 @@ static int ctl_call(const char *line, char **out, size_t *outn, char *err, size_
 }
 
 /* a verb's answer as lord-droid-wm's own exit: the output to stdout, the code passed through; Android not running 3,
- * refused 2, not an installed app 4, anything else 1 */
-static int ctl_verb(const char *line) {
+ * refused 2, not an installed app 4, anything else 1. wait_s > 0: while Android is starting (its unit up, not paused,
+ * its launcher not up yet; or the socket or the app list not there yet) wait for it, at most wait_s seconds, then
+ * send the request; paused or stopped still answer 3 at once (dw_wait_step, dw_wait_again). */
+static int ctl_verb(const char *line, int wait_s) {
     char *out, err[40];
     size_t n;
-    int rc = ctl_call(line, &out, &n, err, sizeof err);
+    int rc, told = 0;
+    double until = mono_s() + wait_s;
+    for (;;) {
+        if (wait_s > 0) {
+            int step = dw_wait_step(android_frozen(), android_unit_up(), android_state(), mono_s() < until);
+            if (step == DW_WAIT_OFF) { rc = -1; break; }
+            if (step == DW_WAIT_POLL) {
+                if (!told++) fprintf(stderr, "lord-droid-wm: waiting for Android to start (at most %d s)\n", wait_s);
+                struct timespec ts = { 0, 500000000 };
+                nanosleep(&ts, NULL);
+                continue;
+            }
+        }
+        rc = ctl_call(line, &out, &n, err, sizeof err);
+        int not_ready = rc == -1 || (rc == -2 && (!strcmp(err, "no-list") || !strcmp(err, "busy")));
+        if (wait_s > 0 && dw_wait_again(not_ready, android_frozen(), android_unit_up(), mono_s() < until)) {
+            if (!told++) fprintf(stderr, "lord-droid-wm: waiting for Android to start (at most %d s)\n", wait_s);
+            struct timespec ts = { 0, 500000000 };
+            nanosleep(&ts, NULL);
+            continue;
+        }
+        break;
+    }
     if (rc >= 0) {
         fwrite(out, 1, n, stdout);
         free(out);
@@ -371,16 +433,25 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "props")) return cmd_props();
     if (!strcmp(argv[1], "settings")) return cmd_settings();
     /* the verbs: one request line, checked here by the same grammar the supervisor checks again (exit 2 refused) */
-    static const char *const verbs[][2] = { { "launch", "launch" }, { "info", "info" }, { "share", "share" },
-        { "share-targets", "share-targets" }, { "apply-settings", "settings" }, { "resize", "resize" } };
+    /* the third column: how long the verb waits for an Android that is starting. launch is what a launcher entry's
+     * Exec runs right after LordOS started Android on demand (its launcher is up ~20 s after the unit, ws237): up to
+     * WAIT_LAUNCH_S. share and info run under lord-server's 30 s verb limit (droidshare.c DSH_VERB_MS), the verb
+     * itself up to 20 s, so they wait WAIT_SHORT_S at most. The others answer at once, as before. LORD_DROID_WAIT_S
+     * (1..600, tests) replaces every non-zero wait. */
+    static const struct { const char *arg, *verb; int wait_s; } verbs[] = { { "launch", "launch", WAIT_LAUNCH_S },
+        { "info", "info", WAIT_SHORT_S }, { "share", "share", WAIT_SHORT_S }, { "share-targets", "share-targets", 0 },
+        { "apply-settings", "settings", 0 }, { "resize", "resize", 0 } };
     for (size_t v = 0; v < sizeof verbs / sizeof verbs[0]; v++) {
-        if (strcmp(argv[1], verbs[v][0])) continue;
+        if (strcmp(argv[1], verbs[v].arg)) continue;
         char line[CTL_LINE_MAX];
-        size_t o = (size_t)snprintf(line, sizeof line, "%s", verbs[v][1]);
+        size_t o = (size_t)snprintf(line, sizeof line, "%s", verbs[v].verb);
         for (int i = 2; i < argc && o < sizeof line; i++) o += (size_t)snprintf(line + o, sizeof line - o, " %s", argv[i]);
         CtlReq rq;
         if (o >= sizeof line || ctl_parse(line, o, &rq)) { fprintf(stderr, "lord-droid-wm: %s: refused arguments\n", argv[1]); return SHARE_EXIT_ARGS; }
-        return ctl_verb(line);
+        int wait_s = verbs[v].wait_s;
+        const char *we = getenv("LORD_DROID_WAIT_S");
+        if (wait_s && we && atoi(we) >= 1 && atoi(we) <= 600) wait_s = atoi(we);
+        return ctl_verb(line, wait_s);
     }
     const char *list = NULL;
     int every = 5;
