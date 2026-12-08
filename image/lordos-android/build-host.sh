@@ -55,6 +55,9 @@ TOP=${TOP:-$BUILD_ROOT/src-$BASE}
 DIST=${DIST:-$BUILD_ROOT/dist}
 LOGS=${LOGS:-$BUILD_ROOT/logs}
 STATE=$BUILD_ROOT/state/$BASE
+# Scope units carry the base, so that status/stop/retune of one base never touch another base's build
+# running at the same time from another checkout (e.g. lineage-23.2 and lineage-24.0).
+UNIT_PREFIX=lordos-android-$BASE
 LORDOS=${LORDOS:-$(cd "$REPO_TOP/../LordOS" 2>/dev/null && pwd || echo /srv/lordos-android/LordOS)}
 VARIANT=${VARIANT:-userdebug}
 PRODUCT=lordos_android_x86_64
@@ -161,7 +164,7 @@ step() {
 
 # A heavy command inside a transient user scope with the limits, plus the load/RAM guard watching it.
 scoped() {
-    local unit=lordos-android-$1-$$; shift
+    local unit=$UNIT_PREFIX-$1-$$; shift
     guard "$unit" &
     local g=$!
     set +e
@@ -537,14 +540,14 @@ status() {
     for s in "$STATE"/*.last; do [ -f "$s" ] && echo "  $(basename "$s" .last): $(cat "$s")"; done
     df -h --output=used,avail "$BUILD_ROOT" | tail -1 | sed 's/^/  disk used\/free: /'
     du -sh "$BUILD_ROOT" 2>/dev/null | sed 's/^/  build root: /'
-    systemctl --user list-units --no-legend 'lordos-android-*' 2>/dev/null | sed 's/^/  running: /'
+    systemctl --user list-units --no-legend "$UNIT_PREFIX-*" 2>/dev/null | sed 's/^/  running: /'
     echo "  load: $(cut -d' ' -f1-3 /proc/loadavg); available RAM: $(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo) GB"
 }
 
 # Stop a running heavy step: thaw first (systemd refuses to stop a frozen unit), then stop the scope.
 stop_() {
     local u
-    for u in $(systemctl --user list-units --no-legend --plain 'lordos-android-*' | awk '{print $1}'); do
+    for u in $(systemctl --user list-units --no-legend --plain "$UNIT_PREFIX-*" | awk '{print $1}'); do
         systemctl --user thaw "$u" 2>/dev/null || true
         systemctl --user stop "$u" && echo "stopped $u"
     done
@@ -576,7 +579,7 @@ vm_import() {
 # Narrow (or widen back) a build that is already running, live: its scope's CPUs, quota and memory
 retune_build() {
     local s
-    for s in $(systemctl --user list-units --type=scope --state=active --no-legend 'lordos-android-*' | awk '{print $1}'); do
+    for s in $(systemctl --user list-units --type=scope --state=active --no-legend "$UNIT_PREFIX-*" | awk '{print $1}'); do
         systemctl --user set-property --runtime "$s" AllowedCPUs="$1" CPUQuota="$2" MemoryHigh="$3" MemoryMax="$4" \
             && echo "build scope $s: CPUs $1, CPUQuota $2, MemoryHigh $3, MemoryMax $4"
     done

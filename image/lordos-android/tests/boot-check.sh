@@ -265,17 +265,26 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             if grep -qE '^ *\* Task\{.*com\.android\.documentsui.*mode=freeform' "$RES/activities-2.txt"; then
                 log "PASS second app: DocumentsUI in a freeform task"; else log "FAIL second app: DocumentsUI not in a freeform task"; fi
             DS=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
-            # every freeform task's bounds (task line, then its mBounds), checked against the display
-            awk -v ds="$DS" '
+            # every freeform task's bounds (task line, then its mBounds), checked against the display. A task the
+            # LordOS session itself sized (its window placement, logged by the hwcomposer as "the host asked for")
+            # may span the work area; it must still stay inside the display. Android alone must never open one that big.
+            HOSTSIZED=$(sh_ logcat -d | sed -n 's/.*hwcomposer: task \([0-9]*\): the host asked for.*/\1/p' | sort -u | tr '\n' ' ')
+            awk -v ds="$DS" -v hs=" $HOSTSIZED" '
                 BEGIN { split(ds, d, " ") }
-                /^ *\* Task\{/ { ff = ($0 ~ /mode=freeform/ && $0 ~ /type=standard/); name = $0; sub(/.*A=[0-9]+:/, "", name); sub(/ .*/, "", name); next }
+                /^ *\* Task\{/ { ff = ($0 ~ /mode=freeform/ && $0 ~ /type=standard/); name = $0; sub(/.*A=[0-9]+:/, "", name); sub(/ .*/, "", name)
+                                  tid = $0; sub(/.*#/, "", tid); sub(/ .*/, "", tid); next }
                 ff && /mBounds=Rect\(/ {
                     b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - |, /, " ", b); split(b, r, " ")
-                    if (r[3] > r[1]) { n++; if (r[1] < 0 || r[2] < 0 || r[3] > d[1] || r[4] > d[2] || (r[3]-r[1]) * 10 > d[1] * 9 || (r[4]-r[2]) * 10 > d[2] * 9) bad = bad " " name "(" b ")" }
+                    if (r[3] > r[1]) { n++
+                        if (r[1] < 0 || r[2] < 0 || r[3] > d[1] || r[4] > d[2]) bad = bad " " name "(" b ")"
+                        else if ((r[3]-r[1]) * 10 > d[1] * 9 || (r[4]-r[2]) * 10 > d[2] * 9) {
+                            if (index(hs, " " tid " ")) host = host " " name "#" tid; else bad = bad " " name "(" b ")" } }
                     ff = 0 }
-                END { if (d[1] == "") print "FAIL windows: no display size"; else if (bad != "") print "FAIL windows: past or over 90 % of the " d[1] "x" d[2] " display:" bad; else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" }
+                END { if (d[1] == "") print "FAIL windows: no display size"
+                      else if (bad != "") print "FAIL windows: past the " d[1] "x" d[2] " display or opened by Android over 90 % of it:" bad
+                      else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" (host != "" ? "; sized by the LordOS session:" host : "") }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
-            sh_ logcat -d | grep -E 'opened at .* display: asking for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            sh_ logcat -d | grep -E 'first frame|opened at .* display: asking for|the host asked for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
         fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
         grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
@@ -291,3 +300,7 @@ sh_ dumpsys meminfo | sed -n '/Total RAM/,/Lost RAM/p' > "$RES/meminfo.txt" || t
 "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
 true   # logcat, logs and crash files: collect_diag (finish)
 log "checks done"
+# A failed check fails the run (the exit trap still restores Waydroid's images and /data and hands over the results)
+NFAIL=$(grep -c ' FAIL ' "$RES/summary.txt" || true)
+if [ "${NFAIL:-0}" -gt 0 ]; then log "RESULT: $NFAIL check(s) failed"; exit 1; fi
+log "RESULT: all checks passed"

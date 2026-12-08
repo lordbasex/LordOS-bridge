@@ -372,17 +372,21 @@ int main(int argc, char **argv) {
          * in closed mode and shows nothing), so set it, then start the app's launcher activity in freeform windowing (5):
          * Android 16 puts it in the display's desk as a task of its own size, which the hwcomposer shows as a normal-size
          * LordOS window (a plain start lands fullscreen until a desk is active). The package is
-         * checked (letters, digits, '_' and dots) before it goes into the shell command. */
+         * checked (letters, digits, '_' and dots) before it goes into the shell command. Right after
+         * sys.boot_completed the package manager can still answer "No activity found" for an app in /data, so the
+         * lookup is retried for at most 10 s (20 tries, 0.5 s apart) before giving up. */
         if (i + 3 != argc || strcmp(argv[i + 1], "launch") || !pkg_ok(argv[i + 2])) return usage();
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
         char t[16], sh[1024];
         const char *p = argv[i + 2];
         snprintf(t, sizeof t, "%d", pid);
         snprintf(sh, sizeof sh,
-                 "setprop waydroid.active_apps %s && "
-                 "a=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
-                 "-c android.intent.category.LAUNCHER %s | tail -1) && "
-                 "case $a in */*) exec am start -W --windowingMode 5 -n \"$a\" ;; *) echo \"no launcher activity\" >&2; exit 1 ;; esac",
+                 "setprop waydroid.active_apps %s || exit 1; n=0; "
+                 "while :; do a=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                 "-c android.intent.category.LAUNCHER %s | tail -1); "
+                 "case $a in */*) exec am start -W --windowingMode 5 -n \"$a\" ;; esac; "
+                 "n=$((n + 1)); [ $n -lt 20 ] || break; sleep 0.5; done; "
+                 "echo \"no launcher activity\" >&2; exit 1",
                  p, p);
         char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/sh", "-c", sh, NULL };
         execv(av[0], av);

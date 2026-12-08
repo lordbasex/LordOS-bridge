@@ -1,0 +1,31 @@
+--- a/device.mk
++++ b/device.mk
+@@ -68,9 +68,7 @@
+     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
+     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml
+ 
+-# Bluetooth HAL
+-PRODUCT_PACKAGES += \
+-    android.hardware.bluetooth@1.1-service.sim
++# Bluetooth HAL: none (lordos-android: no Bluetooth in a desktop container; docs/ANDROID-IMAGE.md §4.1)
+ 
+ # Camera
+ USE_CAMERA_V4L2_HAL := true
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -45,15 +45,6 @@
+         </interface>
+     </hal>
+     <hal format="hidl">
+-        <name>android.hardware.bluetooth</name>
+-        <transport>hwbinder</transport>
+-        <version>1.1</version>
+-        <interface>
+-            <name>IBluetoothHci</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+-    <hal format="hidl">
+         <name>android.hardware.camera.provider</name>
+         <transport>hwbinder</transport>
+         <version>2.7</version>

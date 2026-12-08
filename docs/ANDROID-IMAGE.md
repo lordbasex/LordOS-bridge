@@ -188,12 +188,51 @@ no permission and opens no socket. Lineage's own `WayDroidService` keeps writing
 
 Measurements to fill on the first build (target: smaller and faster than Waydroid VANILLA):
 
-| | Waydroid VANILLA (LineageOS 20) | lordos-android |
+| | Waydroid VANILLA (LineageOS 20, Android 13) | lordos-android TEST, round 13 (LineageOS 23.2, Android 16) |
 |---|---|---|
-| Download (system + vendor) | 847 + 190 MB | — |
-| On disk | 1.83 + 0.56 GB | — |
-| Boot to `sys.boot_completed`, warm | ~53–57 s (55 s quoted) | — |
-| Memory 60 s after boot (cgroup) | 1277 MiB | — |
+| Download (system + vendor) | 847 + 190 MB (zip) | about 1091 + 200 MB (gzip -6 of the images; no download format chosen yet) |
+| On disk | 1.83 + 0.56 GB | 2.58 + 0.64 GB |
+| Boot to `sys.boot_completed`, warm, same VM | 12.4, 12.6, 11.9 s (earlier run: 12.9, 12.4 s) | 14.9, 24.2, 15.5 s |
+| Memory 60 s after boot, nothing launched (service cgroup `memory.current`) | 1782, 1781, 1796 MiB (earlier run: 1796, 1782 MiB) | 1987, 1904, 1973 MiB |
+
+Method (2026-12-08): the local test VM (8 vCPU, 16 GB, no GPU, software rendering), the same `lord-droid` build for
+both images, `--multiwin` (ours also `--native-route`), each image's own warm `/data`; per boot: stop, start, time until
+`sys.boot_completed` is 1, then 60 s with nothing launched, then the service cgroup's `memory.current`. The host's disk was
+quiet (IO pressure "full" under 0.2 %). The first boot after swapping images is not counted (VANILLA's was 19.2 s and
+2686 MiB). The older VANILLA figures (55 s, 1277 MiB) were taken on VM 148 (4 vCPU, 6 GB, balloon) and are not comparable.
+Result: the image is not yet smaller or faster than VANILLA: about 3 s slower to boot and about 190 MiB (11 %) more memory,
+on a newer Android (16 against 13). With F-Droid and DocumentsUI open the cgroup reads 3.2–3.3 GB after a first boot and
+2.4 GB after a warm one (boot-check).
+
+### 4.1 Round 14: lighter and faster (each change with what it saves)
+
+Profile (2026-12-08, local test VM, warm boot, 60 s idle; `dumpsys meminfo`, boot events, SystemServerTiming):
+our image ran 95 processes (1611 MiB PSS) against VANILLA's 87 (1389 MiB). Boot lost 7.2 s in system_server's
+`WaitForDisplay`, waiting for SurfaceFlinger to precompile its shader cache.
+
+| Change | Where | Saving (measured) |
+|---|---|---|
+| `service.sf.prime_shader_cache=0`: SurfaceFlinger no longer compiles 140 shaders at boot (10 s with SwiftShader) | product properties | WaitForDisplay 7229 ms -> 16 ms |
+| 64-bit only: `ro.zygote=zygote64`, `ro.product.product.cpu.abilist64=x86_64` (no 32-bit zygote; ABI list `x86_64`) | product properties | 32-bit zygote 137 MB PSS with no children, SecondaryZygotePreload 979 ms; cgroup 60 s after boot 1988 -> about 1700 MiB |
+
+| No Bluetooth: `android.hardware.bluetooth` and `bluetooth_le` declared unavailable (`lordos-no-bluetooth.xml`), the simulated Bluetooth HAL left out (Waydroid device patch 0003: device.mk and VINTF manifest) | product permissions, device patch | Bluetooth app 31 MB and HAL 16 MB PSS; cgroup 1700 -> 1654 MiB |
+| Mainline apps inside APEXes disabled once by LordOSHome (`TRIM_PACKAGES`, keyed on `lordos_trim_applied`): Health Connect controller, RKP app, AdServices, OnDevicePersonalization, FederatedCompute | LordOSHome (CHANGE_COMPONENT_ENABLED_STATE, privapp allowlist, `<queries>` for package visibility) | with the next row, cgroup 1654 -> 1552–1610 MiB (3 boots) |
+| Left out of the image: DeviceDiagnostics (15 MB PSS, 15 MB apk), SimpleSettingsConfig and SimpleDeviceConfig (9.5 + 9.4 MB PSS) | LordOSSlim | see the previous row |
+| SystemUI compiled `speed-profile` instead of `speed` (tried at run time) | — | none: with no profile it falls back to `verify`, idle memory unchanged; not done |
+
+Without the ABI list, `ro.zygote=zygote64` alone made system_server retry the secondary zygote's socket for
+60 s and restart (tried and rejected). 32-bit-only x86 apps no longer install; ARM apps never could. An init rc running
+`cmd package disable` after boot was tried first: its shell exited with status 6 within 2 ms, so LordOSHome does it.
+Hot-swap note: with a warm `/data`, Android keeps its parse of a swapped APK in `/data/system/package_cache`; clear
+it before the boot that should see the new APK.
+
+Next, from the same profile (processes our image runs and VANILLA does not, PSS 60 s after boot): Bluetooth app and
+its simulated HAL (31 + 16 MB; no Bluetooth in the container), Health Connect controller (15), DeviceDiagnostics (15),
+RKP app (14), AdServices (13), OnDevicePersonalization and FederatedCompute (11 + 11), Lineage settings-config and
+the device-config app (9.5 + 9.4); SystemUI is 55 MB larger than VANILLA's (compiled with the `speed` filter).
+Disk: every pre-installed APEX is shipped twice (`.apex` 437 MB, unpacked payload 431 MB; apexd still checks the
+`.apex`, so dropping it is a verification-design change), WebView carries a 32-bit library (144 MB) and `/system/lib`
+(127 MB) is only for 32-bit code, ringtones and alarms take 35 MB.
 
 ## 5. Build host
 
@@ -471,6 +510,8 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | Multi-window: a second app opens as a window bigger than the screen | an app whose launcher activity opens its real activity in a new task (a trampoline, e.g. DocumentsUI): the task first draws at the desk's placement, then Android gives it the display's bounds, or nearly | hwcomposer 0008: a new card's frames are watched for 5 s, and the first wider or taller than 90 % of the display, or past it, gets one resize to 72 % of the display, centred; never again, so a window the person maximizes later stays maximized. boot-check opens DocumentsUI and fails on any freeform window past the display or over 90 % of it |
 | Multi-window: the first click on a window that is not in front only raises it; the app shows the press but never the click | the press made the hwcomposer move Android's focus (setFocusedTask), and a gesture that starts during the TO_FRONT transition that follows is lost; besides, `wl_pointer.enter`'s position was ignored, so a click with no motion before it went to where the pointer last was | hwcomposer 0008: such a press waits until Android reports the task focused (at most 300 ms) plus 150 ms, then goes in; the enter position goes to Android as a motion. Checked both ways between F-Droid and DocumentsUI: one click raises the window and acts |
 | Multi-window: after a warm boot no new window ever appears and every card freezes (about 1 boot in 5) | lock inversion: hwc_set held windowsMutex while window::create waited (roundtrip on 0001's private queue) for a card's initial configure, which only the Wayland thread dispatches; with two cards created in one hwc_set (a restored task and a launched one), the first card's configure handler parked on windowsMutex and the second card's configure sat queued behind it | hwcomposer 0008: hwc_set creates task cards without waiting; a card takes no buffer (layers or its background) until its configure is acked, and the configure handler asks for a frame (want_frame). The full-UI window, created without the lock, still waits. 10 warm boots: F-Droid's own window every time, 9 of them with two cards created in one hwc_set, no hwc_set stuck in two stack dumps 3 s apart |
+| Tests: on the QEMU display (not the headless one) both test windows end up 1278x647 and the window check fails | not Android: the LordOS session sizes a new Linux window it has no saved place for on that display to the work area, and the hwcomposer passes the host's configure on to Android as a task resize (by design: the person and the session decide a window's size). Round 12 ran on the headless display, where the windows had saved places | hwcomposer 0008 logs "task N: the host asked for WxH"; boot-check accepts a large window only when the session sized it, still fails any window past the display and any that Android itself opened over 90 % of it, and now exits non-zero when any check fails |
+| A launch right after boot does nothing: `lord-droid app launch` prints "no launcher activity" (3 warm boots in 10) | just after `sys.boot_completed` the package manager can still answer "No activity found" for an app installed in /data | `lord-droid app launch` retries the launcher-activity lookup for at most 10 s (20 tries, 0.5 s apart). 10 warm boots: F-Droid launched and got its own window every time |
 | Tests: the hwcomposer's lines are missing from logcat a minute after boot | logd's 256 KiB buffer; logd ignores `ro.logd.size` on a debuggable build unless `ro.hardware.type` is automotive or desktop | TEST (userdebug) images run `logcat -G 8M` once logd is up (`lordos-test-logd.rc`, PRODUCT_PACKAGES_DEBUG); user builds keep the default |
 | LordOS's accent not used by Android's dialogs | SystemUI writes its own `theme_customization_overlay_packages` (colours from the wallpaper) before HOME runs | LordOSHome applies LordOS's look once, keyed on its own `lordos_look_applied` flag |
 | boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |
