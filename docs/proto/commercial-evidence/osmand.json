@@ -1,0 +1,46 @@
+{
+ "size": 389493579,
+ "sha256": "73ed12976cbc7f95141a9bd292831f81151b231adfdb5fa5422f840fd25a4d5e",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "d192f4fffff2fae37f2821e4ca44f4cbe2483e7ffa24a8472043f685dd5bed27",
+     "subject": "CN=Victor Shcherb,OU=OsmAnd,O=OsmAnd,L=Belarus,ST=Minsk,C=375",
+     "key": "RSA-1024",
+     "notBefore": "2010-06-28"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x504b4453",
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 5503,
+  "versionName": "5.5.3",
+  "package": "net.osmand",
+  "minSdk": 24,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
+ ],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "d192f4fffff2fae37f2821e4ca44f4cbe2483e7ffa24a8472043f685dd5bed27",
+  "lineage": []
+ }
+}
