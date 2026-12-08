@@ -1,0 +1,174 @@
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 6588d85..a2496df 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1371,6 +1371,63 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+     return window;
+ }
+ 
++/* A new freeform card that is wider or taller than 90 % of the display, or
++ * runs past it, would make a LordOS window as big as the screen or bigger.
++ * It happens to an app whose launcher activity starts its real activity in a
++ * new task (a trampoline, DocumentsUI): the task first draws at the desk's
++ * placement, then Android gives it the display's bounds, or nearly. So a new
++ * card's frames are watched for its first 5 seconds, and the first that is
++ * too big gets Android asked, once, for the default size: 72 % of the
++ * display, centred, as a freeform launch gets. After that the card is never
++ * touched again, so a window the person maximizes keeps its size. The binder
++ * call runs on a short thread of its own so the compose thread never waits
++ * on system_server. */
++static void fit_new_task(struct display *display, struct window *window)
++{
++    const int64_t dw = display->width, dh = display->height;
++    const int64_t fx = window->frame_x, fy = window->frame_y;
++    const int64_t fw = window->frame_w, fh = window->frame_h;
++    if (dw < 320 || dh < 240 || dw > 16384 || dh > 16384) {
++        window->fit_done = true;
++        ALOGW("task %s: display %" PRId64 "x%" PRId64 " out of range, not fitted", window->taskID.c_str(), dw, dh);
++        return;
++    }
++    const bool covers = fw * 10 > dw * 9 || fh * 10 > dh * 9;
++    const bool past = fx < 0 || fy < 0 || fx + fw > dw || fy + fh > dh;
++    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++    if (window->fit_first_ns == 0) {
++        window->fit_first_ns = now;
++        ALOGI("task %s first frame %" PRId64 ",%" PRId64 " %" PRId64 "x%" PRId64 " on %" PRId64 "x%" PRId64,
++              window->taskID.c_str(), fx, fy, fw, fh, dw, dh);
++    } else if (now - window->fit_first_ns > 5000000000LL) {
++        window->fit_done = true;
++        return;
++    }
++    if (!covers && !past)
++        return;
++    window->fit_done = true;
++    const std::string &id = window->taskID;
++    if (id.empty() || id.size() > 10 || !std::all_of(id.begin(), id.end(), [](char c) { return c >= '0' && c <= '9'; }))
++        return;
++    const unsigned long long tid = strtoull(id.c_str(), nullptr, 10);
++    if (tid == 0 || tid > INT32_MAX)
++        return;
++    sp<::vendor::waydroid::task::V1_2::IWaydroidTask> task = display->task_resize;
++    if (task == nullptr)
++        return;
++    const int64_t w = dw * 72 / 100, h = dh * 72 / 100;
++    const int64_t left = (dw - w) / 2, top = (dh - h) / 2;
++    ALOGI("task %s opened at %" PRId64 "x%" PRId64 " on a %" PRId64 "x%" PRId64 " display: asking for %" PRId64 "x%" PRId64,
++          id.c_str(), fw, fh, dw, dh, w, h);
++    std::thread([task, tid, left, top, w, h]() {
++        auto ret = task->resizeTask((uint32_t)tid, (int32_t)left, (int32_t)top,
++                                    (int32_t)(left + w), (int32_t)(top + h));
++        if (!ret.isOk() || !(bool)ret)
++            ALOGW("resizeTask %llu to the default size not done", tid);
++    }).detach();
++}
++
+ void apply_task_frame(struct display *display, struct window *window)
+ {
+     /* Only with a dedicated root surface (subsurfaces and a viewport): it is
+@@ -1381,6 +1438,8 @@ void apply_task_frame(struct display *display, struct window *window)
+     if (window->frame_x == window->applied_x && window->frame_y == window->applied_y
+             && window->frame_w == window->applied_w && window->frame_h == window->applied_h)
+         return;
++    if (!window->fit_done && display->per_task_windows.load())
++        fit_new_task(display, window);
+     const double scale = display->scale > 0 ? display->scale : 1.0;
+     const int32_t w = (int32_t)ceil(window->frame_w / scale);
+     const int32_t h = (int32_t)ceil(window->frame_h / scale);
+@@ -2235,10 +2294,14 @@ static void gesture_swipe_begin(struct wl_conn* conn, uint32_t id);
+ static void gesture_swipe_update(struct wl_conn* conn, uint32_t axis, int value);
+ static void gesture_swipe_end(struct wl_conn* conn);
+ 
++static void
++pointer_handle_motion(void *data, struct wl_pointer *,
++                      uint32_t, wl_fixed_t sx, wl_fixed_t sy);
++
+ static void
+ pointer_handle_enter(void *data, struct wl_pointer *,
+                      uint32_t serial, struct wl_surface *surface,
+-                     wl_fixed_t, wl_fixed_t)
++                     wl_fixed_t sx, wl_fixed_t sy)
+ {
+     if (!surface) {
+         // The surface this enter event corresponds to was already destroyed
+@@ -2256,6 +2319,11 @@ pointer_handle_enter(void *data, struct wl_pointer *,
+      * disconnect and hwc_set recreating it. */
+     if (conn->is_ctl && display->cursor_handler)
+         display->cursor_handler->on_cursor_enter(display);
++    /* The enter carries the pointer's position. A host may send a button
++     * right after it with no motion between (a click on a window the pointer
++     * has just reached): without this, Android would click where the pointer
++     * last was in another window. */
++    pointer_handle_motion(data, nullptr, 0, sx, sy);
+ }
+ 
+ static void
+@@ -2348,6 +2416,39 @@ handle_relative_motion(void *data, struct zwp_relative_pointer_v1*,
+         ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
+ }
+ 
++/* A press on a card Android does not have in focus yet: setFocusedTask has
++ * just started a TO_FRONT transition, and a gesture that begins during it is
++ * lost (the app shows the press, never the click). Hold the press until the
++ * @1.3 control plane reports the task focused, at most 300 ms, then let the
++ * transition settle 150 ms, so the first click on a window reaches the app as
++ * on any other LordOS window. Wayland thread; bounded; only on such clicks. */
++static void
++wait_for_card_focus(struct wl_conn *conn, struct wl_surface *surface)
++{
++    struct display *display = conn->dpy;
++    if (!display->task_events_seen || !surface)
++        return;
++    bool waited = false;
++    for (int i = 0; i < 30; i++) {
++        {
++            std::scoped_lock lock(display->windowsMutex);
++            struct window *window = window_for_surface(conn, surface);
++            if (!window)
++                return;
++            const std::string &tid = window->taskID;
++            if (tid == "none" || tid == "0")
++                return;
++            auto it = display->tasks.find(tid);
++            if (it == display->tasks.end() || it->second.closing || display->card_focused(tid))
++                break;
++        }
++        waited = true;
++        std::this_thread::sleep_for(std::chrono::milliseconds(10));
++    }
++    if (waited)
++        std::this_thread::sleep_for(std::chrono::milliseconds(150));
++}
++
+ static void
+ pointer_handle_button(void *data, struct wl_pointer *,
+                       uint32_t, uint32_t, uint32_t button,
+@@ -2365,8 +2466,12 @@ pointer_handle_button(void *data, struct wl_pointer *,
+     if (!conn->pointer_surface)
+         return;
+ 
+-    if (state == WL_POINTER_BUTTON_STATE_PRESSED)
++    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+         reassert_task_focus(conn, conn->pointer_surface, "click");
++        wait_for_card_focus(conn, conn->pointer_surface);
++        if (!conn->pointer_surface)
++            return;
++    }
+ 
+     if (clock_gettime(CLOCK_MONOTONIC, &rt) == -1) {
+         ALOGE("%s:%d error in touch clock_gettime: %s",
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index f8bd368..9e6a23f 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -384,6 +384,10 @@ struct window {
+      * configure repeating it, or Android's adjusted answer, asks nothing
+      * more. Wayland thread only. */
+     int64_t requested_w = 0, requested_h = 0;
++    /* fit_new_task: when the card's first frame came (steady clock, ns), and
++     * whether its watch is over (fitted, or 5 s passed). Compose thread. */
++    int64_t fit_first_ns = 0;
++    bool fit_done = false;
+ 
+     std::atomic<bool> configured;
+ 
