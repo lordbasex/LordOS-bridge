@@ -102,7 +102,7 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
     pid_t p = fork();
     if (p == 0) {
         int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
-        if (nul < 0 || dup2(nul, 0) < 0 || dup2(pfd[1], 1) < 0) _exit(127);
+        if (nul < 0 || dup2(nul, 0) < 0 || dup2(pfd[1], 1) < 0 || dup2(nul, 2) < 0) _exit(127);
         execv(argv[0], argv);
         _exit(127);
     }
@@ -394,21 +394,21 @@ int main(int argc, char **argv) {
             if (kv[0] == 'l') {
                 char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "persist.sys.locale", (char *)v, NULL };
                 char *a2[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "put", "system", "system_locales", (char *)v, NULL };
-                bad |= run_capture(a1, out, sizeof out, 10) != 0;
-                bad |= run_capture(a2, out, sizeof out, 10) != 0;
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
+                bad |= run_capture(a2, out, sizeof out, 5) != 0;
             } else if (kv[0] == 't') {
                 char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "alarm", "set-timezone", (char *)v, NULL };
-                bad |= run_capture(a1, out, sizeof out, 10) != 0;
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
             } else if (kv[0] == 'd') {
                 char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "uimode", "night", v[0] == '1' ? "yes" : "no", NULL };
-                bad |= run_capture(a1, out, sizeof out, 10) != 0;
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
             } else {
                 char json[160];
                 snprintf(json, sizeof json, "{\"android.theme.customization.system_palette\":\"%s\","
                          "\"android.theme.customization.accent_color\":\"%s\"}", v, v);
                 char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "put", "secure",
                                "theme_customization_overlay_packages", json, NULL };
-                bad |= run_capture(a1, out, sizeof out, 10) != 0;
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
             }
         }
         return bad ? 1 : 0;
@@ -424,7 +424,7 @@ int main(int argc, char **argv) {
         snprintf(t, sizeof t, "%d", pid);
         static char dump[256 * 1024];
         char *ad[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/dumpsys", "activity", "activities", NULL };
-        run_capture(ad, dump, sizeof dump, 10);
+        run_capture(ad, dump, sizeof dump, 5);
         int task, l, tp, r, b;
         if (droid_task_of(dump, strlen(dump), rq.argv[0], &task, &l, &tp, &r, &b)) { fprintf(stderr, "lord-droid: no task for %s\n", rq.argv[0]); return 4; }
         if (l < 0 || tp < 0) { l = 0; tp = 0; }
@@ -434,7 +434,7 @@ int main(int argc, char **argv) {
         snprintf(L, sizeof L, "%d", l); snprintf(T, sizeof T, "%d", tp);
         snprintf(R, sizeof R, "%d", l + w); snprintf(B, sizeof B, "%d", tp + h);
         char *ar[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/am", "task", "resize", id, L, T, R, B, NULL };
-        return run_capture(ar, out, sizeof out, 10) ? 1 : 0;
+        return run_capture(ar, out, sizeof out, 5) ? 1 : 0;
     }
     if (!strcmp(cmd, "app") && i + 1 < argc && !strcmp(argv[i + 1], "info")) {
         /* app <uid> info <package>: Android's App info screen (APPLICATION_DETAILS_SETTINGS) for that package, as

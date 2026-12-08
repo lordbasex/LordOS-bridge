@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <grp.h>
 #include <sys/fsuid.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -85,6 +86,15 @@ static char *read_export(int dirfd, const char *name, size_t max, size_t *len) {
     return b;
 }
 
+/* as Android's "system" for the reads below; 0, or -1 if the kernel didn't take it (nothing is read then) */
+static int as_android(const DroidCfg *c) {
+    uid_t u = c->base + DROID_HOST_AID;
+    setfsgid(u);
+    setfsuid(u);
+    return (uid_t)setfsuid((uid_t)-1) == u || geteuid() != 0 ? 0 : -1;   /* tests run unprivileged: nothing to drop */
+}
+static void as_root(void) { setfsuid(0); setfsgid(0); }
+
 static int export_dir(const DroidCfg *c) {
     int fd = open(c->data, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     static const char *const steps[] = { "lordos", "icons", NULL };
@@ -98,13 +108,11 @@ static int export_dir(const DroidCfg *c) {
 
 /* the app list (checked: the exporter's first line), as Android's system uid; malloc'd or NULL */
 static char *app_list(const DroidCfg *c, size_t *len) {
-    setfsuid(c->base + DROID_HOST_AID);
-    setfsgid(c->base + DROID_HOST_AID);
+    if (as_android(c)) { as_root(); return NULL; }
     int d = export_dir(c);
     char *t = d >= 0 ? read_export(d, "apps.list", CTL_OUT_MAX, len) : NULL;
     if (d >= 0) close(d);
-    setfsuid(0);
-    setfsgid(0);
+    as_root();
     if (t && (*len < sizeof EXPORT_MAGIC - 1 || memcmp(t, EXPORT_MAGIC, sizeof EXPORT_MAGIC - 1))) { free(t); t = NULL; }
     return t;
 }
@@ -125,7 +133,8 @@ static int run_self(const DroidCfg *c, const CtlReq *r, int out) {
     pid_t pid = fork();
     if (pid == 0) {
         int nul = open("/dev/null", O_RDWR | O_CLOEXEC);
-        if (nul < 0 || dup2(nul, 0) < 0 || dup2(p[1], 1) < 0) _exit(127);
+        /* stderr too: what Android's programs print never reaches the supervisor's journal */
+        if (nul < 0 || dup2(nul, 0) < 0 || dup2(p[1], 1) < 0 || dup2(nul, 2) < 0) _exit(127);
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         static char *const env[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8", NULL };
@@ -165,6 +174,8 @@ static int run_self(const DroidCfg *c, const CtlReq *r, int out) {
 static void serve(const DroidCfg *c, int fd) {
     struct timeval tv = { CTL_READ_MS / 1000, (CTL_READ_MS % 1000) * 1000 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    struct timeval sv = { 5, 0 };                     /* a client that never reads the answer can't hold a worker */
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sv, sizeof sv);
     char line[CTL_LINE_MAX + 1];
     size_t n = 0;
     struct timespec t0, t;
@@ -191,14 +202,11 @@ static void serve(const DroidCfg *c, int fd) {
     } else if (r.verb == CTL_ICON) {
         char name[SHARE_PKG_MAX + 8];
         snprintf(name, sizeof name, "%.200s.png", r.argv[0]);
-        setfsuid(c->base + DROID_HOST_AID);
-        setfsgid(c->base + DROID_HOST_AID);
-        int d = export_dir(c);
+        int d = as_android(c) ? -1 : export_dir(c);
         size_t il = 0;
         char *png = d >= 0 ? read_export(d, name, CTL_ICON_MAX, &il) : NULL;
         if (d >= 0) close(d);
-        setfsuid(0);
-        setfsgid(0);
+        as_root();
         if (!png || il < 8 || memcmp(png, "\x89PNG\r\n\x1a\n", 8)) say_err(fd, "no-icon");
         else { say(fd, "ok 0\n", 5); say(fd, png, il); }
         free(png);
@@ -219,6 +227,9 @@ int droid_ctl_accept(const DroidCfg *c, int lfd, int *workers) {
     if (w == 0) {
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
+        signal(SIGALRM, SIG_DFL);
+        alarm(CTL_VERB_S + 10);                       /* the whole worker, whatever blocks */
+        if (geteuid() == 0 && setgroups(0, NULL)) _exit(1);   /* none of the supervisor's groups for its reads */
         close(lfd);
         serve(c, fd);
         shutdown(fd, SHUT_RDWR);

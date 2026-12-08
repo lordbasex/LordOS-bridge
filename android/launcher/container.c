@@ -1177,6 +1177,9 @@ int droid_run(DroidCfg *c) {
             break;
         }
         for (int i = 0; w > 0 && i < CTL_WORKERS; i++) if (ctl_w[i] == w) { ctl_w[i] = -1; ctl_n--; }
+        /* every finished worker now, not one child a pass: a stale count would answer "busy" */
+        for (int i = 0; i < CTL_WORKERS; i++)
+            if (ctl_w[i] > 0 && waitpid(ctl_w[i], NULL, WNOHANG) == ctl_w[i]) { ctl_w[i] = -1; ctl_n--; }
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
         if (w == recv && recv > 0) {
             recv = -1;
@@ -1211,6 +1214,7 @@ int droid_run(DroidCfg *c) {
             next_recv = t + 2;
             recv = fork();
             if (recv == 0) {
+                if (ctl >= 0) close(ctl);                  /* the person's socket stays the supervisor's alone */
                 signal(SIGTERM, SIG_DFL);                  /* on_term only sets a flag: the worker must stop on it */
                 signal(SIGINT, SIG_DFL);
                 int r = droid_received_run(c);

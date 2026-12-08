@@ -294,9 +294,17 @@ int main(int argc, char **argv) {
         snprintf(c.data, sizeof c.data, "%s", argv[3]);
         int lfd = droid_ctl_listen(&c);
         if (lfd < 0) return 1;
-        pid_t s = start_server(&c, lfd);
-        waitpid(s, NULL, 0);
-        return 0;
+        /* the server's loop in this very process, so the test's kill ends it (no orphan); it also ends when its parent,
+         * the test script, is gone */
+        pid_t parent = getppid();
+        int workers = 0;
+        for (;;) {
+            struct pollfd p = { lfd, POLLIN, 0 };
+            if (poll(&p, 1, 100) > 0) droid_ctl_accept(&c, lfd, &workers);
+            while (waitpid(-1, NULL, WNOHANG) > 0) workers--;
+            if (workers < 0) workers = 0;
+            if (getppid() != parent) return 0;
+        }
     }
     t_grammar();
     t_task();

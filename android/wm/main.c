@@ -187,13 +187,16 @@ static char *app_list(const char *file, size_t *len, int *dirfd) {
 }
 
 /* an app's icon: from the list's folder, or through the socket; malloc'd or NULL */
+static int icon_failed;                                     /* an icon the socket couldn't give (busy, timeout) */
 static char *icon_of(int srcfd, int via_ctl, const char *pkg, size_t *len) {
     char name[DW_PKG_MAX + 16];
     snprintf(name, sizeof name, "%.200s.png", pkg);
     if (!via_ctl) return srcfd >= 0 ? read_file_at(srcfd, name, DW_ICON_MAX, len) : NULL;
     char line[DW_PKG_MAX + 16], *out;
     snprintf(line, sizeof line, "icon %.200s", pkg);
-    int rc = ctl_call(line, &out, len, NULL, 0);
+    char err[40];
+    int rc = ctl_call(line, &out, len, err, sizeof err);
+    if (rc != 0 && !(rc == -2 && !strcmp(err, "no-icon"))) icon_failed = 1;   /* asked again at the next sync */
     if (rc != 0 || *len > DW_ICON_MAX) { free(rc >= 0 ? out : NULL); return NULL; }
     return out;
 }
@@ -228,6 +231,7 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
         st->same = -1;                                         /* unchanged since the last sync */
         return 0;
     }
+    icon_failed = 0;
     static DwApp apps[DW_APPS_MAX];
     int n = dw_applist_parse(text, len, apps, DW_APPS_MAX, &st->bad);
     free(text);
@@ -302,7 +306,7 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
         free(b);
     }
     if (d) closedir(d);
-    if (!list_file) {
+    if (!list_file && !icon_failed) {                      /* a missing icon: the next sync tries again */
         char adir[4096];
         snprintf(adir, sizeof adir, "%s/lordos/android", dh);
         write_atomic(adir, "apps.list.sum", sum, (size_t)sl);
