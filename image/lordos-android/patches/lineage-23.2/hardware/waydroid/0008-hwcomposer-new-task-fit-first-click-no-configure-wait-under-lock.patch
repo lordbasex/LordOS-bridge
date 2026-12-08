@@ -42,7 +42,7 @@ index 9d17d64..5f72565 100644
          auto frame = task_frames.find(window->taskID);
          if (frame != task_frames.end()) {
 diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
-index 6588d85..a33d18c 100644
+index 6588d85..b569204 100644
 --- a/hwcomposer/wayland-hwc.cpp
 +++ b/hwcomposer/wayland-hwc.cpp
 @@ -243,7 +243,9 @@ void snapshot_inactive_app_window(struct display *display, struct window *window
@@ -68,7 +68,16 @@ index 6588d85..a33d18c 100644
      window->configured = true;
  
      /* First task-stream buffer posted before this configure: attach it now
-@@ -895,6 +902,8 @@ shell_surface_configure(void *data, struct wl_shell_surface *, uint32_t, int32_t
+@@ -616,6 +623,8 @@ static void request_task_resize(struct window *window, int32_t width, int32_t he
+     const int64_t top = std::clamp<int64_t>(fy, 0, dh - h);
+     window->requested_w = w;
+     window->requested_h = h;
++    ALOGI("task %s: the host asked for %" PRId64 "x%" PRId64 " (was %" PRId64 "x%" PRId64 ")",
++          id.c_str(), w, h, fw, fh);
+     auto ret = display->task_resize->resizeTask((uint32_t)tid, (int32_t)left, (int32_t)top,
+                                                 (int32_t)(left + w), (int32_t)(top + h));
+     if (!ret.isOk() || !(bool)ret)
+@@ -895,6 +904,8 @@ shell_surface_configure(void *data, struct wl_shell_surface *, uint32_t, int32_t
      struct window *window = (struct window *)data;
      struct display *display = window->conn->dpy;
  
@@ -77,7 +86,7 @@ index 6588d85..a33d18c 100644
      window->configured = true;
  
      window->owns_display_geometry = window_owns_display_geometry(window);
-@@ -1362,15 +1371,78 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+@@ -1362,15 +1373,78 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
      window->bg_buffer = wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
      wl_shm_pool_destroy(pool);
  
@@ -158,7 +167,7 @@ index 6588d85..a33d18c 100644
  void apply_task_frame(struct display *display, struct window *window)
  {
      /* Only with a dedicated root surface (subsurfaces and a viewport): it is
-@@ -1381,6 +1453,8 @@ void apply_task_frame(struct display *display, struct window *window)
+@@ -1381,6 +1455,8 @@ void apply_task_frame(struct display *display, struct window *window)
      if (window->frame_x == window->applied_x && window->frame_y == window->applied_y
              && window->frame_w == window->applied_w && window->frame_h == window->applied_h)
          return;
@@ -167,7 +176,7 @@ index 6588d85..a33d18c 100644
      const double scale = display->scale > 0 ? display->scale : 1.0;
      const int32_t w = (int32_t)ceil(window->frame_w / scale);
      const int32_t h = (int32_t)ceil(window->frame_h / scale);
-@@ -2235,10 +2309,14 @@ static void gesture_swipe_begin(struct wl_conn* conn, uint32_t id);
+@@ -2235,10 +2311,14 @@ static void gesture_swipe_begin(struct wl_conn* conn, uint32_t id);
  static void gesture_swipe_update(struct wl_conn* conn, uint32_t axis, int value);
  static void gesture_swipe_end(struct wl_conn* conn);
  
@@ -183,7 +192,7 @@ index 6588d85..a33d18c 100644
  {
      if (!surface) {
          // The surface this enter event corresponds to was already destroyed
-@@ -2256,6 +2334,11 @@ pointer_handle_enter(void *data, struct wl_pointer *,
+@@ -2256,6 +2336,11 @@ pointer_handle_enter(void *data, struct wl_pointer *,
       * disconnect and hwc_set recreating it. */
      if (conn->is_ctl && display->cursor_handler)
          display->cursor_handler->on_cursor_enter(display);
@@ -195,7 +204,7 @@ index 6588d85..a33d18c 100644
  }
  
  static void
-@@ -2348,6 +2431,39 @@ handle_relative_motion(void *data, struct zwp_relative_pointer_v1*,
+@@ -2348,6 +2433,39 @@ handle_relative_motion(void *data, struct zwp_relative_pointer_v1*,
          ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
  }
  
@@ -235,7 +244,7 @@ index 6588d85..a33d18c 100644
  static void
  pointer_handle_button(void *data, struct wl_pointer *,
                        uint32_t, uint32_t, uint32_t button,
-@@ -2365,8 +2481,12 @@ pointer_handle_button(void *data, struct wl_pointer *,
+@@ -2365,8 +2483,12 @@ pointer_handle_button(void *data, struct wl_pointer *,
      if (!conn->pointer_surface)
          return;
  
@@ -249,7 +258,7 @@ index 6588d85..a33d18c 100644
  
      if (clock_gettime(CLOCK_MONOTONIC, &rt) == -1) {
          ALOGE("%s:%d error in touch clock_gettime: %s",
-@@ -3926,12 +4046,22 @@ void display::note_task_from_layer(const std::string &tid, const std::string &ai
+@@ -3926,12 +4048,22 @@ void display::note_task_from_layer(const std::string &tid, const std::string &ai
      }
  }
  
