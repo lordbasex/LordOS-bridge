@@ -19,7 +19,7 @@ PRODUCT_MODEL := LordOS
 PRODUCT_SYSTEM_NAME := lordos_android
 PRODUCT_SYSTEM_DEVICE := lordos_android
 
-PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport lordos-no-printing.xml
+PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport lordos-no-printing.xml lordos-no-bluetooth.xml
 
 # waydroid.blacklist_apps: our HOME never becomes a LordOS window (the hwcomposer reads it once, when it opens).
 # No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,

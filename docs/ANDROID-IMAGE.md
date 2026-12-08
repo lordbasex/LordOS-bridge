@@ -215,8 +215,16 @@ our image ran 95 processes (1611 MiB PSS) against VANILLA's 87 (1389 MiB). Boot 
 | `service.sf.prime_shader_cache=0`: SurfaceFlinger no longer compiles 140 shaders at boot (10 s with SwiftShader) | product properties | WaitForDisplay 7229 ms -> 16 ms |
 | 64-bit only: `ro.zygote=zygote64`, `ro.product.product.cpu.abilist64=x86_64` (no 32-bit zygote; ABI list `x86_64`) | product properties | 32-bit zygote 137 MB PSS with no children, SecondaryZygotePreload 979 ms; cgroup 60 s after boot 1988 -> about 1700 MiB |
 
+| No Bluetooth: `android.hardware.bluetooth` and `bluetooth_le` declared unavailable (`lordos-no-bluetooth.xml`), the simulated Bluetooth HAL left out (Waydroid device patch 0003: device.mk and VINTF manifest) | product permissions, device patch | Bluetooth app 31 MB and HAL 16 MB PSS; cgroup 1700 -> 1654 MiB |
+| Mainline apps inside APEXes disabled once by LordOSHome (`TRIM_PACKAGES`, keyed on `lordos_trim_applied`): Health Connect controller, RKP app, AdServices, OnDevicePersonalization, FederatedCompute | LordOSHome (CHANGE_COMPONENT_ENABLED_STATE, privapp allowlist, `<queries>` for package visibility) | with the next row, cgroup 1654 -> 1552–1610 MiB (3 boots) |
+| Left out of the image: DeviceDiagnostics (15 MB PSS, 15 MB apk), SimpleSettingsConfig and SimpleDeviceConfig (9.5 + 9.4 MB PSS) | LordOSSlim | see the previous row |
+| SystemUI compiled `speed-profile` instead of `speed` (tried at run time) | — | none: with no profile it falls back to `verify`, idle memory unchanged; not done |
+
 Without the ABI list, `ro.zygote=zygote64` alone made system_server retry the secondary zygote's socket for
-60 s and restart (tried and rejected). 32-bit-only x86 apps no longer install; ARM apps never could.
+60 s and restart (tried and rejected). 32-bit-only x86 apps no longer install; ARM apps never could. An init rc running
+`cmd package disable` after boot was tried first: its shell exited with status 6 within 2 ms, so LordOSHome does it.
+Hot-swap note: with a warm `/data`, Android keeps its parse of a swapped APK in `/data/system/package_cache`; clear
+it before the boot that should see the new APK.
 
 Next, from the same profile (processes our image runs and VANILLA does not, PSS 60 s after boot): Bluetooth app and
 its simulated HAL (31 + 16 MB; no Bluetooth in the container), Health Connect controller (15), DeviceDiagnostics (15),

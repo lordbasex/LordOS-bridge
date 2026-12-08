@@ -24,7 +24,8 @@ LOCAL_OVERRIDES_PACKAGES := \
     Profiles Seedvault Backgrounds \
     SpareParts Terminal \
     DeskClock ExactCalculator Twelve Camelot PhotoTable BasicDreams EasterEgg \
-    WaydroidUpdater DeviceAsWebcam AvatarPicker
+    WaydroidUpdater DeviceAsWebcam AvatarPicker \
+    DeviceDiagnostics SimpleSettingsConfig SimpleDeviceConfig
 include $(BUILD_PREBUILT)
 
 include $(call all-makefiles-under,$(LOCAL_PATH)/apps)

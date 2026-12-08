@@ -3,6 +3,7 @@ package org.lordos.home;
 import android.app.Activity;
 import android.app.UiModeManager;
 import android.content.ContentResolver;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Log;
@@ -12,11 +13,22 @@ import android.util.Log;
  * On its first start it marks the device set up (there is no setup wizard) and gives Android LordOS's look: the dark theme and LordOS's accent (#0A84FF) as the
  * Material You seed, so dialogs, permission prompts and notifications match LordOS instead of following the
  * wallpaper's colours. Applied once; a choice made afterwards is kept.
+ * It also disables, once per TRIM_VERSION, the Mainline apps a desktop container does not use (they live inside
+ * APEXes, so the image cannot leave them out); disabled they no longer start at boot (docs/ANDROID-IMAGE.md §4.1).
  */
 public final class HomeActivity extends Activity {
     private static final String TAG = "LordOSHome";
     private static final String THEME_KEY = "theme_customization_overlay_packages";
     private static final String LOOK_DONE = "lordos_look_applied";
+    private static final String TRIM_DONE = "lordos_trim_applied";
+    private static final int TRIM_VERSION = 1;
+    private static final String[] TRIM_PACKAGES = {
+        "com.android.healthconnect.controller",
+        "com.android.rkpdapp",
+        "com.android.adservices.api",
+        "com.android.ondevicepersonalization.services",
+        "com.android.federatedcompute.services",
+    };
     private static final String LORDOS_THEME = "{\"android.theme.customization.color_source\":\"preset\","
             + "\"android.theme.customization.system_palette\":\"0A84FF\","
             + "\"android.theme.customization.accent_color\":\"0A84FF\","
@@ -26,6 +38,22 @@ public final class HomeActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         applyLordOSLook();
+        new Thread(this::trimUnusedApps, "lordos-trim").start();
+    }
+
+    private void trimUnusedApps() {
+        ContentResolver cr = getContentResolver();
+        if (Settings.Secure.getInt(cr, TRIM_DONE, 0) >= TRIM_VERSION) return;
+        PackageManager pm = getPackageManager();
+        for (String p : TRIM_PACKAGES) {
+            try {
+                pm.setApplicationEnabledSetting(p, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, 0);
+                Log.i(TAG, "disabled " + p);
+            } catch (IllegalArgumentException | SecurityException e) {
+                Log.w(TAG, "could not disable " + p + ": " + e.getMessage());
+            }
+        }
+        Settings.Secure.putInt(cr, TRIM_DONE, TRIM_VERSION);
     }
 
     private void applyLordOSLook() {
