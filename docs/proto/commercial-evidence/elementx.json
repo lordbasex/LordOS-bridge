@@ -1,0 +1,59 @@
+{
+ "size": 136940162,
+ "sha256": "9da04411a2b6cd0b2bef7e3208e7ac8f3bf72276265894b9476757e2ace3e91a",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "6a2fdc3148049ce0d5c6e85010723b83fb207d20c7477f5c22ac53c877e92d47",
+     "subject": "CN=element.io,OU=New Vector Ltd.,O=New Vector Ltd.,L=London,ST=United Kingdom,C=UK",
+     "key": "RSA-2048",
+     "notBefore": "2023-07-19"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "6a2fdc3148049ce0d5c6e85010723b83fb207d20c7477f5c22ac53c877e92d47",
+     "subject": "CN=element.io,OU=New Vector Ltd.,O=New Vector Ltd.,L=London,ST=United Kingdom,C=UK",
+     "key": "RSA-2048",
+     "notBefore": "2023-07-19"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 202611014,
+  "versionName": "26.11.1",
+  "package": "io.element.android.x",
+  "minSdk": 24,
+  "targetSdk": 37
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "6a2fdc3148049ce0d5c6e85010723b83fb207d20c7477f5c22ac53c877e92d47",
+  "lineage": []
+ }
+}
