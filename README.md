@@ -12,8 +12,9 @@ is built as TEST images and runs Android apps as LordOS windows; the LordOS hook
 Phase 0 (the `lordos-bridge` command: `detect`, `doctor`, the runtime layout) exists, and
 a prototype of `lordos-bridge android` (the opt-in switch, verified image downloads, the guided Google Play flow and the
 ARM translation profiles, with the privileged steps as stubs for the future LordOS hooks). The
-Android stage-0 prototype was run on a test virtual machine ([docs/ANDROID.md](docs/ANDROID.md), "Prototype"). Nothing
-in a LordOS release depends on LordBridge yet, and LordOS does not install it.
+Android stage-0 prototype was run on a test virtual machine ([docs/ANDROID.md](docs/ANDROID.md), "Prototype"). LordOS's
+stage A1 (Settings → Android) installs one package from here, `lordos-bridge-android` (the launcher `lord-droid` and
+`lord-droid-wm`; [packaging/README.md](packaging/README.md)); nothing else in LordOS depends on LordBridge.
 
 ```sh
 make && make test

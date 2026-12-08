@@ -1,0 +1,26 @@
+# The binary package's DEBIAN/control, filled in by build.sh: lines that start with '#' are dropped, @NAME@ is replaced.
+#
+# lordos (>= @LORDOS_MIN@): the first LordOS with stage A1 (Settings -> Android, admin.c's android-* actions that run
+# /usr/lib/lordos/bin/lord-droid, lord-server's share that runs /usr/lib/lordos/bin/lord-droid-wm). The default lower
+# bound is the test build 0.8.10.1+ws233; the final bound is decided at release (build.sh --lordos-min).
+# passt (/usr/bin/pasta), iproute2 (/usr/sbin/ip), util-linux (/usr/bin/nsenter; versioned because it is Essential) and
+# systemd (/usr/bin/systemd-run, systemctl, journalctl): the fixed programs lord-droid runs.
+Package: lordos-bridge-android
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: LordOS <lord.basex@gmail.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @SHLIBS@, passt, iproute2, util-linux (>= 2.38), systemd, lordos (>= @LORDOS_MIN@)
+Section: misc
+Priority: optional
+Homepage: https://lordos.org
+Description: LordOS Bridge: Android apps on the LordOS desktop (launcher)
+ lord-droid starts and stops a person's Android container as the transient
+ systemd service lordos-android-<uid>.service, and lord-droid-wm opens its
+ apps as LordOS windows and hands them shared files. Both are run only by
+ LordOS itself: lord-droid by the admin helper's closed android-* actions
+ (Settings -> Android), lord-droid-wm by lord-server.
+ .
+ This package has no maintainer scripts: it loads no kernel module and
+ starts nothing when installed. The Android images are downloaded and
+ checked by LordOS (Settings -> Android).
