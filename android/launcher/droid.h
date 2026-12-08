@@ -97,15 +97,30 @@ int droid_path_beneath(const char *path, const char *dir);
  *     on an idmapped mount the on-disk id is read as the namespace id and shown as the host id beside it
  *   droid_shared_attr: the mount_setattr attributes
  *   droid_shared_dir_ok: the opened ~/Android may be bound: a folder (not a link: opened O_NOFOLLOW), owned by the
- *     person, nobody else may write it (no g+w, o+w), the person may (u+rwx) */
+ *     person, mode exactly 0700 (droid_shared_dir_open sets it)
+ * The mount is writable: Android could leave setuid, setgid or executable files that are the person's on the host, so
+ * lord-droid sweeps those bits off (droid_shared_sweep) before the bind, after Android stops and in every received
+ * batch. */
 #define DROID_SHARED_NAME  "Android"
 #define DROID_SHARED_IN    "media/0/LordOS"      /* under Android's /data */
+#define DROID_SWEEP_DEPTH   16
+#define DROID_SWEEP_ENTRIES 200000
 int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base);
 unsigned long long droid_shared_attr(void);
 int droid_shared_dir_ok(unsigned mode, uid_t owner, uid_t person);
-/* received.c, run as the person: <home>/Android, made 0700 when missing, opened O_PATH | O_DIRECTORY | O_NOFOLLOW (a
- * link is refused) and checked with droid_shared_dir_ok. The fd, or -1. */
+/* Whether the person's primary group is theirs alone (1) or shared (0): no other member in the group entry, and no
+ * other account (users[], the passwd entries whose gid is that gid) has it as its primary group; gid 0 is never
+ * private. A shared group is not mapped by the bind (uid only). */
+typedef struct { uid_t uid; gid_t gid; } DroidPwEnt;
+int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const char *const *members,
+                      const DroidPwEnt *users, size_t n);
+/* received.c, run as the person: <home>/Android, made 0700 when missing, opened O_DIRECTORY | O_NOFOLLOW (a link is
+ * refused), someone else's refused, its mode set to exactly 0700 on the fd. The fd, or -1. */
 int droid_shared_dir_open(const char *home, uid_t person);
+/* Run as the person: under dir, regular files lose S_ISUID, S_ISGID and every execute bit. fd-based, no link
+ * followed, same filesystem only, at most DROID_SWEEP_DEPTH levels and DROID_SWEEP_ENTRIES entries; skip (may be
+ * NULL) is a top-level name left alone. Files changed, or -1. */
+int droid_shared_sweep(int dir, const char *skip);
 
 /* seccomp.c */
 int droid_seccomp_install(void);

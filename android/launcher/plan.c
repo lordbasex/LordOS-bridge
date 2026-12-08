@@ -257,5 +257,15 @@ unsigned long long droid_shared_attr(void) {
 }
 
 int droid_shared_dir_ok(unsigned mode, uid_t owner, uid_t person) {
-    return S_ISDIR(mode) && owner == person && (mode & 0700) == 0700 && !(mode & 0022);
+    return S_ISDIR(mode) && owner == person && (mode & 07777) == 0700;
+}
+
+int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const char *const *members,
+                      const DroidPwEnt *users, size_t n) {
+    if (gid == 0) return 0;
+    for (size_t i = 0; members && members[i]; i++)
+        if (!person_name || strcmp(members[i], person_name)) return 0;
+    for (size_t i = 0; users && i < n; i++)
+        if (users[i].gid == gid && users[i].uid != person) return 0;
+    return 1;
 }

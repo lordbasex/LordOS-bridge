@@ -351,16 +351,43 @@ static void t_shared_dir(void) {
     CHECK(droid_shared_dir_open(home, getuid() + 1) < 0);   /* not that person's */
     char p[700];
     snprintf(p, sizeof p, "%s/Android", home);
-    CHECK(!chmod(p, 0770));
-    CHECK(droid_shared_dir_open(home, getuid()) < 0);       /* group-writable */
     CHECK(!chmod(p, 0755));
-    fd = droid_shared_dir_open(home, getuid());
-    CHECK(fd >= 0);
+    fd = droid_shared_dir_open(home, getuid());             /* looser modes: set to 0700 on the fd */
+    CHECK(fd >= 0 && !stat(p, &st) && (st.st_mode & 07777) == 0700);
+
+    /* the sweep: files written through the mount lose setuid, setgid and execute bits; links are not followed */
+    int a = fd;
+    CHECK(!mkdirat(a, "sub", 0755) && !mkdirat(a, "From LordOS", 0700));
+    static const struct { const char *name; mode_t mode, want; } fx[] = {
+        { "suid", 04755, 0644 }, { "sgid", 02755, 0644 }, { "exec", 0755, 0644 }, { "plain", 0644, 0644 },
+        { "sub/deep", 06711, 0600 }, { "From LordOS/copy", 0700, 0700 },
+    };
+    for (size_t i = 0; i < sizeof fx / sizeof *fx; i++) {
+        int f = openat(a, fx[i].name, O_WRONLY | O_CREAT, 0600);
+        CHECK(f >= 0 && !fchmod(f, fx[i].mode));
+        if (f >= 0) close(f);
+    }
+    char outside[700];
+    snprintf(outside, sizeof outside, "%s/tool", other);
+    int f = open(outside, O_WRONLY | O_CREAT, 0755);
+    if (f >= 0) { CHECK(!fchmod(f, 04755)); close(f); }
+    CHECK(!symlinkat(outside, a, "link"));
+    CHECK(!symlinkat(other, a, "dirlink"));
+    CHECK(droid_shared_sweep(a, "From LordOS") == 4);
+    for (size_t i = 0; i < sizeof fx / sizeof *fx; i++)
+        CHECK(!fstatat(a, fx[i].name, &st, AT_SYMLINK_NOFOLLOW) && (st.st_mode & 07777) == fx[i].want);
+    CHECK(!stat(outside, &st) && (st.st_mode & 07777) == 04755);   /* behind a link: untouched */
+    CHECK(droid_shared_sweep(a, NULL) == 1);                        /* "From LordOS" too when not skipped */
+    CHECK(droid_shared_sweep(a, NULL) == 0);                        /* nothing left; a second run reads again */
+    CHECK(droid_shared_sweep(-1, NULL) < 0);
     if (fd >= 0) close(fd);
+    char rm[800];
+    snprintf(rm, sizeof rm, "rm -rf '%s'/*", p);
+    if (system(rm)) CHECK(!"empty Android");
     CHECK(!rmdir(p) && !symlink(other, p));
     CHECK(droid_shared_dir_open(home, getuid()) < 0);       /* a link: refused, never followed */
     CHECK(!unlink(p));
-    int f = open(p, O_WRONLY | O_CREAT, 0600);
+    f = open(p, O_WRONLY | O_CREAT, 0600);
     if (f >= 0) close(f);
     CHECK(droid_shared_dir_open(home, getuid()) < 0);       /* a file */
     CHECK(droid_shared_dir_open("relative", getuid()) < 0);

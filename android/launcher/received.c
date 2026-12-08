@@ -188,14 +188,55 @@ int droid_shared_dir_open(const char *home, uid_t person) {
     int h = home && home[0] == '/' ? open(home, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
     if (h < 0) return -1;
     if (mkdirat(h, DROID_SHARED_NAME, 0700) && errno != EEXIST) { close(h); return -1; }
-    int fd = openat(h, DROID_SHARED_NAME, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = openat(h, DROID_SHARED_NAME, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     close(h);
     struct stat st;
-    if (fd >= 0 && (fstat(fd, &st) || !droid_shared_dir_ok(st.st_mode, st.st_uid, person))) {
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISDIR(st.st_mode) || st.st_uid != person ||
+                    ((st.st_mode & 07777) != 0700 && fchmod(fd, 0700)) || fstat(fd, &st) ||
+                    !droid_shared_dir_ok(st.st_mode, st.st_uid, person))) {
         close(fd);
         fd = -1;
     }
     return fd;
+}
+
+/* one folder of the sweep; *left counts down the entries */
+static int sweep_dir(int dir, dev_t dev, int depth, const char *skip, long *left) {
+    int changed = 0;
+    int dup_fd = dup(dir);
+    DIR *d = dup_fd >= 0 ? fdopendir(dup_fd) : NULL;
+    if (!d) { if (dup_fd >= 0) close(dup_fd); return 0; }
+    rewinddir(d);                                       /* a dup shares the offset: always from the start */
+    struct dirent *e;
+    while ((e = readdir(d)) && --*left > 0) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (skip && !strcmp(e->d_name, skip))) continue;
+        int fd = openat(dir, e->d_name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        struct stat st;
+        if (fd < 0) continue;
+        if (fstat(fd, &st) || st.st_dev != dev) { close(fd); continue; }
+        if (S_ISREG(st.st_mode) && (st.st_mode & (S_ISUID | S_ISGID | 0111))) {
+            /* through the O_PATH fd's /proc link: the inode just checked, never a link swapped in by name */
+            char p[64];
+            snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
+            if (!chmod(p, st.st_mode & 07777 & ~(mode_t)(S_ISUID | S_ISGID | 0111))) changed++;
+        } else if (S_ISDIR(st.st_mode) && depth < DROID_SWEEP_DEPTH) {
+            int sub = openat(dir, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            struct stat s2;
+            if (sub >= 0 && !fstat(sub, &s2) && s2.st_dev == st.st_dev && s2.st_ino == st.st_ino)
+                changed += sweep_dir(sub, dev, depth + 1, NULL, left);
+            if (sub >= 0) close(sub);
+        }
+        close(fd);
+    }
+    closedir(d);
+    return changed;
+}
+
+int droid_shared_sweep(int dir, const char *skip) {
+    struct stat st;
+    if (dir < 0 || fstat(dir, &st) || !S_ISDIR(st.st_mode)) return -1;
+    long left = DROID_SWEEP_ENTRIES;
+    return sweep_dir(dir, st.st_dev, 1, skip, &left);
 }
 
 static int drop_to(uid_t uid, gid_t gid) {
@@ -242,6 +283,7 @@ int droid_received_run(const DroidCfg *c) {
                 int dir = share_received_dir(home, c->uid);
                 if (dir < 0) _exit(1);
                 int n = share_received_write(&b, dir, NULL);
+                droid_shared_sweep(dir, NULL);           /* the batch's files are 0600; the folder is swept anyway */
                 /* the journal gets counts only, never the names of the person's files */
                 fprintf(stderr, "lord-droid: received %d of %d file(s) from Android into ~/Android/Received\n", n, b.count);
                 _exit(n == b.count ? 0 : 2);

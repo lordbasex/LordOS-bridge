@@ -303,9 +303,32 @@ static int test_display_tree(const DroidCfg *c) {
 
 /* The helper user namespace of the shared folder's idmap: only the person's uid and gid, each to base + media_rw
  * (droid_shared_map_line). A child unshares it and waits; its ns fd is kept, the child killed. fd or -1. */
+/* Whether the person's primary group is theirs alone (droid_gid_private over the group entry and every account
+ * with that primary gid). */
+static int gid_private(const DroidCfg *c) {
+    struct group *g = getgrgid(c->gid);
+    const char *const none[] = { NULL };
+    const char *const *members = g ? (const char *const *)g->gr_mem : none;
+    static DroidPwEnt users[256];
+    size_t n = 0;
+    int over = 0;
+    setpwent();
+    struct passwd *pw;
+    while ((pw = getpwent())) {
+        if (pw->pw_gid != c->gid) continue;
+        if (n < sizeof users / sizeof *users) users[n++] = (DroidPwEnt){ pw->pw_uid, pw->pw_gid };
+        else over = 1;
+    }
+    endpwent();
+    return !over && droid_gid_private(c->gid, c->uid, c->user, members, users, n);
+}
+
 static int shared_idmap_ns(const DroidCfg *c) {
     char ul[64], gl[64], p[64];
-    if (droid_shared_map_line(ul, sizeof ul, c->uid, c->base) < 0 || droid_shared_map_line(gl, sizeof gl, c->gid, c->base) < 0)
+    int map_gid = gid_private(c);
+    if (!map_gid) logf_("~/Android: the person's primary group is shared with others; only the uid is mapped");
+    if (droid_shared_map_line(ul, sizeof ul, c->uid, c->base) < 0 ||
+        (map_gid && droid_shared_map_line(gl, sizeof gl, c->gid, c->base) < 0))
         return -1;
     int pp[2];
     if (pipe2(pp, O_CLOEXEC)) return -1;
@@ -323,7 +346,7 @@ static int shared_idmap_ns(const DroidCfg *c) {
         snprintf(p, sizeof p, "/proc/%d/uid_map", (int)k);
         int ok = !write_file(p, ul);
         snprintf(p, sizeof p, "/proc/%d/gid_map", (int)k);
-        ok = ok && !write_file(p, gl);
+        if (map_gid) ok = ok && !write_file(p, gl);     /* a shared group stays unmapped (overflow gid) */
         snprintf(p, sizeof p, "/proc/%d/ns/user", (int)k);
         if (ok) ns = open(p, O_RDONLY | O_CLOEXEC);
     }
@@ -729,10 +752,14 @@ static int open_socket_as_person(const DroidCfg *c, const char *path) {
     if (fd >= 0 && (fstat(fd, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != c->uid)) { close(fd); fd = -1; }
     return fd;
 }
+/* ~/Android as the person (droid_shared_dir_open), swept of setuid, setgid and execute bits (lord-server's own
+ * "From LordOS" copies are left to lord-server) */
 static int open_shared_as_person(const DroidCfg *c, const char *unused) {
     (void)unused;
     struct passwd *pw = getpwuid(c->uid);
-    return pw ? droid_shared_dir_open(pw->pw_dir, c->uid) : -1;
+    int fd = pw ? droid_shared_dir_open(pw->pw_dir, c->uid) : -1;
+    if (fd >= 0 && droid_shared_sweep(fd, "From LordOS") < 0) { close(fd); fd = -1; }
+    return fd;
 }
 /* An fd opened by open_fn in a child that dropped to the person (groups, gid, uid), handed back over a socketpair. */
 static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg) {
@@ -1125,6 +1152,10 @@ int droid_run(DroidCfg *c) {
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
     if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
     if (recv > 0) { kill(recv, SIGTERM); waitpid(recv, NULL, 0); }
+    {   /* what Android left in ~/Android loses setuid, setgid and execute bits (as the person) */
+        int sf = person_fd(c, open_shared_as_person, NULL);
+        if (sf >= 0) close(sf);
+    }
     snprintf(p, sizeof p, "%s/pulse/native", c->run);
     unlink(p);
     ns_unbind(c);

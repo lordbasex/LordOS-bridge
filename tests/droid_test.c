@@ -252,14 +252,27 @@ int main(void) {
         CHECK((a & MOUNT_ATTR_IDMAP) && (a & MOUNT_ATTR_NOSUID) && (a & MOUNT_ATTR_NODEV) && (a & MOUNT_ATTR_NOEXEC));
         CHECK(!(a & MOUNT_ATTR_RDONLY));                                    /* Android may write there */
         CHECK(droid_shared_dir_ok(S_IFDIR | 0700, 1000, 1000));
-        CHECK(droid_shared_dir_ok(S_IFDIR | 0755, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0755, 1000, 1000));            /* exactly 0700 (the opener sets it) */
         CHECK(!droid_shared_dir_ok(S_IFDIR | 0700, 1001, 1000));            /* someone else's */
         CHECK(!droid_shared_dir_ok(S_IFDIR | 0700, 0, 1000));
-        CHECK(!droid_shared_dir_ok(S_IFDIR | 0770, 1000, 1000));            /* group may write */
-        CHECK(!droid_shared_dir_ok(S_IFDIR | 0707, 1000, 1000));
-        CHECK(!droid_shared_dir_ok(S_IFDIR | 0500, 1000, 1000));            /* the person can't write */
-        CHECK(!droid_shared_dir_ok(S_IFLNK | 0777, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0770, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 02700, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0500, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFLNK | 0700, 1000, 1000));
         CHECK(!droid_shared_dir_ok(S_IFREG | 0700, 1000, 1000));
+        /* the primary group: mapped only when it is the person's alone */
+        const char *const none[] = { NULL };
+        const char *const self[] = { "ana", NULL };
+        const char *const others[] = { "ana", "bob", NULL };
+        DroidPwEnt only_ana[] = { { 1000, 1000 }, { 1001, 1001 } };
+        DroidPwEnt users_grp[] = { { 1000, 100 }, { 1001, 100 } };
+        CHECK(droid_gid_private(1000, 1000, "ana", none, only_ana, 2));
+        CHECK(droid_gid_private(1000, 1000, "ana", self, only_ana, 2));
+        CHECK(droid_gid_private(1000, 1000, "ana", NULL, NULL, 0));
+        CHECK(!droid_gid_private(1000, 1000, "ana", others, only_ana, 2));  /* another member */
+        CHECK(!droid_gid_private(100, 1000, "ana", none, users_grp, 2));     /* another account's primary group */
+        CHECK(droid_gid_private(100, 1000, "ana", none, users_grp, 1));
+        CHECK(!droid_gid_private(0, 1000, "ana", none, NULL, 0));
         CHECK(!strcmp(DROID_SHARED_IN, "media/0/LordOS"));
     }
     if (fails) return 1;
