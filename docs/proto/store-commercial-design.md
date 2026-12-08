@@ -236,8 +236,8 @@ verifies the signature, refuses another signer over an installed app, refuses a 
 >   Aptoide, Uptodown, Google Play, Aurora), a URL/host/regex from JS or from a page, LordOS hosting an APK, a tokened
 >   CDN redirect, code in a rule.
 >
-> and the existing line becomes: "**Never:** another repository or source than F-Droid, IzzyOnDroid, (with M-approval)
-> microG's repository and the signed Comerciales list; an F-Droid client or a re-skin of it; an APK path or URL from JS;
+> and the existing line becomes: "**Never:** another repository or source than F-Droid, IzzyOnDroid, microG's repository (approved 2026-12-08),
+> and the signed Comerciales list; an F-Droid client or a re-skin of it; an APK path or URL from JS;
 > …" (the rest unchanged).
 
 ## 7. Security review checklist
