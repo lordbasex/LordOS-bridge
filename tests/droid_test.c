@@ -49,6 +49,9 @@ static void t_loop(void) {
     static const int g5[] = { 0 }, o5[] = { 0 }, c5[] = { EINVAL };
     FakeLoop f5 = { g5, o5, c5, 0, 0, 0, 0, 0, 0 };
     CHECK(droid_loop_acquire(&fl_ops, &f5, dev, sizeof dev, &err) == -1 && err == EINVAL && f5.closed == 1 && f5.sleeps == 0);
+    static const char PD[] = "Character devices:\n  1 mem\n  7 vcs\n 10 misc\n\nBlock devices:\n  7 loop\n  8 sd\n";
+    static const char PD2[] = "Character devices:\n  7 loop\n\nBlock devices:\n  8 sd\n259 blkext\n";
+    CHECK(droid_devices_has_loop(PD, sizeof PD - 1) && !droid_devices_has_loop(PD2, sizeof PD2 - 1) && !droid_devices_has_loop("", 0));
     CHECK(droid_loop_backoff_ms(0) == 10 && droid_loop_backoff_ms(1) == 20 && droid_loop_backoff_ms(6) == 640 && droid_loop_backoff_ms(20) == 640);
 }
 

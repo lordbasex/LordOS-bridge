@@ -181,6 +181,9 @@ typedef struct {
 int droid_loop_retryable(int err);
 int droid_loop_backoff_ms(int attempt);
 int droid_loop_acquire(const DroidLoopOps *ops, void *ud, char *dev, size_t devn, int *err);
+/* /proc/devices' text lists the block driver "loop" (systemd resolves DeviceAllow=block-loop through it) */
+int droid_devices_has_loop(const char *text, size_t n);
+int droid_proc_has_loop(void);
 
 /* Android's freeform task of a package in `dumpsys activity activities`: the first "* Task{… #<id> … A=<uid>:<pkg> …}"
  * line, and its bounds from the next "mBounds=Rect(l, t - r, b)" before another Task line (left -1 when none). 0 and the

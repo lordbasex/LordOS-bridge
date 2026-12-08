@@ -275,6 +275,12 @@ int main(int argc, char **argv) {
 
     if (!strcmp(cmd, "run")) return droid_run(&c);
     if (!strcmp(cmd, "start")) {
+        /* The unit's DeviceAllow=block-loop is resolved by systemd from /proc/devices when the unit starts: on the first
+         * start after boot the loop driver may not be loaded yet, so no loop device is allowed and every image mount
+         * fails with EPERM (VM 154, "no free loop device"). Opening loop-control loads it (devname:loop-control). */
+        int lc = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+        if (lc >= 0) close(lc);
+        if (!droid_proc_has_loop()) fprintf(stderr, "lord-droid: the loop driver isn't loaded; the images can't be mounted\n");
         char self[512], mem[64], uidb[16];
         ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
         if (n <= 0) return 1;

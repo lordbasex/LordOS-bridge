@@ -382,3 +382,30 @@ int droid_task_of(const char *d, size_t n, const char *pkg, int *task, int *l, i
     }
     return found ? 0 : -1;
 }
+
+/* 1 when /proc/devices lists the block driver "loop" (what systemd's DeviceAllow=block-loop resolves through) */
+int droid_devices_has_loop(const char *text, size_t n) {
+    int block = 0;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && text[e] != '\n') e++;
+        if (e - i >= 14 && !memcmp(text + i, "Block devices:", 14)) block = 1;
+        else if (e - i >= 19 && !memcmp(text + i, "Character devices:", 18)) block = 0;
+        else if (block) {
+            size_t j = i;
+            while (j < e && text[j] == ' ') j++;
+            while (j < e && text[j] >= '0' && text[j] <= '9') j++;
+            if (e - j == 5 && !memcmp(text + j, " loop", 5)) return 1;
+        }
+        i = e + 1;
+    }
+    return 0;
+}
+int droid_proc_has_loop(void) {
+    char b[8192];
+    int fd = open("/proc/devices", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, b, sizeof b);
+    close(fd);
+    return r > 0 && droid_devices_has_loop(b, (size_t)r);
+}

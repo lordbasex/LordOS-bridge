@@ -95,8 +95,13 @@ static int as_android(const DroidCfg *c) {
 }
 static void as_root(void) { setfsuid(0); setfsgid(0); }
 
+/* Android's /data/lordos/icons: /var/lib/lordos/android/<uid>/data (root's path; root's 0700 <uid> folder can't be
+ * crossed as anyone else) opened as root, then lordos/icons below it as Android's "system" (as_android), every component
+ * O_NOFOLLOW. A directory fd, or -1; the caller is back to root's file-system ids either way. */
 static int export_dir(const DroidCfg *c) {
     int fd = open(c->data, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    if (as_android(c)) { as_root(); close(fd); return -1; }
     static const char *const steps[] = { "lordos", "icons", NULL };
     for (int i = 0; fd >= 0 && steps[i]; i++) {
         int next = openat(fd, steps[i], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -108,8 +113,7 @@ static int export_dir(const DroidCfg *c) {
 
 /* the app list (checked: the exporter's first line), as Android's system uid; malloc'd or NULL */
 static char *app_list(const DroidCfg *c, size_t *len) {
-    if (as_android(c)) { as_root(); return NULL; }
-    int d = export_dir(c);
+    int d = export_dir(c);                             /* as Android's system from here (or failed) */
     char *t = d >= 0 ? read_export(d, "apps.list", CTL_OUT_MAX, len) : NULL;
     if (d >= 0) close(d);
     as_root();
@@ -202,7 +206,7 @@ static void serve(const DroidCfg *c, int fd) {
     } else if (r.verb == CTL_ICON) {
         char name[SHARE_PKG_MAX + 8];
         snprintf(name, sizeof name, "%.200s.png", r.argv[0]);
-        int d = as_android(c) ? -1 : export_dir(c);
+        int d = export_dir(c);
         size_t il = 0;
         char *png = d >= 0 ? read_export(d, name, CTL_ICON_MAX, &il) : NULL;
         if (d >= 0) close(d);

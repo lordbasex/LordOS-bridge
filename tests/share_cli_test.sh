@@ -53,6 +53,13 @@ check 2 "" resize org.fdroid.fdroid 10 10
 out=$(LORD_DROID_CTL="$t/none.sock" ./build/lord-droid-wm launch org.fdroid.fdroid 2>/dev/null); rc=$?
 [ "$rc" = 3 ] || { echo "FAIL: no socket -> rc $rc (want 3)" >&2; fails=$((fails + 1)); }
 
+# paused (the unit's cgroup frozen): answered at once as "not running", nothing sent
+mkdir -p "$t/cg"; echo 1 > "$t/cg/cgroup.freeze"
+out=$(LORD_DROID_CGROUP="$t/cg" LORD_DROID_CTL="$S" ./build/lord-droid-wm launch org.fdroid.fdroid 2>/dev/null); rc=$?
+[ "$rc" = 3 ] && [ -z "$out" ] || { echo "FAIL: frozen -> rc $rc '$out' (want 3)" >&2; fails=$((fails + 1)); }
+echo 0 > "$t/cg/cgroup.freeze"
+check 7 "[app][$u][launch][org.fdroid.fdroid]" launch org.fdroid.fdroid
+
 # sync through the socket, into a scratch XDG_DATA_HOME
 x="$t/xdg"
 printf '[Desktop Entry]\nName=F-Droid\nExec=/usr/bin/waydroid app launch org.fdroid.fdroid\nX-LordOS-Android=org.fdroid.fdroid\n' > "$x/applications/waydroid.org.fdroid.fdroid.desktop"

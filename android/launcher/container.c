@@ -153,7 +153,8 @@ static int loop_mount(const char *img, int userns) {
     close(ctl);
     close(imgfd);
     if (lfd < 0) {
-        logf_("no loop device for %s after %d tries (about 3 s): %s", img, DROID_LOOP_TRIES, strerror(err));
+        logf_("no loop device for %s: %s%s", img, strerror(err),
+              err == EPERM ? " (the unit's device filter: was the loop driver loaded when it started?)" : "");
         return -1;
     }
     int fs = fsopen("ext4", FSOPEN_CLOEXEC), m = -1;

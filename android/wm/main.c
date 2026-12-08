@@ -111,10 +111,25 @@ static int same_file(const char *path, const char *data, size_t n) {
 /* One request on the person's control socket (ctlproto.h). The answer's exit code (>= 0) with its output in *out
  * (malloc'd, NUL-terminated, at most CTL_OUT_MAX bytes); -1: no socket (Android isn't running); -2: "err <word>" (in
  * err); -3: anything else. 35 s at most. */
+/* 1 while LordOS has the person's Android paused (systemctl freeze of lordos-android-<uid>.service: the supervisor is
+ * frozen too, so a request would wait for nothing); LORD_DROID_CGROUP: tests */
+static int android_frozen(void) {
+    char p[300], c = 0;
+    const char *e = getenv("LORD_DROID_CGROUP");
+    if (e && e[0] == '/') snprintf(p, sizeof p, "%.250s/cgroup.freeze", e);
+    else snprintf(p, sizeof p, "/sys/fs/cgroup/system.slice/lordos-android-%u.service/cgroup.freeze", (unsigned)getuid());
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    int r = read(fd, &c, 1) == 1 && c == '1';
+    close(fd);
+    return r;
+}
+
 static int ctl_call(const char *line, char **out, size_t *outn, char *err, size_t en) {
     *out = NULL;
     *outn = 0;
     if (err && en) err[0] = 0;
+    if (android_frozen()) return -1;                           /* paused: answered as "not running", at once */
     struct sockaddr_un a = { .sun_family = AF_UNIX };
     if (strlen(ctl_sock) >= sizeof a.sun_path) return -3;
     memcpy(a.sun_path, ctl_sock, strlen(ctl_sock) + 1);
@@ -162,7 +177,7 @@ static int ctl_verb(const char *line) {
         free(out);
         return fflush(stdout) ? 1 : rc;
     }
-    if (rc == -1) { fprintf(stderr, "lord-droid-wm: Android is not running\n"); return SHARE_EXIT_OFF; }
+    if (rc == -1) { fprintf(stderr, "lord-droid-wm: Android is not running (or paused)\n"); return SHARE_EXIT_OFF; }
     if (rc == -2) fprintf(stderr, "lord-droid-wm: %s\n", err);
     return rc == -2 && !strcmp(err, "refused") ? SHARE_EXIT_ARGS : rc == -2 && !strcmp(err, "not-installed") ? SHARE_EXIT_NOHANDLER : 1;
 }
