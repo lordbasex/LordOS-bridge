@@ -42,6 +42,7 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
 	./build/share-test
 	./build/droidhal-test
 	./build/droidwm-test
+	sh tests/share_cli_test.sh
 	./build/pulse-test
 	./build/android-test
 	sh tests/android_cli_test.sh
@@ -103,9 +104,9 @@ build/fdroid-fuzz: store/tests/fdroid_fuzz.c $(FDLIB) $(FDHDR)
 	clang -O1 -g -fsanitize=fuzzer,address,undefined -std=c11 -D_GNU_SOURCE -o $@ store/tests/fdroid_fuzz.c $(FDLIB)
 
 DWM := android/wm/droidwm.c
-build/lord-droid-wm: android/wm/main.c $(DWM) android/wm/droidwm.h
+build/lord-droid-wm: android/wm/main.c $(DWM) android/wm/droidwm.h android/launcher/share.c android/launcher/share.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ android/wm/main.c $(DWM)
+	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ android/wm/main.c $(DWM) android/launcher/share.c
 build/droidwm-test: tests/droidwm_test.c $(DWM) android/wm/droidwm.h
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/droidwm_test.c $(DWM)
