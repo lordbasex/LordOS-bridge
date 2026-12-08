@@ -938,7 +938,8 @@ int droid_run(DroidCfg *c) {
     struct stat nst;
     snprintf(p, sizeof p, "/proc/%d/ns/pid", (int)C);
     ino_t pidns = stat(p, &nst) == 0 ? nst.st_ino : 0;
-    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0;
+    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0;
+    pid_t recv = -1;
     int net_ok = -1;
     write_state(c, C, t0, launcher);
     char lb[4096];
@@ -975,6 +976,7 @@ int droid_run(DroidCfg *c) {
             break;
         }
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
+        if (w == recv && recv > 0) recv = -1;
         if (w == snd && snd > 0) { logf_("sound proxy exited (%d)", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws)); snd = -1; }
         double t = now_s();
         if (launcher < 0 && t >= next_scan && pidns) {
@@ -993,6 +995,17 @@ int droid_run(DroidCfg *c) {
             if (ok != net_ok) logf_(ok ? "network: default route for Android set (table 999)" : "network: eth0 not ready");
             net_ok = ok;
         }
+        /* "Share → LordOS": a worker moves LordOSShareTarget's outbox into ~/Android/Received (received.c); one at a
+         * time, so a large copy never holds this loop */
+        if (recv < 0 && launcher >= 0 && !stop_req && t >= next_recv) {
+            next_recv = t + 2;
+            recv = fork();
+            if (recv == 0) {
+                signal(SIGTERM, SIG_DFL);                  /* on_term only sets a flag: the worker must stop on it */
+                signal(SIGINT, SIG_DFL);
+                _exit(droid_received_run(c) < 0 ? 1 : 0);
+            }
+        }
         if (stop_req && !term_at) {
             logf_("stopping Android (SIGTERM to init)");
             kill(C, SIGTERM);
@@ -1002,6 +1015,7 @@ int droid_run(DroidCfg *c) {
     }
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
     if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
+    if (recv > 0) { kill(recv, SIGTERM); waitpid(recv, NULL, 0); }
     snprintf(p, sizeof p, "%s/pulse/native", c->run);
     unlink(p);
     ns_unbind(c);

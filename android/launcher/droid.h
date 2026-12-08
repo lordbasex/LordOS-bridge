@@ -116,4 +116,8 @@ int droid_run(DroidCfg *c);         /* the supervisor: builds the container, wai
  * for pasta are removed by then). Each one is logged when report is set. Returns the count, or -1. */
 int droid_leftover_mounts(const DroidCfg *c, int report);
 
+/* received.c: moves what Android apps shared with "LordOS" (LordOSShareTarget's outbox) into ~/Android/Received/, as
+ * the person (share.h). Run by the supervisor in a worker process. Batches moved, or -1. */
+int droid_received_run(const DroidCfg *c);
+
 #endif
