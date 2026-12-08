@@ -120,6 +120,7 @@ static long cgroup_read(const char *sub, const char *file) {
 
 static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg, int *code);
 static int open_shared_as_person(const DroidCfg *c, const char *unused);
+static int shared_ro;                      /* H: ~/Android up, but Android can't write (the person's group is shared) */
 
 /* ---- H: the mounts ---- */
 static int loop_mount(const char *img, int userns) {
@@ -301,8 +302,8 @@ static int test_display_tree(const DroidCfg *c) {
     return private_tree(m, c->test_display);
 }
 
-/* The helper user namespace of the shared folder's idmap: only the person's uid and gid, each to base + media_rw
- * (droid_shared_map_line). A child unshares it and waits; its ns fd is kept, the child killed. fd or -1. */
+/* The helper user namespace of the shared folder's idmap: only the person's uid and gid, each to base + MediaProvider's
+ * uid (droid_shared_map_line); the gid only when it is the person's own. A child unshares it and waits; its ns fd is kept, the child killed. fd or -1. */
 /* Whether the person's primary group is theirs alone (droid_gid_private over the group entry and every account
  * with that primary gid). */
 static int gid_private(const DroidCfg *c) {
@@ -326,9 +327,15 @@ static int gid_private(const DroidCfg *c) {
 static int shared_idmap_ns(const DroidCfg *c, unsigned long media_uid) {
     char ul[64], gl[64], p[64];
     int map_gid = gid_private(c);
-    if (!map_gid) logf_("~/Android: the person's primary group is shared with others; only the uid is mapped");
+    if (!map_gid) {
+        shared_ro = 1;
+        logf_("~/Android: the person's primary group is shared with others; only the uid is mapped, so Android can "
+              "read the folder but not write to it (shared=on readonly)");
+    }
+    /* an app's primary gid is its uid (Android gives every app uid the group of the same number): MediaProvider
+     * creates files with it, so the person's gid maps there, or its writes fail with EOVERFLOW */
     if (droid_shared_map_line(ul, sizeof ul, c->uid, c->base, media_uid) < 0 ||
-        (map_gid && droid_shared_map_line(gl, sizeof gl, c->gid, c->base, DROID_AID_MEDIA_RW) < 0))
+        (map_gid && droid_shared_map_line(gl, sizeof gl, c->gid, c->base, media_uid) < 0))
         return -1;
     int pp[2];
     if (pipe2(pp, O_CLOEXEC)) return -1;
@@ -357,9 +364,9 @@ static int shared_idmap_ns(const DroidCfg *c, unsigned long media_uid) {
 
 /* The shared folder (docs/ANDROID.md §7, X6): the person's own ~/Android, opened as the person (person_fd: one
  * component from the home, O_PATH | O_NOFOLLOW, owner and mode checked), cloned alone (no submounts, nothing else of
- * the home), private, idmapped (the uid to MediaProvider's, the gid to media_rw), nosuid, nodev, noexec. A detached
+ * the home), private, idmapped (the uid and gid to MediaProvider's), nosuid, nodev, noexec. A detached
  * mount, -2 when the person has none to give, -1 on failure (Android then starts without it). */
-static const char *shared_off;             /* H: why the shared folder is off (droid_shared_reason_ok) */
+static const char *shared_off;             /* H: why the shared folder is off (droid_shared_state_ok) */
 static int shared_tree(const DroidCfg *c) {
     int code = 0;
     int dfd = person_fd(c, open_shared_as_person, NULL, &code);
@@ -406,7 +413,7 @@ static int shared_file(const DroidCfg *c) {
 }
 static void write_shared(int fd, const char *off) {
     char v[32];
-    int n = snprintf(v, sizeof v, off ? "off %s\n" : "on\n", off);
+    int n = off ? snprintf(v, sizeof v, "off %s\n", off) : snprintf(v, sizeof v, shared_ro ? "on readonly\n" : "on\n");
     if (fd >= 0 && write(fd, v, (size_t)n) != n) logf_("run/shared: %s", strerror(errno));
     if (fd >= 0) close(fd);
 }
@@ -611,7 +618,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         return -1;
     if (shared >= 0 && !attach_shared(c, shared)) {
         shared_off = NULL;
-        logf_("~/Android shared as /sdcard/LordOS (idmapped to MediaProvider's uid and media_rw)");
+        logf_("~/Android shared as /sdcard/LordOS (idmapped to MediaProvider's uid and gid%s)", shared_ro ? "; read only for Android" : "");
     }
     write_shared(shf, shared_off);
     return 0;

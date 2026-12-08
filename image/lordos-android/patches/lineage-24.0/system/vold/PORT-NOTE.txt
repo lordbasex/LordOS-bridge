@@ -4,3 +4,6 @@ system/vold/0001-pass-through-bind-recursive.patch: MountUserFuse's bind of /dat
 /data/media/0/LordOS is visible to MediaProvider's FUSE daemon. LineageOS 24.0 needs the same change: the 23.2 patch
 applies to 24.0's system/vold unchanged (checked with git apply --check). Copy it here as
 0001-pass-through-bind-recursive.patch once the 24.0 owner takes it into the round.
+
+Also 0002-appfuse-mount-without-selinux-labels.patch (AppFuse mounts again without context=/fscontext= when the
+host kernel has no SELinux): needed on 24.0 too; it applies to 24.0's AppFuseUtil.cpp unchanged (git apply --check).
