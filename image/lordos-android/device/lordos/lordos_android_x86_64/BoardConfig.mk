@@ -1,5 +1,19 @@
 # The board is Waydroid's x86_64 container board; lordos-android only changes the product.
 include device/waydroid/waydroid/waydroid_x86_64/BoardConfig.mk
+# 64-bit only (docs/ANDROID-IMAGE.md §4.2), as Waydroid's x86_64_only board, whose Mesa driver list we do not take
+# (it drops radeonsi and i915): no second arch, so no /system/lib, /vendor/lib or 32-bit APEX payloads.
+TARGET_2ND_CPU_ABI :=
+TARGET_2ND_CPU_ABI2 :=
+TARGET_2ND_CPU_VARIANT :=
+TARGET_2ND_ARCH :=
+TARGET_2ND_ARCH_VARIANT :=
+AUDIOSERVER_MULTILIB := first
+# One ringtone and one alarm, the defaults (ro.config.ringtone Ring_Synth_04, ro.config.alarm_alert Hassium; docs/
+# ANDROID-IMAGE.md §4.2). AOSP and LineageOS add about 170 of them from several makefiles; the product's copy list is
+# final here and still writable until main.mk locks it. Notification and UI sounds all stay.
+LORDOS_TONES_KEPT := %/media/audio/ringtones/Ring_Synth_04.ogg %/media/audio/alarms/Hassium.ogg
+PRODUCT_COPY_FILES := $(foreach f,$(PRODUCT_COPY_FILES),$(if $(or $(filter $(LORDOS_TONES_KEPT),$(f)),\
+    $(if $(findstring /media/audio/ringtones/,$(f))$(findstring /media/audio/alarms/,$(f)),,1)),$(f)))
 
 # lord-droid loop-mounts system.img and vendor.img as ext4 only, and sign.sh accepts only ext4 (no erofs check yet).
 # Waydroid's 23.2 board builds an erofs system image; ours stays ext4.
