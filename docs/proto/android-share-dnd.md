@@ -127,9 +127,9 @@ running; `4` the app has no SEND handler for those types (or isn't installed); a
 
 **The S6 query.** For Files' "Share with an Android app":
 
-    /usr/lib/lordos/bin/lord-droid-wm share-targets <mime> [<mime> …]       (1 to 20 types, the grammar above)
+    /usr/lib/lordos/bin/lord-droid-wm share-targets <mime> [<mime> …]       (1 to 8 types, the grammar above)
 
-prints `lordos-share-targets 1` and then one package name per line (at most 512), the apps whose SEND (one type) or
+prints `lordos-share-targets 1` and then one package name per line (at most 64), the apps whose SEND (one type) or
 SEND_MULTIPLE (several) handlers accept every given type, as Android's PackageManager answers through LordOSShare.
 Exit `3` when Android is not running. lord-server keeps only lines that pass the package-name grammar and have a
 `waydroid.<package>.desktop` entry (Android's installed list as LordOS knows it).
