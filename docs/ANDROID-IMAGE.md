@@ -1,6 +1,16 @@
 # lordos-android: LordOS's own Android image
 
-Status: **recipe written (build, pinned sources, fail-closed signing), not built yet** (2026-12-06). The build host does not have the resources (§5).
+Status 2026-12-13: **built and working as TEST images.** LineageOS 23.2 (Android 16), `userdebug`, test-keys,
+labelled "TEST — not for release", built on the build host (the maintainer's PC, 20 threads; §5).
+- Round 14 boots faster and idles in less memory than Waydroid's VANILLA image (§4.1).
+- Round 15 is 64-bit only and smaller (§4.2).
+- Working: Android's own networking (§3.3), LordOS branding (§7), each app as its own freeform LordOS window
+  (hwcomposer patches 0001–0010 under `patches/lineage-23.2/hardware/waydroid/`), copy and paste both ways,
+  drag-resize, icons, file sharing.
+- Signed releases go through `sign.sh` (§6). It is not yet run with our real keys.
+- The Android 17 fork (§2, step 2) is on hold until the maintainer gives his OK.
+
+Status 2026-12-06 (kept for history): recipe written (build, pinned sources, fail-closed signing), not built yet.
 Decision (maintainer, 2026-12-06): instead of a root action that loads Android's BPF programs (docs/ANDROID.md §9.2,
 "Open: BPF" option a), LordOS builds its own Android image, patched to run in lord-droid's unprivileged user-namespace
 container. `lordos-android` is the technical name (product, build target, image files, branch, directory). Recipe:
@@ -582,3 +592,5 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | Tests: the hwcomposer's lines are missing from logcat a minute after boot | logd's 256 KiB buffer; logd ignores `ro.logd.size` on a debuggable build unless `ro.hardware.type` is automotive or desktop | TEST (userdebug) images run `logcat -G 8M` once logd is up (`lordos-test-logd.rc`, PRODUCT_PACKAGES_DEBUG); user builds keep the default |
 | LordOS's accent not used by Android's dialogs | SystemUI writes its own `theme_customization_overlay_packages` (colours from the wallpaper) before HOME runs | LordOSHome applies LordOS's look once, keyed on its own `lordos_look_applied` flag |
 | boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |
+| Multi-window: closing an app's window sometimes crashes the composer (`hwcomposer.waydroid.so snapshot_inactive_app_window()+37`, null dereference), and surfaceflinger, zygote and system_server restart (ws235, ws237: 1 close in 2) | the card being frozen to a snapshot had no layers any more (its task had just closed) and the function read `window->layers[0]` first | hwcomposer 0009 (23.2 and 24.0): no snapshot for a window without layers. **Not built or tested yet**: the next image build carries it; check by closing Catima's window 10 times with no tombstone. Until then lord-droid sets `launcher_s` back to -1 while system_server is down, so LordOS sees Android as not ready during the restart |
+| Multi-window: an app opened from LordOS runs but never gets a window; NewPipe (ws237) showed its first-run permission dialog (`GrantPermissionsActivity`) on top, `waydroid.active_apps` followed it to `com.android.permissioncontroller`, and nothing mapped | most likely Android was asleep (to confirm on the VM): `am start`'s `LaunchState UNKNOWN`, the task's `isSleeping=true`; asleep, SurfaceFlinger composes nothing and the hwcomposer gets no layer to map (WayDroidService wakes the device before its own launches; `lord-droid app launch` did not). `active_apps` following the foreground task is normal: any package name means per-task windows, the windows are keyed by task, not by that value | `lord-droid app launch`, `info` and `share` run `cmd power wakeup` before starting the activity. To confirm on the VM: NewPipe's first launch shows its permission dialog in NewPipe's own window (`dumpsys power \| grep mWakefulness` = Awake right after) |
