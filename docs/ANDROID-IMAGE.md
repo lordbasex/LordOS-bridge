@@ -188,12 +188,21 @@ no permission and opens no socket. Lineage's own `WayDroidService` keeps writing
 
 Measurements to fill on the first build (target: smaller and faster than Waydroid VANILLA):
 
-| | Waydroid VANILLA (LineageOS 20) | lordos-android |
+| | Waydroid VANILLA (LineageOS 20, Android 13) | lordos-android TEST, round 13 (LineageOS 23.2, Android 16) |
 |---|---|---|
-| Download (system + vendor) | 847 + 190 MB | — |
-| On disk | 1.83 + 0.56 GB | — |
-| Boot to `sys.boot_completed`, warm | ~53–57 s (55 s quoted) | — |
-| Memory 60 s after boot (cgroup) | 1277 MiB | — |
+| Download (system + vendor) | 847 + 190 MB (zip) | about 1091 + 200 MB (gzip -6 of the images; no download format chosen yet) |
+| On disk | 1.83 + 0.56 GB | 2.58 + 0.64 GB |
+| Boot to `sys.boot_completed`, warm, same VM | 12.4, 12.6, 11.9 s (earlier run: 12.9, 12.4 s) | 14.9, 24.2, 15.5 s |
+| Memory 60 s after boot, nothing launched (service cgroup `memory.current`) | 1782, 1781, 1796 MiB (earlier run: 1796, 1782 MiB) | 1987, 1904, 1973 MiB |
+
+Method (2026-12-08): the local test VM (8 vCPU, 16 GB, no GPU, software rendering), the same `lord-droid` build for
+both images, `--multiwin` (ours also `--native-route`), each image's own warm `/data`; per boot: stop, start, time until
+`sys.boot_completed` is 1, then 60 s with nothing launched, then the service cgroup's `memory.current`. The host's disk was
+quiet (IO pressure "full" under 0.2 %). The first boot after swapping images is not counted (VANILLA's was 19.2 s and
+2686 MiB). The older VANILLA figures (55 s, 1277 MiB) were taken on VM 148 (4 vCPU, 6 GB, balloon) and are not comparable.
+Result: the image is not yet smaller or faster than VANILLA: about 3 s slower to boot and about 190 MiB (11 %) more memory,
+on a newer Android (16 against 13). With F-Droid and DocumentsUI open the cgroup reads 3.2–3.3 GB after a first boot and
+2.4 GB after a warm one (boot-check).
 
 ## 5. Build host
 
