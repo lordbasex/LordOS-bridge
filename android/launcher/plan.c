@@ -436,3 +436,8 @@ int droid_proc_has_loop(void) {
     close(fd);
     return r > 0 && droid_devices_has_loop(b, (size_t)r);
 }
+
+int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid) {
+    if (ready) return ss_alive;
+    return ss_alive && launcher_pid > 0 && launcher_pid != stale_pid;
+}

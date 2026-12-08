@@ -111,6 +111,15 @@ static void t_loop(void) {
 }
 
 int main(void) {
+    /* readiness: dropped while Android restarts its system services, set again once they and the launcher are back */
+    CHECK(droid_ready_next(1, 1, 0, 0) == 1);
+    CHECK(droid_ready_next(1, 0, 0, 0) == 0);
+    CHECK(droid_ready_next(1, 0, 4242, 0) == 0);
+    CHECK(droid_ready_next(0, 1, 4242, 0) == 1);
+    CHECK(droid_ready_next(0, 1, 4242, 4242) == 0);       /* the old launcher, still dying */
+    CHECK(droid_ready_next(0, 1, 4343, 4242) == 1);
+    CHECK(droid_ready_next(0, 0, 4343, 4242) == 0);       /* launcher found but system_server not back */
+    CHECK(droid_ready_next(0, 1, 0, 0) == 0);
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android/x\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));

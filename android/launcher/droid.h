@@ -224,6 +224,14 @@ int droid_state_lock(const char *run);
 /* /proc/<pid>/cgroup's text names a cgroup inside the unit of the state file's cgroup= ("<unit>/android") → 1, else 0
  * (the pid from the state file is checked before nsenter: a reused pid isn't entered) */
 int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
+
+/* Readiness (the state file's launcher_s) after one look at Android's processes, by the supervisor (container.c).
+ * ready: 1 while launcher_s is set. Set again only once Android's system_server runs (ss_alive) and its launcher
+ * process is found (launcher_pid > 0) that is not the one from before a drop (stale_pid: a process of the old zygote
+ * may outlive system_server for a moment). Dropped when system_server is gone: after a composer crash Android
+ * restarts surfaceflinger, zygote and system_server (ws237), and nothing can be opened until they are back. The
+ * launcher alone dying (Android's low-memory killer, home not shown) is not a drop: Android is still fine. */
+int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
 /* 1 when <run>/busy says "install" */
 int droid_busy_marker(const char *run);
 /* A loop device for an image (plan.c; container.c's loop_mount gives the real calls, tests/droid_test.c fakes).
