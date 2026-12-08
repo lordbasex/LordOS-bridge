@@ -1,0 +1,3 @@
+# Waydroid patches that do not apply on this base and are carried ported in patches/lineage-24.0/ instead.
+# None: our fork (lordbasex/android_vendor_waydroid, lordos/lineage-24.0) leaves out base-patches-36 system/core 0020,
+# which system/core/0002-ashmem-readlink-eperm-fallback.patch replaces (as on lineage-23.2).

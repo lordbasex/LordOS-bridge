@@ -1,0 +1,18 @@
+diff --git a/llvm/Android.bp b/llvm/Android.bp
+index aeca53898..94d56f26b 100644
+--- a/llvm/Android.bp
++++ b/llvm/Android.bp
+@@ -74,10 +74,11 @@ llvm_defaults {
+         linux: {
+             cppflags: ["-Woverloaded-virtual"],
+ 
+-            // Add on ncurses to have support for terminfo
++            // lordos-android: no -lncurses. LLVM 19+ no longer calls setupterm(), and the linked soname
++            // (libncurses.so.5, from the prebuilt glibc 2.17 sysroot) does not exist on Debian 13 hosts,
++            // so the host tablegen tools failed to start.
+             host_ldlibs: [
+                 "-ldl",
+-                "-lncurses",
+                 "-lgcc_s",
+             ],
+         },
