@@ -65,6 +65,12 @@ int main(void) {
     c.sensors = 1;
     CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "waydroid.stub_sensors_hal=0\n"));
     c.sensors = 0;
+    /* M1: the microG gate is always written, 0 unless the person's choice says on, and only one line of it */
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "\nro.lordos.microg=0\n") && !strstr(b, "ro.lordos.microg=1"));
+    c.microg = 1;
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "\nro.lordos.microg=1\n") && !strstr(b, "ro.lordos.microg=0"));
+    { const char *f = strstr(b, "ro.lordos.microg"); CHECK(f && !strstr(f + 1, "ro.lordos.microg")); }
+    c.microg = 0;
     /* only LordOS's own loopback is ever lent as Android's camera */
     CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android", 1000) == 1);
     CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 1000", 1000) == 2);

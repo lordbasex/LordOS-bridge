@@ -81,7 +81,10 @@ int droid_gralloc_ok(const char *g) {
 }
 
 /* /vendor/waydroid.prop, the file Waydroid's images read at boot (Waydroid writes the same keys from
- * tools/helpers/lxc.py). Software rendering unless the render node is handed in. */
+ * tools/helpers/lxc.py). Software rendering unless the render node is handed in.
+ * ro.lordos.microg (docs/proto/microg-eval.md, M1): the gate of our image's microG signature spoofing. It is written
+ * on every start, 0 or 1: a read-only property can be set once, and the container has no SELinux to stop an app from
+ * setting a key the file left out. */
 int droid_props(char *buf, size_t n, const DroidCfg *c) {
     int gpu = droid_render_name_ok(c->render);
     char gpuprops[160] = "debug.stagefright.ccodec=0\n";
@@ -111,10 +114,11 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         "persist.waydroid.multi_windows=%s\n"
         "ro.product.waydroid.brand=LordOS\n"
         "ro.product.waydroid.manufacturer=LordOS\n"
-        "ro.product.waydroid.model=LordOS Android\n",
+        "ro.product.waydroid.model=LordOS Android\n"
+        "ro.lordos.microg=%d\n",
         gpu ? (droid_gralloc_ok(c->gralloc) ? c->gralloc : "minigbm_gbm_mesa") : "default",
         gpu ? "mesa" : "swiftshader", gpuprops,
-        DROID_HOST_AID, DROID_HOST_AID, c->sensors ? 0 : 1, c->multiwin ? "true" : "false");
+        DROID_HOST_AID, DROID_HOST_AID, c->sensors ? 0 : 1, c->multiwin ? "true" : "false", c->microg ? 1 : 0);
     return w < 0 || (size_t)w >= n ? -1 : w;
 }
 

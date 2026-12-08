@@ -44,7 +44,7 @@ Agent-h and wall-clock are for **what is left**, at our pace (several agents in 
 | **A4 · Raspberry Pi 5** | arm64 images, v3d GPU, 16 KB page question | kernel decision | not started | an arm64 build of our image, the page-size decision | 25+ | 8 h + kernel |
 | **A5 · Own Android image** | `lordos-android`: LineageOS 23.2 (Android 16) now; Android 17 (LineageOS 24.x) later | none new | **built (TEST)**: rounds 1–13 on the build host, boots in 32–76 s, see above | round 13's resize bug, the measurements table, a release build signed with our own keys (sign.sh) and its package; the 24.x fork waits for the maintainer's OK | 15 (+ 24.x port) | 4–6 h, then ~1 h a month for security merges |
 | **A6 · VM-grade isolation** | Android in a Machines-style microVM with per-app windows | QEMU display path | not needed (A0 part 2 said yes) | — | ~300 | ~2 weeks |
-| **A7 · microG** | FOSS Google-services replacement | none new | not started; easier now that we build the image (signature spoofing) | everything | 20 | 5 h |
+| **A7 · microG** | FOSS Google-services replacement, opt-in and off by default, from microG's own repository | X10+, X11+, X3+/X6+ and M1–M7: **approved 2026-12-08** (docs/proto/microg-eval.md) | **in progress** (`feat/microg`): lord-droid `--microg` and the always-written gate, the M1 patch for 23.2 and 24.0, its property context, M1 checks in boot-check.sh, **M1 checked on a TEST image 2026-12-08** (patched `services.jar`: spoofing only with the gate at 1, never GsfProxy; the gate unchangeable from inside Android; unpatched, the userdebug image spoofed at 0); init's `ro.` overwrite fix; LordOS: admin.c `android-microg`, the Settings card | the store source and install (X10+, X11+, M2, after the Android store merges), the gate's property context built into an image (not yet built: the check used a hot-swapped `services.jar`, the key still labelled `default_prop`), push e2e, §6 measurements | 20 | 5–7 h |
 | **W1 · Wine** | `app add/run/stop`, a prefix per app, Manager app, "Open with LordBridge" | `lord.bridge.*` | not started (feasibility high) | everything | 50 | 12–15 h |
 | **W2 · Versions** | `runtime install/use/remove`, per-app pins, recipes, winetricks verbs | signed catalog + downloader | runtime layout only (feasibility high) | everything else | 35 | 8–10 h |
 | **W3 · Proton / games** | umu-run + GE-Proton outside Steam, DXVK/VKD3D, gamepads | none beyond W1/W2 | not started (feasibility medium-high) | everything | 45 | 10–12 h |
@@ -269,7 +269,22 @@ cross-domain (not in Debian 13's QEMU). The fallback if A0 part 2 said no; it sa
 
 ## A7 · microG
 
-Apache-2.0 replacement for Google services, for people who want no Google; needs signature spoofing in the image.
+Apache-2.0 replacement for Google services (push, maps, location API; not banking, Wallet, DRM or anti-cheat), offered
+as an opt-in, off by default (approved by the maintainer 2026-12-08: extensions X10+, X11+, X3+/X6+ and exceptions
+M1–M7 of docs/proto/microg-eval.md §5; the earlier "none new" in the table was wrong). It needs one image patch (M1):
+LineageOS's built-in spoofing for microG works only on debuggable builds, ours gates it on `ro.lordos.microg`, which
+lord-droid writes on every start (1 only with the person's saved choice, else 0).
+
+1. M1 on a TEST image first: the property as lord-droid wrote it, its label, that no app uid can change it, then the
+   patched framework: spoofing for microG's two packages with the gate on, refused with it off, never for GsfProxy
+   (microG's key, not on the allowlist). `boot-check.sh --microg --microg-check yes|no` with microG's APKs and
+   `tests/microg/SigProbe.java` built with d8 next to the images.
+2. The store: microG's repository as a source (pinned `9BD06727…D14165`, only gms and vending), its hosts, the source
+   binding (M2) and the signer special case (index-v2's `signer` lists Google's certificate for those two).
+3. LordOS: admin.c `android-microg on|off` (M7), the card (M4), the background reason (M5), the network row (M6, needs
+   Android's container as a firewall app), Google Play exclusion (M3, with X14).
+4. e2e: push arriving with Android in the background, a Maps app, microG's Self-Check, removal leaving nothing; §6
+   measurements; Claude Security on the patch and the verb.
 
 ## W1 · Wine (the first Windows stage)
 

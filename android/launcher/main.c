@@ -1,10 +1,12 @@
 /* lord-droid — LordOS's Android container launcher (prototype; test virtual machines only).
  *
- *   lord-droid start  [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mic] [--sensors] [--location] [--mem MiB]
+ *   lord-droid start  [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mic] [--microg] [--sensors] [--location] [--mem MiB]
  *                     [--display <socket>] <uid>          start Android for that person
  *     --gpu: a DRM render node only (renderD128..255; never card*), checked on the root side (docs/ANDROID.md §9.3)
  *     --nice: test only, the service's Nice= (Android may still raise its own threads within LimitNICE)
  *     --display: test only, a Wayland socket of a compositor the person runs (the GPU test's headless weston)
+ *     --microg: the person's saved microG choice (admin.c android-microg, M7): ro.lordos.microg=1, which lets our
+ *               image's framework trust microG's own two packages as Play services (docs/proto/microg-eval.md)
  *   lord-droid stop   <uid>
  *   lord-droid mic-on|mic-off <uid>       allow or take back Android's microphone while it runs (the person's
  *                                         switch; off by default; off closes any recording at once)
@@ -67,7 +69,7 @@ static int usage(void) {
           "       lord-droid app <uid> launch <package>\n"
           "       lord-droid app <uid> share <package> <drop-id>\n"
           "       lord-droid app <uid> share-targets <mime>...\n"
-          "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--sensors]\n"
+          "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--microg] [--sensors]\n"
           "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
     return 2;
@@ -234,6 +236,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--sensors")) c.sensors = 1;
         else if (!strcmp(argv[i], "--location")) c.location = 1;
         else if (!strcmp(argv[i], "--mic")) c.mic = 1;
+        else if (!strcmp(argv[i], "--microg")) c.microg = 1;
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) {
             c.mem_max_mb = strtoul(argv[++i], NULL, 10);
             if (c.mem_max_mb < 1024 || c.mem_max_mb > 65536) return usage();
@@ -305,6 +308,7 @@ int main(int argc, char **argv) {
         if (c.sensors) av[k++] = "--sensors";
         if (c.location) av[k++] = "--location";
         if (c.mic) av[k++] = "--mic";
+        if (c.microg) av[k++] = "--microg";
         av[k++] = uidb;
         av[k] = NULL;
         return run_wait(av) ? 1 : 0;
