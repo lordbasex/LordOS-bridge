@@ -41,7 +41,8 @@ docs/proto/store-install-design.md (option A, approved 2026-12-08 with hardening
   covering 36, refused). Lineage: empty, or up to 8 comma-separated SHA-256s (64 lowercase hex, distinct, never the
   signer), oldest first: the certificates older than the signer in its proof-of-rotation from which every link up to
   the signer verified (RSA PKCS#1 v1.5 SHA-256/512; DSA/ECDSA/PSS links stay unverified and cut the list there).
-  Matching rule: the index's signer must equal field 3 or one of field 6's certificates (store/README.md).
+  Every other signer the APK carries (each v3.1 / v3 signer of any SDK range, the v2 signer, the v1 signer) must be
+  field 3 or in field 6, or the APK is refused (exit 5). Matching rule: the index's signer must equal field 3 or one of field 6's certificates (store/README.md).
 
 ## lord-droid app verbs: exit codes
 

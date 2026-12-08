@@ -67,8 +67,8 @@ to 2 GiB), 4 (the sandbox) or 5 (the APK). The trusted side checks the line agai
 5 fields) and compares the identities with the index's V line. versionCode is `versionCodeMajor << 32 | versionCode`
 (up to 2^63-1). The helper locks itself in first (no_new_privs + the seccomp allowlist), then reads only what it
 needs through the open fd 0 with lseek + read: the end of central directory, the central directory (≤ 16 MiB), the
-APK Signing Block (pairs ≤ 64, a v2/v3/v3.1 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, without a
-usable v2/v3/v3.1 signer, the v1 PKCS#7 (≤ 1 MiB).
+APK Signing Block (pairs ≤ 64, a v2/v3/v3.1 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, when there
+is one, the v1 PKCS#7 (≤ 1 MiB).
 
 **The signer** (field 3) is the certificate Android 16 (SDK 36) verifies: the v3.1 (0x1b93ad61, key rotation for SDK
 33+) signer whose `[minSdk, maxSdk]` contains 36, else the v3 (0xf05368c0) signer whose range contains 36, else v2's
@@ -85,6 +85,14 @@ a wrong link signature, a link whose signed algorithm isn't its parent's, a cert
 certificates, a lineage version other than 1, two lineage attributes, a last certificate that isn't the signer's.
 Empty when there is no lineage.
 
+**Every signer agrees**: an APK can carry other signers than the one Android 16 verifies (each v3.1 and v3 signer of
+any SDK range, the v2 signer, the v1 signer). Every one of them is read (every v3.1 / v3 / v2 entry present, and the
+v1 signature even beside a signing block, exactly one file) and its certificate must be the chosen signer's (field 3)
+or one of its verified lineage certificates (field 6); otherwise the APK is refused (exit 5, "a signer certificate
+(…) that is neither the signer's nor in its verified lineage"). So an APK can't name one key for Android 16 and an
+unrelated one for other SDK ranges or schemes. Only the chosen signer's lineage counts: another signer's own lineage,
+or a key newer than the chosen signer (a v3.1 range starting after 36), doesn't make it acceptable.
+
 **Matching rule for callers**: the index's signer (V line, F-Droid's `signer.sha256`, which for a rotated app may be
 the original or the current certificate) matches when it equals field 3 or one of field 6's certificates. Package and
 versionCode must be equal as before.
@@ -93,8 +101,9 @@ More than one v2 signer, a malformed signing block, two AndroidManifest.xml entr
 and name disagree, or a value twice: refused. The APK's own signatures are not verified (Android does at install);
 only the proof-of-rotation links are. Checked on 87 real APKs from F-Droid and IzzyOnDroid (2026-12-08; v1-only, v2,
 v2+v3, 37 KB to 114 MB): package, versionCode and signer all equal the index's V line (`signer.sha256`); and on
-Signal 8.37.3, AnyDesk 9.1.0 and WhatsApp 2.26.48.75 (v3.1, 2026-12-08): field 3 and field 6 equal
-docs/proto/commercial-tools/apkinfo.py's `sdk36_signer` (WhatsApp's DSA link unverified, so its lineage is empty).
+Signal 8.37.3 and AnyDesk 9.1.0 (v3.1, 2026-12-08): field 3 and field 6 equal docs/proto/commercial-tools/apkinfo.py's
+`sdk36_signer`. WhatsApp 2.26.48.75 is refused: its v1, v2 and v3 (SDK 24-32) signer is its original DSA certificate,
+whose link to the v3.1 key isn't verified here, so it is outside field 6.
 
 ### Trust chain
 
