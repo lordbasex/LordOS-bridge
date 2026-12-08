@@ -1,8 +1,100 @@
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 2f406dc..bd7de45 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -884,7 +884,17 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+     mode->post_processing(pdev, contents);
+ 
+     for (auto& [key, window] : pdev->display->windows) {
++        /* Not configured yet (created without waiting, see open_windows::add):
++         * nothing may be attached or committed with a buffer before the
++         * configure is acked. The configure handler asks for the next frame. */
++        if (!window->configured)
++            continue;
+         apply_task_frame(pdev->display, window.get());
++        if (window->bg_pending && window->bg_buffer) {
++            wl_surface_attach(window->surface, window->bg_buffer, 0, 0);
++            wl_surface_damage(window->surface, 0, 0, INT32_MAX, INT32_MAX);
++            window->bg_pending = false;
++        }
+         if (window->input_region) {
+             wl_surface_set_input_region(window->surface, window->input_region);
+         }
+diff --git a/hwcomposer/modes/multi-window.cpp b/hwcomposer/modes/multi-window.cpp
+index 9d17d64..5f72565 100644
+--- a/hwcomposer/modes/multi-window.cpp
++++ b/hwcomposer/modes/multi-window.cpp
+@@ -230,6 +230,16 @@ int multi_window_mode::handle_layer(waydroid_hwc_composer_device_1* pdev, hwc_la
+     assert(hwc_layer->handle);
+     window *window = get_window(pdev, layer_infos[i]);
+ 
++    /* A card created this frame (or still waiting for its configure) takes no
++     * buffer yet; the configure handler asks for the next frame. */
++    if (window && !window->configured) {
++        if (hwc_layer->acquireFenceFd != -1) {
++            close(hwc_layer->acquireFenceFd);
++            hwc_layer->acquireFenceFd = -1;
++        }
++        return 0;
++    }
++
+     if (window && kTaskFrames && window->taskID != "0" && window->taskID != "none") {
+         auto frame = task_frames.find(window->taskID);
+         if (frame != task_frames.end()) {
 diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
-index 6588d85..a2496df 100644
+index 6588d85..a33d18c 100644
 --- a/hwcomposer/wayland-hwc.cpp
 +++ b/hwcomposer/wayland-hwc.cpp
-@@ -1371,6 +1371,63 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+@@ -243,7 +243,9 @@ void snapshot_inactive_app_window(struct display *display, struct window *window
+ 
+ /* Attach a task-stream buffer that was stashed while the window could not
+  * take it (initial configure not acked yet, or card deactivated). Runs on the
+- * wayland thread. */
++ * wayland thread. It may wait for windowsMutex: nothing holds that lock while
++ * waiting on this thread (window::create no longer waits for a configure
++ * under it, see open_windows::add). */
+ static void
+ attach_pending_stream_buffer(struct window *window)
+ {
+@@ -273,6 +275,11 @@ xdg_surface_handle_configure(void *data, struct xdg_surface *surface,
+ 
+     xdg_surface_ack_configure(surface, serial);
+ 
++    /* A card created without waiting for this configure drew nothing yet
++     * (hwc_set skips it until now): ask SurfaceFlinger for a composition.
++     * Through want_frame, as invalidate must not run on this thread. */
++    if (!window->configured)
++        window->conn->dpy->want_frame.store(true);
+     window->configured = true;
+ 
+     /* First task-stream buffer posted before this configure: attach it now
+@@ -895,6 +902,8 @@ shell_surface_configure(void *data, struct wl_shell_surface *, uint32_t, int32_t
+     struct window *window = (struct window *)data;
+     struct display *display = window->conn->dpy;
+ 
++    if (!window->configured)
++        display->want_frame.store(true);   /* see xdg_surface_handle_configure */
+     window->configured = true;
+ 
+     window->owns_display_geometry = window_owns_display_geometry(window);
+@@ -1362,15 +1371,78 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+     window->bg_buffer = wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
+     wl_shm_pool_destroy(pool);
+ 
+-    wl_surface_attach(window->surface, window->bg_buffer, 0, 0);
+-    wl_surface_damage(window->surface, 0, 0, INT32_MAX, INT32_MAX);
+     wp_viewport_set_source(window->viewport, wl_fixed_from_int(0), wl_fixed_from_int(0), wl_fixed_from_int(1), wl_fixed_from_int(1));
+     wp_viewport_set_destination(window->viewport, display->width, display->height);
++    if (!window->configured) {
++        /* Created without waiting for the configure: no buffer before it is
++         * acked. hwc_set attaches bg_buffer with the first commit after it. */
++        window->bg_pending = true;
++        return window;
++    }
++    wl_surface_attach(window->surface, window->bg_buffer, 0, 0);
++    wl_surface_damage(window->surface, 0, 0, INT32_MAX, INT32_MAX);
+     wl_surface_commit(window->surface);
+ 
      return window;
  }
  
@@ -66,7 +158,7 @@ index 6588d85..a2496df 100644
  void apply_task_frame(struct display *display, struct window *window)
  {
      /* Only with a dedicated root surface (subsurfaces and a viewport): it is
-@@ -1381,6 +1438,8 @@ void apply_task_frame(struct display *display, struct window *window)
+@@ -1381,6 +1453,8 @@ void apply_task_frame(struct display *display, struct window *window)
      if (window->frame_x == window->applied_x && window->frame_y == window->applied_y
              && window->frame_w == window->applied_w && window->frame_h == window->applied_h)
          return;
@@ -75,7 +167,7 @@ index 6588d85..a2496df 100644
      const double scale = display->scale > 0 ? display->scale : 1.0;
      const int32_t w = (int32_t)ceil(window->frame_w / scale);
      const int32_t h = (int32_t)ceil(window->frame_h / scale);
-@@ -2235,10 +2294,14 @@ static void gesture_swipe_begin(struct wl_conn* conn, uint32_t id);
+@@ -2235,10 +2309,14 @@ static void gesture_swipe_begin(struct wl_conn* conn, uint32_t id);
  static void gesture_swipe_update(struct wl_conn* conn, uint32_t axis, int value);
  static void gesture_swipe_end(struct wl_conn* conn);
  
@@ -91,7 +183,7 @@ index 6588d85..a2496df 100644
  {
      if (!surface) {
          // The surface this enter event corresponds to was already destroyed
-@@ -2256,6 +2319,11 @@ pointer_handle_enter(void *data, struct wl_pointer *,
+@@ -2256,6 +2334,11 @@ pointer_handle_enter(void *data, struct wl_pointer *,
       * disconnect and hwc_set recreating it. */
      if (conn->is_ctl && display->cursor_handler)
          display->cursor_handler->on_cursor_enter(display);
@@ -103,7 +195,7 @@ index 6588d85..a2496df 100644
  }
  
  static void
-@@ -2348,6 +2416,39 @@ handle_relative_motion(void *data, struct zwp_relative_pointer_v1*,
+@@ -2348,6 +2431,39 @@ handle_relative_motion(void *data, struct zwp_relative_pointer_v1*,
          ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
  }
  
@@ -143,7 +235,7 @@ index 6588d85..a2496df 100644
  static void
  pointer_handle_button(void *data, struct wl_pointer *,
                        uint32_t, uint32_t, uint32_t button,
-@@ -2365,8 +2466,12 @@ pointer_handle_button(void *data, struct wl_pointer *,
+@@ -2365,8 +2481,12 @@ pointer_handle_button(void *data, struct wl_pointer *,
      if (!conn->pointer_surface)
          return;
  
@@ -157,11 +249,47 @@ index 6588d85..a2496df 100644
  
      if (clock_gettime(CLOCK_MONOTONIC, &rt) == -1) {
          ALOGE("%s:%d error in touch clock_gettime: %s",
+@@ -3926,12 +4046,22 @@ void display::note_task_from_layer(const std::string &tid, const std::string &ai
+     }
+ }
+ 
++/* Called from hwc_set with windowsMutex held. A task card is created without
++ * waiting for its initial configure: only the connection's Wayland thread
++ * dispatches it, and that thread's handlers take windowsMutex, so waiting
++ * here deadlocked as soon as one handler queued ahead of the configure needed
++ * the lock (two cards created in one hwc_set on a warm boot: the first card's
++ * configure handler parked on the lock, the second card's configure stuck
++ * behind it). hwc_set skips the card until the configure lands, and the
++ * configure handler asks for a frame. The full-UI window still waits: it
++ * owns the display geometry, and it is created without the lock held. */
+ window *open_windows::add(waydroid_hwc_composer_device_1 *pdev, const std::string& key, const std::string& aid, const std::string& tid, hwc_color_t color) {
+     window *window = nullptr;
+     update([&](){
+         auto res = windows.emplace(
+             key,
+-            window::create(pdev->display->ctl.get(), pdev->should_compose, aid, tid, color)
++            window::create(pdev->display->ctl.get(), pdev->should_compose, aid, tid, color,
++                           !(pdev->display->per_task_windows.load() && tid != "0" && tid != "none"))
+         );
+         assert(res.second);
+         window = res.first->second.get();
 diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
-index f8bd368..9e6a23f 100644
+index f8bd368..c3b9a19 100644
 --- a/hwcomposer/wayland-hwc.h
 +++ b/hwcomposer/wayland-hwc.h
-@@ -384,6 +384,10 @@ struct window {
+@@ -348,6 +348,11 @@ struct window {
+     struct wl_surface *surface;
+     struct wp_viewport *viewport;
+     struct wl_buffer *bg_buffer;
++    /* bg_buffer still to be attached: a window created without waiting for
++     * its initial configure (xdg-shell forbids a buffer before it is acked).
++     * hwc_set attaches it with the window's first commit after the configure.
++     * Compose thread, under windowsMutex. */
++    bool bg_pending = false;
+     struct zwp_locked_pointer_v1 *locked_pointer;
+ 
+     struct zwp_idle_inhibitor_v1 *idle_inhibitor;
+@@ -384,6 +389,10 @@ struct window {
       * configure repeating it, or Android's adjusted answer, asks nothing
       * more. Wayland thread only. */
      int64_t requested_w = 0, requested_h = 0;
