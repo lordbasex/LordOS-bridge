@@ -59,20 +59,42 @@ Every answer is one JSON object: `{"ok":true,…}` or `{"ok":false,"error":"<cod
 docs/ANDROID.md §4.2) prints exactly one line
 
 ```
-P\t<package>\t<versionCode>\t<signer certificate sha256, 64 lowercase hex>\t<minSdk or -1>\n
+P\t<package>\t<versionCode>\t<signer certificate sha256, 64 lowercase hex>\t<minSdk or -1>\t<lineage>\n
 ```
 
 and exits 0; on any refusal nothing on stdout, the reason on stderr, exit 3 (stdin isn't a regular file of 22 bytes
-to 2 GiB), 4 (the sandbox) or 5 (the APK). The trusted side checks the line again (`fdline_parse`, type `P`) and
-compares the three identities with the index's V line. versionCode is `versionCodeMajor << 32 | versionCode` (up to
-2^63-1). The helper locks itself in first (no_new_privs + the seccomp allowlist), then reads only what it needs
-through the open fd 0 with lseek + read: the end of central directory, the central directory (≤ 16 MiB), the APK
-Signing Block (pairs ≤ 64, a v2/v3 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, without v2/v3, the
-v1 PKCS#7 (≤ 1 MiB). The signer: v3 (0xf05368c0), else v2 (0x7109871a), else the one META-INF/*.RSA|DSA|EC; more
-than one signer, a malformed signing block, two AndroidManifest.xml entries, an attribute whose resource id and name
-disagree, or a value twice: refused. Signatures are not verified (Android does at install). Checked on 87 real APKs
-from F-Droid and IzzyOnDroid (2026-12-08; v1-only, v2, v2+v3, 37 KB to 114 MB): package, versionCode and signer all
-equal the index's V line (`signer.sha256`).
+to 2 GiB), 4 (the sandbox) or 5 (the APK). The trusted side checks the line again (`fdline_parse`, type `P`: exactly
+5 fields) and compares the identities with the index's V line. versionCode is `versionCodeMajor << 32 | versionCode`
+(up to 2^63-1). The helper locks itself in first (no_new_privs + the seccomp allowlist), then reads only what it
+needs through the open fd 0 with lseek + read: the end of central directory, the central directory (≤ 16 MiB), the
+APK Signing Block (pairs ≤ 64, a v2/v3/v3.1 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, without a
+usable v2/v3/v3.1 signer, the v1 PKCS#7 (≤ 1 MiB).
+
+**The signer** (field 3) is the certificate Android 16 (SDK 36) verifies: the v3.1 (0x1b93ad61, key rotation for SDK
+33+) signer whose `[minSdk, maxSdk]` contains 36, else the v3 (0xf05368c0) signer whose range contains 36, else v2's
+(0x7109871a), else the one META-INF/*.RSA|DSA|EC. A v3/v3.1 list may hold up to 8 signers (one per SDK range; signed
+and unsigned ranges equal; two covering 36 refused); v2 exactly one. A v2/v3/v3.1 ID twice is refused unless both
+values are the same bytes (WhatsApp 2.26 ships its v3.1 entry twice; Android reads the first).
+
+**The lineage** (field 6): when the chosen v3/v3.1 signer carries a proof-of-rotation (attribute 0x3ba06f8c), the
+SHA-256s of the certificates older than the signer, oldest first, comma-separated, at most 8 — only those from which
+every link up to the signer verified. A link is verified when it is RSA PKCS#1 v1.5 with SHA-256 or SHA-512 (Android
+IDs 0x0103, 0x0104, 0x0421) with an RSA key of 1024 to 8192 bits; a link with another algorithm (DSA, ECDSA,
+RSA-PSS) stays unverified, so it and everything older are left out (WhatsApp's DSA original: empty lineage). Refused:
+a wrong link signature, a link whose signed algorithm isn't its parent's, a certificate twice, over 8 older
+certificates, a lineage version other than 1, two lineage attributes, a last certificate that isn't the signer's.
+Empty when there is no lineage.
+
+**Matching rule for callers**: the index's signer (V line, F-Droid's `signer.sha256`, which for a rotated app may be
+the original or the current certificate) matches when it equals field 3 or one of field 6's certificates. Package and
+versionCode must be equal as before.
+
+More than one v2 signer, a malformed signing block, two AndroidManifest.xml entries, an attribute whose resource id
+and name disagree, or a value twice: refused. The APK's own signatures are not verified (Android does at install);
+only the proof-of-rotation links are. Checked on 87 real APKs from F-Droid and IzzyOnDroid (2026-12-08; v1-only, v2,
+v2+v3, 37 KB to 114 MB): package, versionCode and signer all equal the index's V line (`signer.sha256`); and on
+Signal 8.37.3, AnyDesk 9.1.0 and WhatsApp 2.26.48.75 (v3.1, 2026-12-08): field 3 and field 6 equal
+docs/proto/commercial-tools/apkinfo.py's `sdk36_signer` (WhatsApp's DSA link unverified, so its lineage is empty).
 
 ### Trust chain
 

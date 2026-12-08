@@ -7,7 +7,8 @@
  *     stdin: entry.jar   stdout: one 'N' line (which index-v2.json the signed entry names: SHA-256 and size)
  *   lordos-bridge-fdroid --apk
  *     stdin: an APK (a regular file or memfd, at most 2 GiB)   stdout: one 'P' line (apk.h: package, versionCode,
- *     signer certificate SHA-256, minSdk or -1); nothing on stdout and exit != 0 on any refusal. The APK is not read
+ *     the SHA-256 of the signer certificate Android 16 verifies, minSdk or -1, the verified older certificates of its
+ *     proof-of-rotation); nothing on stdout and exit != 0 on any refusal. The APK is not read
  *     whole: the helper locks itself in first, then reads only the parts it needs through the already open fd 0
  *     (lseek + read, both in the allowlist).
  *

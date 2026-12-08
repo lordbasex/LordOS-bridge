@@ -1,6 +1,6 @@
 /* fdroid_fuzz.c — libFuzzer target over everything lordos-bridge-fdroid parses: the first byte picks entry.jar (against
  * the test key), entry.json, index-v2.json, one line of the trusted check, an APK (--apk mode, apk.c) or a binary
- * AndroidManifest.xml alone. An APK that is accepted must make a P line the trusted side takes. Build: make fuzz (clang); run:
+ * AndroidManifest.xml alone, or a proof-of-rotation value (apk_lineage). An APK that is accepted must make a P line the trusted side takes. Build: make fuzz (clang); run:
  * ./build/fdroid-fuzz -max_total_time=60 store/tests/fixtures/testrepo store/tests/fixtures/jars */
 #include "../fdroid/apk.h"
 #include "../fdroid/crypto.h"
@@ -24,6 +24,39 @@ static int sink(void *ud, const char *line, size_t n) {
     return 0;
 }
 
+/* the same value against its own last certificate as the signer: what a real APK carries */
+static void lineage_last(const uint8_t *v, size_t n, ApkId *id) {
+    const uint8_t *cert = NULL, *p = v + 4, *end = v + n;
+    size_t cn = 0;
+    if (n < 4) return;
+    while (end - p >= 4) {
+        uint32_t ln = p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+        if (ln > (size_t)(end - p) - 4) return;
+        const uint8_t *node = p + 4;
+        p += 4 + ln;
+        if (ln < 8) return;
+        uint32_t sl = node[0] | (uint32_t)node[1] << 8 | (uint32_t)node[2] << 16 | (uint32_t)node[3] << 24;
+        if (sl > ln - 4 || sl < 4) return;
+        uint32_t cl = node[4] | (uint32_t)node[5] << 8 | (uint32_t)node[6] << 16 | (uint32_t)node[7] << 24;
+        if (cl > sl - 4) return;
+        cert = node + 8;
+        cn = cl;
+    }
+    if (!cert) return;
+    char why[256], pl[1024];
+    if (!apk_lineage(v, n, cert, cn, id, why, sizeof why)) {
+        if (id->nlineage < 0 || id->nlineage > APK_LINEAGE_MAX) abort();
+        snprintf(id->package, sizeof id->package, "org.a.b");
+        memset(id->signer, 'a', 64);
+        id->signer[64] = 0;
+        id->min_sdk = 21;
+        int k = apk_line(id, pl, sizeof pl);
+        static FdLine l;
+        if (k < 2) abort();
+        sink(&l, pl, (size_t)k);
+    }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     static FdLine l;
     if (!n) return 0;
@@ -34,8 +67,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     size_t jl;
     FdEntry e;
     ApkId id;
-    char pl[512];
-    switch (d[0] % 6) {
+    char pl[1024];
+    switch (d[0] % 7) {
     case 0:
         if (!jar_verify_entry(d + 1, n - 1, fp, &j, &jl, cf, why, sizeof why)) free(j);
         break;
@@ -59,6 +92,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         break;
     case 5:
         apk_manifest(d + 1, n - 1, &id, why, sizeof why);
+        break;
+    case 6:                                     /* a proof-of-rotation value, its last certificate as the signer */
+        memset(&id, 0, sizeof id);
+        lineage_last(d + 1, n - 1, &id);
         break;
     }
     return 0;
