@@ -337,52 +337,75 @@ static long num_at(const char *s, const char *e, const char **end) {
     return any ? (neg ? -v : v) : LONG_MIN;
 }
 
+/* "mBounds=Rect(l, t - r, b)" on that line, or 0 */
+static int bounds_of(const char *s, const char *end, int *l, int *t, int *r, int *b) {
+    const char *m = memmem(s, (size_t)(end - s), "mBounds=Rect(", 13);
+    if (!m || (m > s && m[-1] != ' ')) return 0;            /* not "winConfig={ mBounds" deep in a config line */
+    for (const char *q = s; q < m; q++) if (*q != ' ') return 0;
+    const char *q = m + 13;
+    long L = num_at(q, end, &q);
+    if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else return 0;
+    long T = num_at(q, end, &q);
+    if (q + 3 <= end && !memcmp(q, " - ", 3)) q += 3; else return 0;
+    long R = num_at(q, end, &q);
+    if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else return 0;
+    long B = num_at(q, end, &q);
+    if (L == LONG_MIN || T == LONG_MIN || R == LONG_MIN || B == LONG_MIN || L < -100000 || T < -100000 || R > 100000 ||
+        B > 100000)
+        return 0;
+    *l = (int)L; *t = (int)T; *r = (int)R; *b = (int)B;
+    return 1;
+}
+
+/* a word of the line equal to "<key><pkg>" ending at a space, '}' or the line's end */
+static int has_key_pkg(const char *s, const char *end, const char *key, const char *pkg, size_t pl) {
+    size_t kl = strlen(key);
+    for (const char *q = s; q + kl + pl <= end; q++) {
+        if (memcmp(q, key, kl) || memcmp(q + kl, pkg, pl)) continue;
+        if (q > s && q[-1] != ' ' && q[-1] != ':') continue;
+        const char *e = q + kl + pl;
+        if (e == end || *e == ' ' || *e == '}') return 1;
+    }
+    return 0;
+}
+
 int droid_task_of(const char *d, size_t n, const char *pkg, int *task, int *l, int *t, int *r, int *b) {
     size_t pl = strlen(pkg);
-    int found = 0;
     *task = -1; *l = *t = *r = *b = -1;
-    for (size_t i = 0; i < n;) {
+    int cur = -1, match = 0, bl = -1, bt = -1, br = -1, bb = -1, have_b = 0;
+    for (size_t i = 0; i <= n;) {
         size_t e = i;
         while (e < n && d[e] != '\n') e++;
         const char *s = d + i, *end = d + e;
-        const char *tk = memmem(s, (size_t)(end - s), "Task{", 5);
-        if (tk) {
-            if (found) break;                          /* the next task: no bounds for ours */
+        const char *tk = i < n ? memmem(s, (size_t)(end - s), "* Task{", 7) : NULL;
+        if (tk || i >= n) {                                   /* a task's block ends */
+            if (cur >= 0 && match) {
+                *task = cur;
+                if (have_b) { *l = bl; *t = bt; *r = br; *b = bb; }
+                return 0;
+            }
+            cur = -1; match = 0; have_b = 0;
+            if (i >= n) break;
             const char *h = memmem(tk, (size_t)(end - tk), " #", 2);
-            const char *a = memmem(tk, (size_t)(end - tk), " A=", 3);
-            if (h && a) {
-                const char *q;
-                long id = num_at(h + 2, end, &q);
-                const char *colon = memchr(a + 3, ':', (size_t)(end - a - 3));
-                if (id >= 0 && id < 1000000 && colon && (size_t)(end - colon - 1) >= pl && !memcmp(colon + 1, pkg, pl) &&
-                    (colon + 1 + pl == end || colon[1 + pl] == ' ' || colon[1 + pl] == '}')) {
-                    *task = (int)id;
-                    found = 1;
-                }
+            const char *q;
+            long id = h ? num_at(h + 2, end, &q) : -1;
+            if (id >= 0 && id < 1000000) cur = (int)id;
+            /* A=<uid>:<affinity>: the affinity is the package for most apps (not Settings': ".root") */
+            if (cur >= 0) {
+                const char *a = memmem(tk, (size_t)(end - tk), " A=", 3);
+                const char *colon = a ? memchr(a + 3, ':', (size_t)(end - a - 3)) : NULL;
+                if (colon && (size_t)(end - colon - 1) >= pl && !memcmp(colon + 1, pkg, pl) &&
+                    (colon + 1 + pl == end || colon[1 + pl] == ' ' || colon[1 + pl] == '}'))
+                    match = 1;
             }
-        } else if (found) {
-            const char *m = memmem(s, (size_t)(end - s), "mBounds=Rect(", 13);
-            if (m) {
-                const char *q = m + 13;
-                long L = num_at(q, end, &q);
-                if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else L = LONG_MIN;
-                long T = num_at(q, end, &q);
-                if (q + 3 <= end && !memcmp(q, " - ", 3)) q += 3; else T = LONG_MIN;
-                long R = num_at(q, end, &q);
-                if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else R = LONG_MIN;
-                long B = num_at(q, end, &q);
-                if (L != LONG_MIN && T != LONG_MIN && R != LONG_MIN && B != LONG_MIN && L >= -100000 && T >= -100000 &&
-                    R <= 100000 && B <= 100000) {
-                    *l = (int)L; *t = (int)T; *r = (int)R; *b = (int)B;
-                }
-                break;
-            }
+        } else if (cur >= 0) {
+            if (!have_b && bounds_of(s, end, &bl, &bt, &br, &bb)) have_b = 1;
+            if (has_key_pkg(s, end, "packageName=", pkg, pl)) match = 1;   /* the task's activity's own package */
         }
         i = e + 1;
     }
-    return found ? 0 : -1;
+    return -1;
 }
-
 /* 1 when /proc/devices lists the block driver "loop" (what systemd's DeviceAllow=block-loop resolves through) */
 int droid_devices_has_loop(const char *text, size_t n) {
     int block = 0;

@@ -84,6 +84,19 @@ static void t_task(void) {
     CHECK(droid_task_of(D, sizeof D - 1, "org.other.app", &id, &l, &t, &r, &b) == 0 && id == 12 && l == 5 && b == 800);
     CHECK(droid_task_of(D, sizeof D - 1, "org.fdroid", &id, &l, &t, &r, &b) == -1);
     CHECK(droid_task_of(D, sizeof D - 1, "org.fdroid.fdroid.extra", &id, &l, &t, &r, &b) == 0 && id == 16 && l == -1);
+    /* VM 148, LineageOS 23.2: Settings' affinity is "com.android.settings.root"; its packageName line names it; the Desk
+     * task around it and the config lines' own "winConfig={ mBounds=" are not the task's */
+    static const char S[] =
+        "  * Task{930950 #6 name=Desk type=standard U=0 visible=true mode=freeform translucent=true sz=1}\n"
+        "    * Task{8726e7a #9 type=standard A=1000:com.android.settings.root U=0 rootTaskId=6 visible=true mode=freeform sz=1}\n"
+        "      mBounds=Rect(179, 84 - 1100, 660)\n"
+        "      * Hist  #0: ActivityRecord{254884517 u0 com.android.settings/.Settings t9}\n"
+        "        packageName=com.android.settings processName=com.android.settings\n"
+        "          mGlobalConfig={1.0 winConfig={ mBounds=Rect(0, 0 - 1280, 800) }\n"
+        "  * Task{b836a2a #10 type=standard A=10048:com.android.wm.shell.desktop_wallpaper U=0 mode=fullscreen}\n";
+    CHECK(droid_task_of(S, sizeof S - 1, "com.android.settings", &id, &l, &t, &r, &b) == 0 && id == 9 && l == 179 && t == 84 && r == 1100 && b == 660);
+    CHECK(droid_task_of(S, sizeof S - 1, "com.android", &id, &l, &t, &r, &b) == -1);
+    CHECK(droid_task_of(S, sizeof S - 1, "com.android.wm.shell.desktop_wallpaper", &id, &l, &t, &r, &b) == 0 && id == 10 && l == -1);
     static const char E[] = "* Task{x #abc A=1:org.a.b}\n* Task{y #7 A=1:org.a.b}\n mBounds=Rect(1, 2 - 3)\n";
     CHECK(droid_task_of(E, sizeof E - 1, "org.a.b", &id, &l, &t, &r, &b) == 0 && id == 7 && l == -1);
 }
