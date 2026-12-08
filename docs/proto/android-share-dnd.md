@@ -153,4 +153,10 @@ own private outbox; `lord-droid`'s supervisor moves each file to `~/Android/Rece
   package without permissions, so it reads only what the sender grants), apps/LordOSShare.
 - Tests: tests/share_test.c, tests/share_cli_test.sh, tests/share_fuzz.c (`make fuzz`), and the JUnit tests of
   apps/LordOSShare (image/lordos-android/tests/share-unit.sh).
-- Not built yet: the `~/Android` → `/sdcard/LordOS` bind in lord-droid's container (the drops and Received need it).
+- The `~/Android` → `/sdcard/LordOS` bind (docs/ANDROID.md §7, X6; option (b) decided 2026-12-08): the person's own
+  `~/Android`, opened as the person (one component from the home, `O_PATH | O_NOFOLLOW`, owner and mode checked),
+  cloned alone, private, idmapped so that only the person's uid and gid show as Android's `media_rw` (1023), `nosuid`,
+  `nodev`, `noexec`, on Android's lower path `/data/media/0/LordOS` (android/launcher/container.c `shared_tree`).
+  Not verified on a VM yet: MediaProvider's FUSE daemon reads the lower filesystem as its own app uid with the
+  `media_rw` group (ProcessList, pass-through mount mode), so files the person keeps owner-only (0600/0700) may be
+  refused, and its writes (its uid is not mapped) may fail with EOVERFLOW. prototype/android/share-e2e.sh checks both.
