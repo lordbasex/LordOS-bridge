@@ -1,0 +1,18 @@
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index ac0959a..ced3297 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -12,6 +12,13 @@ import /system/etc/init/hw/init.usb.configfs.rc
+ import /system/etc/init/hw/init.${ro.zygote}.rc
+ 
+ # Cgroups are mounted right before early-init using list from /etc/cgroups.json
++# lordos-android: in lord-droid's container /metadata is a folder of the read-only system image, so aconfigd
++# (flag storage), vold, apexd and others could not create their files there and every aconfig flag fell back to
++# its built-in value. A tmpfs there, before anything else uses it (first action of early-init), only in the
++# lordos-android product; a device's /metadata partition is never covered.
++on early-init && property:ro.lordos.android=1
++    mount tmpfs tmpfs /metadata nosuid nodev noexec mode=0755
++
+ on early-init
+     # Allow bootchart to capture from the beginning of second-stage init.
+     mkdir /dev/bootchart 0755 root root
