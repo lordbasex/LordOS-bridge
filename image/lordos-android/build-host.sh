@@ -415,6 +415,29 @@ fdroid_apk() {
 # the full build stays the confirmation.
 #   build-host.sh swap system/bin/netd vendor/lib64/foo.so ...     (paths as under $OUT; PATH=FILE for another source;
 #   a new file takes its attributes from another file of its directory)
+# A missing directory (a new app's folder, e.g. /priv-app/LordOSShare) is made with the mode, owner and labels of
+# another directory beside it; one level only.
+swap_dir_() {
+    local img=$1 d=$2 tmp=$3 sib st mode uid gid ea cmds=$3/dcmds
+    SWAP_NEWDIR_FROM=
+    "$dfs" -R "stat $d" "$img" 2>/dev/null | grep -q '^Inode:' && return 0
+    sib=$("$dfs" -R "ls -p $(dirname "$d")" "$img" 2>/dev/null | awk -F/ '$3 ~ /^0?40/ && $6 != "." && $6 != ".." {print $6; exit}')
+    [ -n "$sib" ] || die "swap: $d is new and $(dirname "$d") has no folder to take its attributes from"
+    st=$("$dfs" -R "stat $(dirname "$d")/$sib" "$img" 2>/dev/null)
+    mode=$(echo "$st" | sed -n 's/.*Mode: *\([0-7]*\).*/\1/p' | head -1)
+    uid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1/p')
+    gid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\2/p')
+    { echo "mkdir $d"; echo "sif $d mode 040$mode"; echo "sif $d uid $uid"; echo "sif $d gid $gid"; } > "$cmds"
+    for ea in $(echo "$st" | sed -n 's/^  \([a-z.]*\) (.*/\1/p'); do
+        "$dfs" -R "ea_get -f $tmp/d-$ea $(dirname "$d")/$sib $ea" "$img" >/dev/null 2>&1 || die "swap: cannot read $ea of $(dirname "$d")/$sib"
+        echo "ea_set -f $tmp/d-$ea $d $ea" >> "$cmds"
+    done
+    "$dfs" -w -f "$cmds" "$img" >/dev/null 2>"$tmp/err" || die "swap: debugfs mkdir $d: $(cat "$tmp/err")"
+    "$dfs" -R "stat $d" "$img" 2>/dev/null | grep -q '^Inode:' || die "swap: $d was not made"
+    SWAP_NEWDIR_FROM=$(dirname "$d")/$sib
+    echo "swap: made $d (mode $mode, $uid:$gid, attributes from $SWAP_NEWDIR_FROM)"
+}
+
 swap_() {
     local OUT dfs=$TOP/out/host/linux-x86/bin/debugfs_static src=$DIST/latest-$BASE-TEST hs=${SWAP_DIR:-$DIST/hotswap-$BASE-TEST}
     local p f img inimg st mode uid gid ea cmds tmp srcattr
@@ -438,18 +461,22 @@ swap_() {
             *) die "swap: $p is neither under system/ nor vendor/" ;;
         esac
         img=$hs/lordos-android-TEST-$img.img
+        swap_dir_ "$img" "$(dirname "$inimg")" "$tmp"
         st=$("$dfs" -R "stat $inimg" "$img" 2>/dev/null) || true
         local rmcmd="rm $inimg"
         if ! echo "$st" | grep -q '^Inode:'; then
             # a new file: it takes mode, owner and labels from another file of its directory (same kind of file)
-            local sib
-            sib=$("$dfs" -R "ls -p $(dirname "$inimg")" "$img" 2>/dev/null | awk -F/ '$3 ~ /^100/ {print $6; exit}')
+            local sib sd=$(dirname "$inimg")
+            sib=$("$dfs" -R "ls -p $sd" "$img" 2>/dev/null | awk -F/ '$3 ~ /^100/ {print $6; exit}')
+            if [ -z "$sib" ] && [ -n "${SWAP_NEWDIR_FROM:-}" ]; then   # a folder swap_dir_ just made: its model's files
+                sd=$SWAP_NEWDIR_FROM
+                sib=$("$dfs" -R "ls -p $sd" "$img" 2>/dev/null | awk -F/ '$3 ~ /^100/ {print $6; exit}')
+            fi
             [ -n "$sib" ] || die "swap: $inimg is new and $(dirname "$inimg") has no file to take its attributes from"
-            st=$("$dfs" -R "stat $(dirname "$inimg")/$sib" "$img" 2>/dev/null)
-            "$dfs" -R "ea_list $(dirname "$inimg")/$sib" "$img" >/dev/null 2>&1 || true
+            st=$("$dfs" -R "stat $sd/$sib" "$img" 2>/dev/null)
             rmcmd=""
-            echo "swap: $inimg is new; attributes from $(dirname "$inimg")/$sib"
-            local srcattr="$(dirname "$inimg")/$sib"
+            echo "swap: $inimg is new; attributes from $sd/$sib"
+            local srcattr="$sd/$sib"
         fi
         mode=$(echo "$st" | sed -n 's/.*Mode: *\([0-7]*\).*/\1/p' | head -1)
         uid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1/p')

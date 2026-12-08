@@ -1,0 +1,60 @@
+// LordOSShare and LordOSShareTarget: files between LordOS and Android apps (docs/proto/android-share-dnd.md; §9 is the
+// wire contract with lord-server and lord-droid).
+//
+// LordOSShare (org.lordos.share): lord-droid reaches its non-exported ShareReceiver as Android's root
+// (`cmd activity broadcast`); it starts the named app's SEND / SEND_MULTIPLE screen with a drop's files as
+// content://org.lordos.share/<drop-id>/<name> URIs, read grant to that package only (ShareProvider, not exported),
+// and answers the share-targets query. Its own uid (platform-signed, privileged): the system uid can't issue URI grants.
+android_app {
+    name: "LordOSShare",
+    manifest: "AndroidManifest.xml",
+    srcs: [
+        "src/org/lordos/share/*.java",
+    ],
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    required: ["privapp-permissions-org.lordos.share.xml"],
+    optimize: {
+        enabled: false,
+    },
+}
+
+// The allowlist for LordOSShare's privileged permission, next to the app on /system.
+prebuilt_etc {
+    name: "privapp-permissions-org.lordos.share.xml",
+    src: "privapp-permissions-org.lordos.share.xml",
+    sub_dir: "permissions",
+}
+
+// LordOSShareTarget (org.lordos.share.target): the share target "LordOS". No permission, not privileged: it reads only
+// what the sending app grants it, into its private outbox, which lord-droid's supervisor moves to ~/Android/Received.
+android_app {
+    name: "LordOSShareTarget",
+    manifest: "target/AndroidManifest.xml",
+    srcs: [
+        "src/org/lordos/share/target/*.java",
+        "src/org/lordos/share/OutboxIndex.java",
+        "src/org/lordos/share/ShareRules.java",
+    ],
+    sdk_version: "current",
+    certificate: "platform",
+    optimize: {
+        enabled: false,
+    },
+}
+
+// Host unit tests for the pure parts (manifest, names, types, provider path checks, the plan's single target and read
+// grant, share-targets, the outbox index): atest LordOSShareTests
+java_test_host {
+    name: "LordOSShareTests",
+    srcs: [
+        "src/org/lordos/share/ShareRules.java",
+        "src/org/lordos/share/OutboxIndex.java",
+        "tests/src/**/*.java",
+    ],
+    static_libs: ["junit"],
+    test_options: {
+        unit_test: true,
+    },
+}
