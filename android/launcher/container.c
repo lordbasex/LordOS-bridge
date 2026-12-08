@@ -1020,8 +1020,12 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
     sv[strcspn(sv, "\n")] = 0;
     fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\nrender=%s\nshared=%s\n", (int)pid, t0, launcher,
             cg_svc, droid_render_name_ok(c->render) ? c->render : "", droid_shared_state_ok(sv) ? sv : "off refused");
+    /* `app install|remove` (appinst.c) rewrite this file too, under the same lock: keep their busy= line */
+    int lk = droid_state_lock(c->run);
+    if (droid_busy_marker(c->run)) fputs("busy=install\n", f);
     fclose(f);
     rename(tmp, p);
+    if (lk >= 0) close(lk);
 }
 
 int droid_run(DroidCfg *c) {
@@ -1214,6 +1218,8 @@ int droid_run(DroidCfg *c) {
     snprintf(p, sizeof p, "%s/state", c->run);
     unlink(p);
     snprintf(p, sizeof p, "%s/shared", c->run);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/%s", c->run, DROID_APP_BUSY_FILE);
     unlink(p);
     snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
     unlink(p);
