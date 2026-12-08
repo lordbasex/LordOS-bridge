@@ -158,8 +158,10 @@ own private outbox; `lord-droid`'s supervisor moves each file to `~/Android/Rece
   cloned alone, private, idmapped so that only the person's uid and gid show as Android's `media_rw` (1023), `nosuid`,
   `nodev`, `noexec`, on Android's lower path `/data/media/0/LordOS` (android/launcher/container.c `shared_tree`).
   `~/Android` is kept at mode 0700 (set on the fd when looser); a primary group shared with other accounts is not
-  mapped (uid only); setuid, setgid and execute bits are swept off regular files under `~/Android` as the person
-  (fd-based, no links, one filesystem, depth 16) before the bind, after Android stops and in every received batch.
+  mapped (uid only); setuid, setgid and execute bits are swept off regular files under the whole `~/Android` ("From
+  LordOS" included) as the person (fd-based, no links, one filesystem) before the bind, after Android stops and in
+  every received batch. The sweep fails closed: past its entry cap, or a folder below 16 levels (set to mode 0), the
+  bind is refused at start (logged), and a failed sweep of Received while Android runs stops Android.
   Not verified on a VM yet: MediaProvider's FUSE daemon reads the lower filesystem as its own app uid with the
   `media_rw` group (ProcessList, pass-through mount mode), so files the person keeps owner-only (0600/0700) may be
   refused, and its writes (its uid is not mapped) may fail with EOVERFLOW. prototype/android/share-e2e.sh checks both.

@@ -361,7 +361,7 @@ static int shared_idmap_ns(const DroidCfg *c) {
  * give, -1 on failure (Android then starts without it). */
 static int shared_tree(const DroidCfg *c) {
     int dfd = person_fd(c, open_shared_as_person, NULL);
-    if (dfd < 0) { logf_("~/Android: not the person's own folder (or a link); Android starts without it"); return -2; }
+    if (dfd < 0) { logf_("~/Android: not shared (not the person's own folder, a link, or the sweep failed); Android starts without it"); return -2; }
     int m = (int)open_tree(dfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     close(dfd);
     if (m < 0) { logf_("open_tree ~/Android: %s", strerror(errno)); return -1; }
@@ -752,14 +752,12 @@ static int open_socket_as_person(const DroidCfg *c, const char *path) {
     if (fd >= 0 && (fstat(fd, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != c->uid)) { close(fd); fd = -1; }
     return fd;
 }
-/* ~/Android as the person (droid_shared_dir_open), swept of setuid, setgid and execute bits (lord-server's own
- * "From LordOS" copies are left to lord-server) */
+/* ~/Android as the person, swept of setuid, setgid and execute bits, "From LordOS" included (droid_shared_prepare;
+ * fails closed) */
 static int open_shared_as_person(const DroidCfg *c, const char *unused) {
     (void)unused;
     struct passwd *pw = getpwuid(c->uid);
-    int fd = pw ? droid_shared_dir_open(pw->pw_dir, c->uid) : -1;
-    if (fd >= 0 && droid_shared_sweep(fd, "From LordOS") < 0) { close(fd); fd = -1; }
-    return fd;
+    return pw ? droid_shared_prepare(pw->pw_dir, c->uid) : -1;
 }
 /* An fd opened by open_fn in a child that dropped to the person (groups, gid, uid), handed back over a socketpair. */
 static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg) {
@@ -1110,6 +1108,11 @@ int droid_run(DroidCfg *c) {
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
         if (w == recv && recv > 0) {
             recv = -1;
+            if (WIFEXITED(ws) && WEXITSTATUS(ws) == 4 && !stop_req) {
+                /* the sweep of ~/Android/Received hit a limit: nothing Android leaves there may stay unchecked */
+                logf_("~/Android: the sweep hit a limit while Android runs; stopping Android");
+                stop_req = 1;
+            }
             if (WIFEXITED(ws) && WEXITSTATUS(ws) == 3) next_recv = now_s() + 60;   /* Received unusable: back off */
         }
         if (w == snd && snd > 0) { logf_("sound proxy exited (%d)", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws)); snd = -1; }
@@ -1139,7 +1142,7 @@ int droid_run(DroidCfg *c) {
                 signal(SIGTERM, SIG_DFL);                  /* on_term only sets a flag: the worker must stop on it */
                 signal(SIGINT, SIG_DFL);
                 int r = droid_received_run(c);
-                _exit(r == -2 ? 3 : r < 0 ? 1 : 0);
+                _exit(r == -3 ? 4 : r == -2 ? 3 : r < 0 ? 1 : 0);
             }
         }
         if (stop_req && !term_at) {
@@ -1152,9 +1155,10 @@ int droid_run(DroidCfg *c) {
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
     if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
     if (recv > 0) { kill(recv, SIGTERM); waitpid(recv, NULL, 0); }
-    {   /* what Android left in ~/Android loses setuid, setgid and execute bits (as the person) */
+    {   /* what Android left in ~/Android loses setuid, setgid and execute bits (as the person); Android has stopped */
         int sf = person_fd(c, open_shared_as_person, NULL);
         if (sf >= 0) close(sf);
+        else logf_("~/Android: the sweep after Android stopped failed or hit a limit; check the folder");
     }
     snprintf(p, sizeof p, "%s/pulse/native", c->run);
     unlink(p);

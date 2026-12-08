@@ -200,43 +200,72 @@ int droid_shared_dir_open(const char *home, uid_t person) {
     return fd;
 }
 
-/* one folder of the sweep; *left counts down the entries */
-static int sweep_dir(int dir, dev_t dev, int depth, const char *skip, long *left) {
-    int changed = 0;
+long droid_sweep_max_entries = DROID_SWEEP_ENTRIES;
+
+/* chmod through an O_PATH fd's /proc link: the inode just checked, never a link swapped in by name */
+static int fd_chmod(int fd, mode_t mode) {
+    char p[64];
+    snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
+    return chmod(p, mode);
+}
+
+/* one folder of the sweep; *left counts down the entries. Changed files, or -1 once a limit was reached (the rest of
+ * the folder is still swept, a folder below the depth limit is closed to mode 0) */
+static int sweep_dir(int dir, dev_t dev, int depth, long *left) {
+    int changed = 0, limit = 0;
     int dup_fd = dup(dir);
     DIR *d = dup_fd >= 0 ? fdopendir(dup_fd) : NULL;
-    if (!d) { if (dup_fd >= 0) close(dup_fd); return 0; }
+    if (!d) { if (dup_fd >= 0) close(dup_fd); return -1; }
     rewinddir(d);                                       /* a dup shares the offset: always from the start */
     struct dirent *e;
-    while ((e = readdir(d)) && --*left > 0) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (skip && !strcmp(e->d_name, skip))) continue;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (--*left < 0) { limit = 1; break; }          /* too many entries: what is past the cap was not seen */
         int fd = openat(dir, e->d_name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
         struct stat st;
-        if (fd < 0) continue;
-        if (fstat(fd, &st) || st.st_dev != dev) { close(fd); continue; }
+        if (fd < 0) { limit = 1; continue; }
+        if (fstat(fd, &st)) { close(fd); limit = 1; continue; }
+        if (st.st_dev != dev) { close(fd); continue; }  /* another filesystem: never part of the bind */
         if (S_ISREG(st.st_mode) && (st.st_mode & (S_ISUID | S_ISGID | 0111))) {
-            /* through the O_PATH fd's /proc link: the inode just checked, never a link swapped in by name */
-            char p[64];
-            snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
-            if (!chmod(p, st.st_mode & 07777 & ~(mode_t)(S_ISUID | S_ISGID | 0111))) changed++;
-        } else if (S_ISDIR(st.st_mode) && depth < DROID_SWEEP_DEPTH) {
-            int sub = openat(dir, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-            struct stat s2;
-            if (sub >= 0 && !fstat(sub, &s2) && s2.st_dev == st.st_dev && s2.st_ino == st.st_ino)
-                changed += sweep_dir(sub, dev, depth + 1, NULL, left);
-            if (sub >= 0) close(sub);
+            if (fd_chmod(fd, st.st_mode & 07777 & ~(mode_t)(S_ISUID | S_ISGID | 0111))) limit = 1;
+            else changed++;
+        } else if (S_ISDIR(st.st_mode)) {
+            if (depth >= DROID_SWEEP_DEPTH) {
+                fd_chmod(fd, 0);                        /* too deep to look into: closed, not skipped */
+                limit = 1;
+            } else {
+                int sub = openat(dir, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                struct stat s2;
+                int r = -1;
+                if (sub >= 0 && !fstat(sub, &s2) && s2.st_dev == st.st_dev && s2.st_ino == st.st_ino)
+                    r = sweep_dir(sub, dev, depth + 1, left);
+                if (sub >= 0) close(sub);
+                if (r < 0) limit = 1;
+                else changed += r;
+            }
         }
         close(fd);
     }
     closedir(d);
-    return changed;
+    return limit ? -1 : changed;
 }
 
-int droid_shared_sweep(int dir, const char *skip) {
+int droid_shared_sweep(int dir) {
     struct stat st;
     if (dir < 0 || fstat(dir, &st) || !S_ISDIR(st.st_mode)) return -1;
-    long left = DROID_SWEEP_ENTRIES;
-    return sweep_dir(dir, st.st_dev, 1, skip, &left);
+    long left = droid_sweep_max_entries;
+    return sweep_dir(dir, st.st_dev, 1, &left);
+}
+
+int droid_shared_prepare(const char *home, uid_t person) {
+    int fd = droid_shared_dir_open(home, person);
+    if (fd >= 0 && droid_shared_sweep(fd) < 0) {
+        fprintf(stderr, "lord-droid: ~/Android: the sweep of setuid, setgid and execute bits hit a limit (more than "
+                        "%ld entries or %d levels); not shared with Android\n", droid_sweep_max_entries, DROID_SWEEP_DEPTH);
+        close(fd);
+        fd = -1;
+    }
+    return fd;
 }
 
 static int drop_to(uid_t uid, gid_t gid) {
@@ -272,7 +301,7 @@ int droid_received_run(const DroidCfg *c) {
     struct dirent *e;
     while (nb < BATCHES_PER_RUN && (e = readdir(d)))
         if (share_drop_id_ok(e->d_name)) memcpy(batches[nb++], e->d_name, SHARE_DROP_ID_LEN + 1);
-    int moved = 0;
+    int moved = 0, swept_bad = 0;
     for (int i = 0; i < nb; i++) {
         ShareBatch b;
         int kept = 0;
@@ -283,13 +312,17 @@ int droid_received_run(const DroidCfg *c) {
                 int dir = share_received_dir(home, c->uid);
                 if (dir < 0) _exit(1);
                 int n = share_received_write(&b, dir, NULL);
-                droid_shared_sweep(dir, NULL);           /* the batch's files are 0600; the folder is swept anyway */
                 /* the journal gets counts only, never the names of the person's files */
                 fprintf(stderr, "lord-droid: received %d of %d file(s) from Android into ~/Android/Received\n", n, b.count);
+                if (droid_shared_sweep(dir) < 0) {       /* the batch's files are 0600; the folder is swept anyway */
+                    fprintf(stderr, "lord-droid: ~/Android/Received: the sweep hit a limit\n");
+                    _exit(3);
+                }
                 _exit(n == b.count ? 0 : 2);
             }
             int st = 0;
             if (p > 0) waitpid(p, &st, 0);
+            if (p > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 3) swept_bad = 1;
             if (p < 0 || !WIFEXITED(st) || WEXITSTATUS(st) == 1) {
                 /* nothing was written (no ~/Android/Received, a link there, ...): the batch stays for a later try */
                 fprintf(stderr, "lord-droid: received: could not open ~/Android/Received; kept for later\n");
@@ -303,5 +336,5 @@ int droid_received_run(const DroidCfg *c) {
         share_out_remove(dirfd(d), batches[i]);        /* written, partly written or bad: one attempt, never a loop */
     }
     closedir(d);
-    return moved;
+    return swept_bad ? -3 : moved;
 }

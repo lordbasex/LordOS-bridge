@@ -360,7 +360,7 @@ static void t_shared_dir(void) {
     CHECK(!mkdirat(a, "sub", 0755) && !mkdirat(a, "From LordOS", 0700));
     static const struct { const char *name; mode_t mode, want; } fx[] = {
         { "suid", 04755, 0644 }, { "sgid", 02755, 0644 }, { "exec", 0755, 0644 }, { "plain", 0644, 0644 },
-        { "sub/deep", 06711, 0600 }, { "From LordOS/copy", 0700, 0700 },
+        { "sub/deep", 06711, 0600 }, { "From LordOS/copy", 04700, 0600 },   /* lord-server's folder: swept too */
     };
     for (size_t i = 0; i < sizeof fx / sizeof *fx; i++) {
         int f = openat(a, fx[i].name, O_WRONLY | O_CREAT, 0600);
@@ -373,13 +373,40 @@ static void t_shared_dir(void) {
     if (f >= 0) { CHECK(!fchmod(f, 04755)); close(f); }
     CHECK(!symlinkat(outside, a, "link"));
     CHECK(!symlinkat(other, a, "dirlink"));
-    CHECK(droid_shared_sweep(a, "From LordOS") == 4);
+    CHECK(droid_shared_sweep(a) == 5);
     for (size_t i = 0; i < sizeof fx / sizeof *fx; i++)
         CHECK(!fstatat(a, fx[i].name, &st, AT_SYMLINK_NOFOLLOW) && (st.st_mode & 07777) == fx[i].want);
     CHECK(!stat(outside, &st) && (st.st_mode & 07777) == 04755);   /* behind a link: untouched */
-    CHECK(droid_shared_sweep(a, NULL) == 1);                        /* "From LordOS" too when not skipped */
-    CHECK(droid_shared_sweep(a, NULL) == 0);                        /* nothing left; a second run reads again */
-    CHECK(droid_shared_sweep(-1, NULL) < 0);
+    CHECK(droid_shared_sweep(a) == 0);                              /* nothing left; a second run reads again */
+    CHECK(droid_shared_sweep(-1) < 0);
+
+    /* fails closed past the entry cap: a setuid file the sweep can't reach refuses the bind */
+    f = openat(a, "zz-suid", O_WRONLY | O_CREAT, 0600);
+    if (f >= 0) { CHECK(!fchmod(f, 04755)); close(f); }
+    droid_sweep_max_entries = 3;
+    CHECK(droid_shared_sweep(a) < 0);
+    CHECK(droid_shared_prepare(home, getuid()) < 0);
+    droid_sweep_max_entries = DROID_SWEEP_ENTRIES;
+    int pf = droid_shared_prepare(home, getuid());
+    CHECK(pf >= 0 && !fstatat(a, "zz-suid", &st, AT_SYMLINK_NOFOLLOW) && (st.st_mode & 07777) == 0644);
+    if (pf >= 0) close(pf);
+
+    /* fails closed below the depth limit: that folder is closed to mode 0, not skipped */
+    char chain[700] = "deep";
+    CHECK(!mkdirat(a, "deep", 0700));
+    for (int i = 2; i <= DROID_SWEEP_DEPTH; i++) {
+        size_t l = strlen(chain);
+        snprintf(chain + l, sizeof chain - l, "/d%d", i);
+        CHECK(!mkdirat(a, chain, 0700));
+    }
+    char bottom[760];
+    snprintf(bottom, sizeof bottom, "%s/hidden", chain);
+    f = openat(a, bottom, O_WRONLY | O_CREAT, 0600);
+    if (f >= 0) { CHECK(!fchmod(f, 04755)); close(f); }
+    CHECK(droid_shared_sweep(a) < 0);
+    CHECK(!fstatat(a, chain, &st, AT_SYMLINK_NOFOLLOW) && (st.st_mode & 07777) == 0);
+    CHECK(droid_shared_prepare(home, getuid()) < 0);
+    CHECK(!fchmodat(a, chain, 0700, 0));                            /* reopened for the clean-up */
     if (fd >= 0) close(fd);
     char rm[800];
     snprintf(rm, sizeof rm, "rm -rf '%s'/*", p);

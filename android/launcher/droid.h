@@ -118,9 +118,14 @@ int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const ch
  * refused), someone else's refused, its mode set to exactly 0700 on the fd. The fd, or -1. */
 int droid_shared_dir_open(const char *home, uid_t person);
 /* Run as the person: under dir, regular files lose S_ISUID, S_ISGID and every execute bit. fd-based, no link
- * followed, same filesystem only, at most DROID_SWEEP_DEPTH levels and DROID_SWEEP_ENTRIES entries; skip (may be
- * NULL) is a top-level name left alone. Files changed, or -1. */
-int droid_shared_sweep(int dir, const char *skip);
+ * followed, same filesystem only. Fails closed: past droid_sweep_max_entries entries, or a folder below
+ * DROID_SWEEP_DEPTH (which is set to mode 0, not looked into), it returns -1 (the rest is still swept). Files changed,
+ * or -1. droid_sweep_max_entries is DROID_SWEEP_ENTRIES (tests lower it). */
+extern long droid_sweep_max_entries;
+int droid_shared_sweep(int dir);
+/* droid_shared_dir_open + droid_shared_sweep (the whole folder, "From LordOS" included): the fd to bind, or -1 (the
+ * folder is not shared; logged) */
+int droid_shared_prepare(const char *home, uid_t person);
 
 /* seccomp.c */
 int droid_seccomp_install(void);
@@ -151,7 +156,8 @@ int droid_leftover_mounts(const DroidCfg *c, int report);
 
 /* received.c: moves what Android apps shared with "LordOS" (LordOSShareTarget's outbox) into ~/Android/Received/, as
  * the person (share.h). Run by the supervisor in a worker process. Batches moved; -2 when ~/Android/Received could
- * not be opened (the batch is kept: the supervisor tries again later); -1 on other errors. */
+ * not be opened (the batch is kept: the supervisor tries again later); -3 when the sweep of Received hit a limit (the
+ * supervisor stops Android); -1 on other errors. */
 int droid_received_run(const DroidCfg *c);
 
 #endif
