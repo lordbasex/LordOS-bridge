@@ -141,3 +141,16 @@ and when Android stops (its last `lordos.android` Wayland client is gone), and a
 **Received (S5).** LordOSShare's share target "LordOS" (SEND / SEND_MULTIPLE, any type) copies what it is given into its
 own private outbox; `lord-droid`'s supervisor moves each file to `~/Android/Received/` as the person (dirfd-relative,
 `O_NOFOLLOW`, `O_EXCL`: never overwriting, `name (2).ext` on a clash), with §5's limits and name cleaning.
+
+## 10. Built (bridge side, branch feat/android-share)
+
+- `lord-droid app <uid> share <package> <drop-id>` and `app <uid> share-targets <mime>…` (android/launcher/main.c),
+  reaching LordOSShare's non-exported receiver as Android's root through `cmd activity broadcast`: fixed argv, no
+  shell; the answer is trusted only with its magic (android/launcher/share.c).
+- `lord-droid-wm share` / `share-targets` (android/wm/main.c); the TEST shim's `app share` / `app share-targets`.
+- The supervisor's move of LordOSShareTarget's outbox into `~/Android/Received/` (android/launcher/received.c).
+- The image: LordOSShare (own uid: Android refuses URI grants from the system uid) and LordOSShareTarget (a separate
+  package without permissions, so it reads only what the sender grants), apps/LordOSShare.
+- Tests: tests/share_test.c, tests/share_cli_test.sh, tests/share_fuzz.c (`make fuzz`), and the JUnit tests of
+  apps/LordOSShare (image/lordos-android/tests/share-unit.sh).
+- Not built yet: the `~/Android` → `/sdcard/LordOS` bind in lord-droid's container (the drops and Received need it).
