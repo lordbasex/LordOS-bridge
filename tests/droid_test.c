@@ -5,6 +5,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/sysmacros.h>
 #include <sys/stat.h>
@@ -236,6 +237,77 @@ int main(void) {
         CHECK(!droid_path_beneath("/x", "/"));
         CHECK(!droid_path_beneath("/x/", "/x/"));
         CHECK(!droid_path_beneath("/x", NULL) && !droid_path_beneath(NULL, "/x"));
+    }
+    {   /* the shared folder's idmapped bind: only the person's ids, to base + media_rw; never root */
+        char l[64];
+        uid_t base = droid_map_base(1000);
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, base, 10068) > 0 && !strcmp(l, "1000 1073751892 1\n"));
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, base, DROID_AID_MEDIA_RW) > 0 && !strcmp(l, "1000 1073742847 1\n"));
+        CHECK(droid_shared_map_line(l, sizeof l, 100, droid_map_base(1001), DROID_AID_MEDIA_RW) > 0 &&
+              !strcmp(l, "100 1074791423 1\n"));                       /* a shared primary group: still one id */
+        CHECK(droid_shared_map_line(l, sizeof l, 0, base, 10068) < 0);                 /* never the host's root */
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, base, 0) < 0);                  /* never Android's root */
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, base, DROID_MAP_COUNT) < 0);
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, (uid_t)-1, 10068) < 0);
+        CHECK(droid_shared_map_line(l, 8, 1000, base, 10068) < 0);
+        CHECK(droid_shared_map_line(NULL, 8, 1000, base, 10068) < 0);
+        /* packages.list: MediaProvider's line, strictly */
+        static const char pl[] =
+            "com.android.shell 2000 0 /data/user_de/0/com.android.shell platform:privapp none 0 36 1 @system\n"
+            "com.android.providers.media.module 10068 0 /data/user/0/com.android.providers.media.module "
+            "media:privapp:targetSdkVersion=36:partition=system 3007 0 36 1 @system\n"
+            "com.android.providers.media.modulex 10099 0 /data/user/0/x default 0 36 1 @system\n";
+        unsigned long u = 0;
+        CHECK(!droid_pkglist_uid(pl, sizeof pl - 1, DROID_MEDIA_PKG, &u) && u == 10068);
+        CHECK(droid_pkglist_uid(pl, 100, DROID_MEDIA_PKG, &u) < 0);                    /* missing line */
+        CHECK(droid_pkglist_uid("com.android.providers.media.module 1023 0 /x y 0 36 1 @system\n", strlen("com.android.providers.media.module 1023 0 /x y 0 36 1 @system\n"), DROID_MEDIA_PKG, &u) < 0);
+        CHECK(droid_pkglist_uid("com.android.providers.media.module 9999 0 /x y\n", strlen("com.android.providers.media.module 9999 0 /x y\n"), DROID_MEDIA_PKG, &u) < 0);
+        CHECK(droid_pkglist_uid("com.android.providers.media.module 20000 0 /x y\n", strlen("com.android.providers.media.module 20000 0 /x y\n"), DROID_MEDIA_PKG, &u) < 0);
+        static const char *const bad[] = {
+            "com.android.providers.media.module  10068 0 /x\n",          /* two spaces */
+            "com.android.providers.media.module 10068\n",                /* nothing after the uid */
+            "com.android.providers.media.module 1006x 0 /x\n",
+            "com.android.providers.media.module -10068 0 /x\n",
+            "com.android.providers.media.module 010068 0 /x\n",
+            "com.android.providers.media.module 1006800000 0 /x\n",
+            "com.android.providers.media.module\t10068 0 /x\n",
+            "com.android.providers.media.module 10068 0 /x\ncom.android.providers.media.module 10069 0 /y\n",   /* twice */
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(droid_pkglist_uid(bad[i], strlen(bad[i]), DROID_MEDIA_PKG, &u) < 0);
+        static const char nul[] = "com.android.providers.media.module 10068 0 /x\0\n";
+        CHECK(droid_pkglist_uid(nul, sizeof nul - 1, DROID_MEDIA_PKG, &u) < 0);
+        CHECK(!droid_pkglist_uid("com.android.providers.media.module 19999 0 /x", 45, DROID_MEDIA_PKG, &u) && u == 19999);
+        CHECK(droid_pkglist_uid(NULL, 0, DROID_MEDIA_PKG, &u) < 0 && droid_pkglist_uid(pl, sizeof pl - 1, "", &u) < 0);
+        unsigned long long a = droid_shared_attr();
+        CHECK((a & MOUNT_ATTR_IDMAP) && (a & MOUNT_ATTR_NOSUID) && (a & MOUNT_ATTR_NODEV) && (a & MOUNT_ATTR_NOEXEC));
+        CHECK(!(a & MOUNT_ATTR_RDONLY));                                    /* Android may write there */
+        CHECK(droid_shared_state_ok("on") && droid_shared_state_ok("off limit") && droid_shared_state_ok("off refused") &&
+              droid_shared_state_ok("off mapfail"));
+        CHECK(!droid_shared_state_ok("") && !droid_shared_state_ok("off") && !droid_shared_state_ok("on ") &&
+              !droid_shared_state_ok("off other") && !droid_shared_state_ok(NULL));
+        CHECK(droid_shared_dir_ok(S_IFDIR | 0700, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0755, 1000, 1000));            /* exactly 0700 (the opener sets it) */
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0700, 1001, 1000));            /* someone else's */
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0700, 0, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0770, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 02700, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0500, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFLNK | 0700, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFREG | 0700, 1000, 1000));
+        /* the primary group: mapped only when it is the person's alone */
+        const char *const none[] = { NULL };
+        const char *const self[] = { "ana", NULL };
+        const char *const others[] = { "ana", "bob", NULL };
+        DroidPwEnt only_ana[] = { { 1000, 1000 }, { 1001, 1001 } };
+        DroidPwEnt users_grp[] = { { 1000, 100 }, { 1001, 100 } };
+        CHECK(droid_gid_private(1000, 1000, "ana", none, only_ana, 2));
+        CHECK(droid_gid_private(1000, 1000, "ana", self, only_ana, 2));
+        CHECK(droid_gid_private(1000, 1000, "ana", NULL, NULL, 0));
+        CHECK(!droid_gid_private(1000, 1000, "ana", others, only_ana, 2));  /* another member */
+        CHECK(!droid_gid_private(100, 1000, "ana", none, users_grp, 2));     /* another account's primary group */
+        CHECK(droid_gid_private(100, 1000, "ana", none, users_grp, 1));
+        CHECK(!droid_gid_private(0, 1000, "ana", none, NULL, 0));
+        CHECK(!strcmp(DROID_SHARED_IN, "media/0/LordOS"));
     }
     if (fails) return 1;
     puts("droid-test: ok");
