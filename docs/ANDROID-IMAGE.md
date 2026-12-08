@@ -554,8 +554,8 @@ WayDroid-ATV's `houdini` project is not added. `apply-patches.sh` selects `base-
 
 Pinned in `manifests/waydroid.lock` (sixth column: the repository) at `933c1ae1` of
 `lordbasex/android_vendor_waydroid`, branch `lordos/lineage-24.0` (created 2026-12-08, public). 214 of Waydroid's
-217 patches are carried: 178 picked cleanly, 13 with verified fuzz, 11 from WayDroid-ATV, 4 by hand, 8 unchanged
-external pins.
+217 patches are carried: 181 picked cleanly, 13 with verified fuzz, 10 from WayDroid-ATV, 4 by hand, 6 unchanged
+external pins. Every one applies without fuzz to the lineage-24.0 checkout (`git apply` on a scratch index).
 
 ### 11.3 Our patches on 24.0
 
@@ -586,6 +586,11 @@ use of newer kernel features is proven only by the first boot.
 
 One change is known: Connectivity's `nativeSynchronizeKernelRCU` opens an `AF_KEY` socket. Waydroid's
 base-patches-36 already stubs it out, and it is kept in 37.
+
+Connectivity's netd library has new kernel-version branches in 24.0: on kernels 6.1 to 6.17 it attaches an L4S
+`sock_ops` program and tests the `TCP_ANDROID_L4S` socket option. That option is implemented by Android's own BPF
+programs, not by the kernel, and the whole path runs inside `BpfHandler::init`, which in the container fails before
+it (no BPF) and is not fatal there (Waydroid's Connectivity patch). Not a host-kernel requirement.
 
 ### 11.5 Build and test
 
