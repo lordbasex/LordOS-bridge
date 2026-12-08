@@ -288,6 +288,16 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[1], "info")) {
         if (argc != 3 || !dw_pkg_ok(argv[2])) die("info: not a package name");
+        /* and an installed Android app as LordOS knows it: the entry sync wrote for it (X-LordOS-Android=<pkg>) */
+        char dh[3000], ent[4096], want[DW_PKG_MAX + 24];
+        data_home(dh, sizeof dh);
+        snprintf(ent, sizeof ent, "%s/applications/waydroid.%.200s.desktop", dh, argv[2]);
+        snprintf(want, sizeof want, "\nX-LordOS-Android=%s\n", argv[2]);
+        size_t el;
+        char *b = read_file_at(AT_FDCWD, ent, 1 << 16, &el);
+        int installed = b && strstr(b, want);
+        free(b);
+        if (!installed) die("info: not an installed Android app");
         char *av[] = { (char *)prog, "app", uid, "info", argv[2], NULL };
         execve(prog, av, environ);
         die("cannot run the launcher");

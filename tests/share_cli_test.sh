@@ -29,7 +29,6 @@ u=$(id -u)
 check 0 "[app][$u][launch][org.fdroid.fdroid]" launch org.fdroid.fdroid
 check 1 "" launch 'org.a.b;reboot'
 check 1 "" launch ../x
-check 0 "[app][$u][info][org.fdroid.fdroid]" info org.fdroid.fdroid
 check 1 "" info 'a.b c'
 check 0 "[app][$u][share][org.telegram.messenger][$id]" share org.telegram.messenger $id
 FAKE_RC=4; export FAKE_RC
@@ -63,6 +62,11 @@ expect '! grep -rq waydroid\ app "$x/applications"' "no waydroid command anywher
 expect 'grep -qx "Name=Android settings" "$x/applications/waydroid.com.android.settings.desktop"' "Android settings named"
 expect 'grep -qx "NoDisplay=true" "$x/applications/waydroid.com.android.privatespace.desktop"' "private space hidden"
 expect '[ ! -e "$x/applications/lordos-android.desktop" ]' "the old show-full-ui entry removed"
+# info: only an installed app (the entry sync wrote)
+out=$(LORD_DROID_PROG="$t/prog" XDG_DATA_HOME="$x" ./build/lord-droid-wm info org.fdroid.fdroid 2>/dev/null)
+expect '[ "$out" = "[app][$u][info][org.fdroid.fdroid]" ]' "info for an installed app"
+XDG_DATA_HOME="$x" LORD_DROID_PROG="$t/prog" ./build/lord-droid-wm info org.not.installed >/dev/null 2>&1
+expect '[ $? = 1 ]' "info refused for an app that isn't installed"
 # a link anywhere on the way, or a list that isn't the exporter's: nothing read
 mv "$r/$u/data/lordos" "$r/$u/data/real"; ln -s real "$r/$u/data/lordos"
 syncit; expect '[ $? != 0 ]' "a linked folder is not followed"
