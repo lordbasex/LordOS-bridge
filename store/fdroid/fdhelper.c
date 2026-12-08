@@ -5,6 +5,11 @@
  *     stdin: entry.jar (opened by the caller)   fd 3: index-v2.json (opened by the caller)   stdout: the line index
  *   lordos-bridge-fdroid --entry <pinned certificate sha256>
  *     stdin: entry.jar   stdout: one 'N' line (which index-v2.json the signed entry names: SHA-256 and size)
+ *   lordos-bridge-fdroid --apk
+ *     stdin: an APK (a regular file or memfd, at most 2 GiB)   stdout: one 'P' line (apk.h: package, versionCode,
+ *     signer certificate SHA-256, minSdk or -1); nothing on stdout and exit != 0 on any refusal. The APK is not read
+ *     whole: the helper locks itself in first, then reads only the parts it needs through the already open fd 0
+ *     (lseek + read, both in the allowlist).
  *
  * It reads both files whole, then locks itself in (no_new_privs, a seccomp allowlist of read/write/memory/exit only:
  * no open, no socket, no exec, no fork; limits on file size and CPU) before one byte of them is parsed. Then:
@@ -14,6 +19,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "apk.h"
 #include "crypto.h"
 #include "fdindex.h"
 #include "jar.h"
@@ -129,6 +135,23 @@ int main(int argc, char **argv) {
     setrlimit(RLIMIT_CORE, &nocore);
     alarm(120);
     uint8_t fp[32];
+    if (argc == 2 && !strcmp(argv[1], "--apk")) {
+        struct stat st;
+        if (fstat(0, &st) || !S_ISREG(st.st_mode) || st.st_size < 22 || (unsigned long long)st.st_size > APK_MAX) {
+            fail("input", "the APK on stdin, a regular file of at most 2 GiB");
+            return 3;
+        }
+        { void *volatile warm = malloc(64); free(warm); }   /* glibc's malloc asks getrandom on first use: before the lock-in */
+        if (lock_in()) { fail("sandbox", strerror(errno)); return 4; }
+        char whya[256], la[FD_LINE_MAX];
+        ApkId id;
+        if (apk_identity_fd(0, &id, whya, sizeof whya)) { fail("apk", whya); return 5; }
+        int na = apk_line(&id, la, sizeof la);
+        static FdLine chk;
+        if (na < 2 || fdline_parse(la, (size_t)na - 1, &chk)) { fail("apk", "its identity doesn't make a valid line"); return 5; }
+        if (out(NULL, la, (size_t)na) || flush_out()) return 9;
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "--entry")) {
         size_t jl0 = 0;
         if (strlen(argv[2]) != 64 || !fd_hex64_ok(argv[2]) || hex_decode(argv[2], fp, 32)) { fail("usage", "--entry <sha256>"); return 2; }

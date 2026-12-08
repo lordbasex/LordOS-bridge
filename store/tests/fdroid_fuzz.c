@@ -1,6 +1,8 @@
 /* fdroid_fuzz.c — libFuzzer target over everything lordos-bridge-fdroid parses: the first byte picks entry.jar (against
- * the test key), entry.json, index-v2.json, or one line of the trusted check. Build: make fuzz (clang); run:
+ * the test key), entry.json, index-v2.json, one line of the trusted check, an APK (--apk mode, apk.c) or a binary
+ * AndroidManifest.xml alone. An APK that is accepted must make a P line the trusted side takes. Build: make fuzz (clang); run:
  * ./build/fdroid-fuzz -max_total_time=60 store/tests/fixtures/testrepo store/tests/fixtures/jars */
+#include "../fdroid/apk.h"
 #include "../fdroid/crypto.h"
 #include "../fdroid/fdindex.h"
 #include "../fdroid/jar.h"
@@ -31,7 +33,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     uint8_t *j;
     size_t jl;
     FdEntry e;
-    switch (d[0] % 4) {
+    ApkId id;
+    char pl[512];
+    switch (d[0] % 6) {
     case 0:
         if (!jar_verify_entry(d + 1, n - 1, fp, &j, &jl, cf, why, sizeof why)) free(j);
         break;
@@ -45,6 +49,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     }
     case 3:
         if (n - 1 <= FD_LINE_MAX) fdline_parse((const char *)d + 1, n - 1, &l);
+        break;
+    case 4:
+        if (!apk_identity_mem(d + 1, n - 1, &id, why, sizeof why)) {
+            int k = apk_line(&id, pl, sizeof pl);
+            if (k < 2) abort();
+            sink(&l, pl, (size_t)k);
+        }
+        break;
+    case 5:
+        apk_manifest(d + 1, n - 1, &id, why, sizeof why);
         break;
     }
     return 0;
