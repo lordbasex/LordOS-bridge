@@ -209,6 +209,12 @@ and a separate fail-closed signing step (sanitised target-files, sandboxed signe
 (Android 16)** first with Waydroid's `dev/lineage-23.2` tree, then our own port to 24.x; fall back to 23.2 if 24 needs a
 host-kernel feature Debian's 6.12 lacks. A monthly patch cadence is a standing cost.
 
+**24.0 port (in progress, branch `image/lineage-24`):** Waydroid has no lineage-24 line, so its 23.2 patches were rebased
+onto LineageOS 24.0 in our fork `lordbasex/android_vendor_waydroid` (`lordos/lineage-24.0`, crediting WayDroid-ATV's
+Android 17 work), and our own patches are in `patches/lineage-24.0/` (docs/ANDROID-IMAGE.md §11). The host-kernel check
+found no blocker for Debian's 6.12. Next: the first test build and boot-check on its own test VM. 23.2 stays the main
+image until 24.0 passes the same tests.
+
 **Pending decisions:** a build host (our Proxmox host has no room today: ~300–400 GB disk, 32 GB RAM, 16+ cores per base;
 options: a dedicated SSD + RAM on the Proxmox host, or a separate build machine) and **where the signing keys live** (a
 separate signing VM or machine, chosen by the maintainer). Nothing is built or signed until he decides.
