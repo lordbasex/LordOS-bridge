@@ -83,6 +83,13 @@ static void t_list(void) {
           !strstr(out, "NoDisplay") && strstr(out, "Exec=/usr/lib/lordos/bin/lord-droid-wm launch com.android.settings\n"));
     /* private space ("Add" on the maintainer's PC) and the IME stay out of the launcher */
     CHECK(dw_pkg_hidden("com.android.privatespace") && dw_pkg_hidden("com.android.inputmethod.latin"));
+    /* the export's versionCode reaches the entry (Settings → Android shows it); junk is dropped */
+    static const char V[] = "# lordos-icon-export 1\nName: A\npackageName: org.a.b\nversionCode: 1234\nName: B\npackageName: org.b.c\n"
+                            "versionCode: 12x\nName: C\npackageName: org.c.d\nversionCode: 99999999999999999999\n";
+    DwApp v[4];
+    CHECK(dw_applist_parse(V, sizeof V - 1, v, 4, &bad) == 3 && v[0].version == 1234 && v[1].version == -1 && v[2].version == -1);
+    CHECK(dw_desktop_render(&v[0], "/usr/lib/lordos/bin/lord-droid-wm", "", 0, out, sizeof out) > 0 && strstr(out, "X-LordOS-Android-Version=1234\n"));
+    CHECK(dw_desktop_render(&v[1], "/usr/lib/lordos/bin/lord-droid-wm", "", 0, out, sizeof out) > 0 && !strstr(out, "X-LordOS-Android-Version"));
 }
 
 static size_t mkpng(unsigned char *b, uint32_t w, uint32_t h, int type, int depth) {

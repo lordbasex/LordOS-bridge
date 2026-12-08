@@ -27,6 +27,7 @@ typedef struct {
     char pkg[DW_PKG_MAX + 1];
     char label[DW_LABEL_MAX + 1];
     int launcher;               /* has android.intent.category.LAUNCHER: gets a visible entry */
+    long long version;          /* the export's versionCode (0..2^53), -1 when absent */
 } DwApp;
 
 /* A valid Android package name: two or more dot-separated segments, each [A-Za-z][A-Za-z0-9_]*, at most DW_PKG_MAX

@@ -38,15 +38,14 @@ Depends: libc6 (from `dpkg-shlibdeps`), `passt` (`/usr/bin/pasta`), `iproute2` (
 `lordos (>= 0.8.10.1+ws233)`, the first LordOS test build with stage A1; the final lower bound is decided at release
 (`--lordos-min`).
 
-Known gap (narrowed 2026-12-08): `lord-droid-wm` no longer runs Waydroid anywhere. `launch`, `info`, `share` and
-`share-targets` run `/usr/lib/lordos/bin/lord-droid app <the caller's uid> …` (fixed argv, no shell), and `sync`/`watch`
-read Android's own export at `/var/lib/lordos/android/<uid>/data/lordos/icons` (no link followed); each entry's Exec is
-`/usr/lib/lordos/bin/lord-droid-wm launch <package>`, and the next sync rewrites entries an older version wrote with
-`/usr/bin/waydroid` (and removes its `lordos-android.desktop`). What is still missing is the step between the person and
-root: lord-server runs `lord-droid-wm` as the person, while `lord-droid app …` needs root to enter Android's namespaces,
-and `/var/lib/lordos/android/<uid>` is root's 0700. No approved path covers that yet (`admin.c` has no app action; the
-supervisor has no socket), so on LordOS these verbs answer "needs root" until the maintainer chooses one (the options are
-in the report of 2026-12-08: closed `admin.c` actions, or a per-person socket of `lord-droid run`, or lord-droidd).
+The person-to-root step (decision B, approved by the maintainer on 2026-12-08): `lord-droid run`, the root supervisor
+of a running Android, listens on `/run/lordos-android/<uid>/ctl.sock` (the person's, mode 0600, SO_PEERCRED checked) and
+serves only closed verbs: `list`, `icon`, `launch`, `info`, `share`, `share-targets`, `settings`, `resize`
+(`android/launcher/ctlproto.h`), each argument checked again on the root side (package grammar and Android's own
+installed list, drop ids, MIME types, the settings' values, sizes). `lord-droid-wm` is its client: no Waydroid command
+anywhere, and `sync` reads Android's list and icons through `list` and `icon` (no change to the modes of
+`/var/lib/lordos/android/<uid>`). Each entry's Exec is `/usr/lib/lordos/bin/lord-droid-wm launch <package>`; the next
+sync rewrites entries an older version wrote with `/usr/bin/waydroid` and removes its `lordos-android.desktop`.
 
 ### Building
 

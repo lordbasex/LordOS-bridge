@@ -3,6 +3,7 @@
 #include "droid.h"
 #include <stdio.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -324,4 +325,60 @@ int droid_loop_acquire(const DroidLoopOps *ops, void *ud, char *dev, size_t devn
         if (!droid_loop_retryable(*err)) return -1;
     }
     return -1;
+}
+
+/* ---- a package's task in `dumpsys activity activities` (droid.h) ---- */
+static long num_at(const char *s, const char *e, const char **end) {
+    long v = 0;
+    int any = 0, neg = 0;
+    if (s < e && *s == '-') { neg = 1; s++; }
+    while (s < e && *s >= '0' && *s <= '9' && v < 100000000) { v = v * 10 + (*s - '0'); s++; any = 1; }
+    *end = s;
+    return any ? (neg ? -v : v) : LONG_MIN;
+}
+
+int droid_task_of(const char *d, size_t n, const char *pkg, int *task, int *l, int *t, int *r, int *b) {
+    size_t pl = strlen(pkg);
+    int found = 0;
+    *task = -1; *l = *t = *r = *b = -1;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && d[e] != '\n') e++;
+        const char *s = d + i, *end = d + e;
+        const char *tk = memmem(s, (size_t)(end - s), "Task{", 5);
+        if (tk) {
+            if (found) break;                          /* the next task: no bounds for ours */
+            const char *h = memmem(tk, (size_t)(end - tk), " #", 2);
+            const char *a = memmem(tk, (size_t)(end - tk), " A=", 3);
+            if (h && a) {
+                const char *q;
+                long id = num_at(h + 2, end, &q);
+                const char *colon = memchr(a + 3, ':', (size_t)(end - a - 3));
+                if (id >= 0 && id < 1000000 && colon && (size_t)(end - colon - 1) >= pl && !memcmp(colon + 1, pkg, pl) &&
+                    (colon + 1 + pl == end || colon[1 + pl] == ' ' || colon[1 + pl] == '}')) {
+                    *task = (int)id;
+                    found = 1;
+                }
+            }
+        } else if (found) {
+            const char *m = memmem(s, (size_t)(end - s), "mBounds=Rect(", 13);
+            if (m) {
+                const char *q = m + 13;
+                long L = num_at(q, end, &q);
+                if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else L = LONG_MIN;
+                long T = num_at(q, end, &q);
+                if (q + 3 <= end && !memcmp(q, " - ", 3)) q += 3; else T = LONG_MIN;
+                long R = num_at(q, end, &q);
+                if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else R = LONG_MIN;
+                long B = num_at(q, end, &q);
+                if (L != LONG_MIN && T != LONG_MIN && R != LONG_MIN && B != LONG_MIN && L >= -100000 && T >= -100000 &&
+                    R <= 100000 && B <= 100000) {
+                    *l = (int)L; *t = (int)T; *r = (int)R; *b = (int)B;
+                }
+                break;
+            }
+        }
+        i = e + 1;
+    }
+    return found ? 0 : -1;
 }

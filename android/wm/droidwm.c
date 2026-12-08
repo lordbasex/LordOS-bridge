@@ -97,6 +97,7 @@ int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *ba
     DwApp cur;
     char raw[4 * DW_LABEL_MAX + 1], pkg[DW_PKG_MAX + 2];
     memset(&cur, 0, sizeof cur);
+    cur.version = -1;
     raw[0] = pkg[0] = 0;
     const char *p = text, *end = text + len, *e;
 #define FLUSH() do { \
@@ -110,7 +111,7 @@ int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *ba
                 apps[n++] = cur; \
             } else if (!dw_pkg_ok(pkg)) nbad++; \
         } \
-        memset(&cur, 0, sizeof cur); raw[0] = pkg[0] = 0; have = 0; in_cats = 0; \
+        memset(&cur, 0, sizeof cur); cur.version = -1; raw[0] = pkg[0] = 0; have = 0; in_cats = 0; \
     } while (0)
     while (p < end) {
         const char *s = p;
@@ -122,6 +123,17 @@ int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *ba
         } else if (starts(s, e, "packageName: ")) {
             copy_field(pkg, sizeof pkg, s + 13, e);
             have = 1;
+        } else if (starts(s, e, "versionCode: ")) {
+            char v[24];
+            copy_field(v, sizeof v, s + 13, e);
+            long long x = 0;
+            int okv = v[0] != 0;
+            for (const char *q = v; *q && okv; q++) {
+                if (*q < '0' || *q > '9' || x > 900719925474099LL) okv = 0;
+                else x = x * 10 + (*q - '0');
+            }
+            cur.version = okv ? x : -1;
+            in_cats = 0;
         } else if (starts(s, e, "categories:")) {
             in_cats = 1;
         } else if (in_cats && s < e && *s == '\t') {
@@ -190,7 +202,8 @@ int dw_desktop_render(const DwApp *a, const char *prog, const char *icon, int hi
         put(out, n, &o, "Exec=%s launch %s\n", prog, a->pkg) ||
         (icon && icon[0] && put(out, n, &o, "Icon=%s\n", icon)) ||
         put(out, n, &o, "Categories=X-LordOS-Android;\nStartupWMClass=waydroid.%s\nX-LordOS-Android=%s\n", a->pkg, a->pkg) ||
-        (hidden && put(out, n, &o, "NoDisplay=true\n")))
+        (hidden && put(out, n, &o, "NoDisplay=true\n")) ||
+        (a->version >= 0 && put(out, n, &o, "X-LordOS-Android-Version=%lld\n", a->version)))
         return -1;
     return (int)o;
 }

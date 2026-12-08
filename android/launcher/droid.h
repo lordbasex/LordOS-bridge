@@ -182,6 +182,16 @@ int droid_loop_retryable(int err);
 int droid_loop_backoff_ms(int attempt);
 int droid_loop_acquire(const DroidLoopOps *ops, void *ud, char *dev, size_t devn, int *err);
 
+/* Android's freeform task of a package in `dumpsys activity activities`: the first "* Task{… #<id> … A=<uid>:<pkg> …}"
+ * line, and its bounds from the next "mBounds=Rect(l, t - r, b)" before another Task line (left -1 when none). 0 and the
+ * id, or -1. Pure: tests/droid_test.c. */
+int droid_task_of(const char *dump, size_t n, const char *pkg, int *task, int *l, int *t, int *r, int *b);
+
+/* ctl.c: the person's control socket (ctlproto.h). listen: the socket fd or -1. accept: one connection served by a
+ * forked worker (its pid, or -1); *workers counts those running. */
+int droid_ctl_listen(const DroidCfg *c);
+int droid_ctl_accept(const DroidCfg *c, int lfd, int *workers);
+
 /* container.c */
 int droid_run(DroidCfg *c);         /* the supervisor: builds the container, waits, cleans up */
 /* Host mounts left under the person's Android data or run directory (none once Android has stopped: the nsfs binds

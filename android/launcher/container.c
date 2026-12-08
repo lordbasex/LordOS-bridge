@@ -20,6 +20,7 @@
  *                                        mode: SIGTERM shuts Android down)
  *   reads /dev/kmsg (a FIFO) into the journal; watches for Android's launcher; SIGTERM -> C, then SIGKILL. */
 #include "droid.h"
+#include "ctlproto.h"
 #include "pulse.h"
 #include <dirent.h>
 #include <errno.h>
@@ -1032,8 +1033,9 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
     sv[strcspn(sv, "\n")] = 0;
     fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\nrender=%s\nshared=%s\n", (int)pid, t0, launcher,
             cg_svc, droid_render_name_ok(c->render) ? c->render : "", droid_shared_state_ok(sv) ? sv : "off refused");
-    fclose(f);
-    rename(tmp, p);
+    /* whole or not at all: readers (LordOS's lord.android.state) never see a half-written file */
+    int ok = !fflush(f) && !fsync(fileno(f));
+    if (fclose(f) || !ok || rename(tmp, p)) unlink(tmp);
 }
 
 int droid_run(DroidCfg *c) {
@@ -1131,11 +1133,21 @@ int droid_run(DroidCfg *c) {
     pid_t recv = -1;
     int net_ok = -1;
     write_state(c, C, t0, launcher);
+    /* the person's control socket (ctl.c): list, icon, launch, info, share, share-targets, settings, resize */
+    int ctl = droid_ctl_listen(c), ctl_n = 0;
+    pid_t ctl_w[CTL_WORKERS];
+    for (int i = 0; i < CTL_WORKERS; i++) ctl_w[i] = -1;
+    if (ctl < 0) logf_("control socket: %s (apps can't be opened from LordOS)", strerror(errno));
     char lb[4096];
     size_t ll = 0;
     for (;;) {
-        struct pollfd pf2 = { kmsg, POLLIN, 0 };
-        int n = poll(&pf2, kmsg >= 0 ? 1 : 0, 250);
+        struct pollfd pfs[2] = { { kmsg, POLLIN, 0 }, { ctl, POLLIN, 0 } };
+        int n = poll(pfs, 2, 250);
+        struct pollfd pf2 = pfs[0];
+        if (n > 0 && ctl >= 0 && (pfs[1].revents & POLLIN)) {
+            pid_t wk = droid_ctl_accept(c, ctl, &ctl_n);
+            for (int i = 0; wk > 0 && i < CTL_WORKERS; i++) if (ctl_w[i] < 0) { ctl_w[i] = wk; break; }
+        }
         if (n > 0 && (pf2.revents & POLLIN)) {
             ssize_t r = read(kmsg, lb + ll, sizeof lb - 1 - ll);
             if (r > 0) {
@@ -1164,6 +1176,7 @@ int droid_run(DroidCfg *c) {
             C = -1;
             break;
         }
+        for (int i = 0; w > 0 && i < CTL_WORKERS; i++) if (ctl_w[i] == w) { ctl_w[i] = -1; ctl_n--; }
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
         if (w == recv && recv > 0) {
             recv = -1;
@@ -1214,6 +1227,12 @@ int droid_run(DroidCfg *c) {
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
     if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
     if (recv > 0) { kill(recv, SIGTERM); waitpid(recv, NULL, 0); }
+    if (ctl >= 0) {
+        close(ctl);
+        snprintf(p, sizeof p, "%s/%s", c->run, CTL_SOCK_NAME);
+        unlink(p);
+    }
+    for (int i = 0; i < CTL_WORKERS; i++) if (ctl_w[i] > 0) { kill(ctl_w[i], SIGKILL); waitpid(ctl_w[i], NULL, 0); }
     {   /* what Android left in ~/Android loses setuid, setgid and execute bits (as the person); Android has stopped */
         int sf = person_fd(c, open_shared_as_person, NULL, NULL);
         if (sf >= 0) close(sf);

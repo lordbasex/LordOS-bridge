@@ -12,18 +12,18 @@
  *   lord-droid-wm props                        the Android properties LordOS wants (multi-window etc.)
  *   lord-droid-wm settings                     the Android settings LordOS wants (no on-screen keyboard with a real one)
  *
- * Back end: LordOS's own launcher, never Waydroid. launch, share and share-targets run
- * `/usr/lib/lordos/bin/lord-droid app <the caller's uid> launch|share|share-targets …` with a fixed argv and no shell
- * (the uid is getuid(), never an argument). lord-droid needs root for those (it enters Android's namespaces), and
- * lord-droid-wm runs as the person, so on LordOS they work only once the privilege step between the two is approved
- * (packaging/README.md, "Known gap"); until then lord-droid answers "needs root" and lord-droid-wm exits with its code.
+ * Back end: LordOS's own launcher, never Waydroid, through the person's control socket of the running Android
+ * (/run/lordos-android/<uid>/ctl.sock, android/launcher/ctlproto.h; decision B, approved 2026-12-08): one request line a
+ * call, checked here with the same grammar the root side checks again (package grammar and Android's installed list,
+ * drop ids, MIME types, settings values, sizes). Exit codes: the verb's own, 2 refused, 3 Android isn't running,
+ * 4 not an installed app. Extra verbs: `info PACKAGE` (App info), `apply-settings KEY=VALUE...` (locale, tz, dark,
+ * accent), `resize PACKAGE WIDTH HEIGHT` (hook N2).
  *
- * sync and watch read the export of our image's LordOSIconExport (docs/ANDROID.md §3.2): apps.list (first line
- * DW_EXPORT_MAGIC) and one 256x256 RGBA PNG per app, in Android's /data/lordos/icons, which is
- * /var/lib/lordos/android/<uid>/data/lordos/icons on the host. That tree is Android's: every component is opened with
- * O_NOFOLLOW from a fixed root, files must be regular and within the size caps, and only the export format is taken
- * (dw_applist_is_export, dw_png_check_export). `--list FILE` reads another copy of apps.list (its icons next to it), for
- * tests. Desktop ids are "waydroid.<package>" on purpose: that is the app id Android's composer gives each window, and
+ * sync and watch read the export of our image's LordOSIconExport (docs/ANDROID.md §3.2) through the socket's `list` and
+ * `icon` verbs (root reads it from Android's /data/lordos/icons, no link followed): apps.list (first line
+ * DW_EXPORT_MAGIC) and one 256x256 RGBA PNG per app; only the export format is taken here too (dw_applist_is_export,
+ * dw_png_check_export). `--list FILE` reads another copy of apps.list (its icons next to it), for tests.
+ * Desktop ids are "waydroid.<package>" on purpose: that is the app id Android's composer gives each window, and
  * LordOS's Dock matches a window to the .desktop whose id equals its app id; each entry's Exec is
  * "/usr/lib/lordos/bin/lord-droid-wm launch <package>", run by LordOS after it starts or thaws Android
  * (LordOS sdk/apps.js). The list carries a CRC of every icon and the app's version, so `watch` re-syncs on installs,
@@ -31,6 +31,7 @@
  */
 #include "droidwm.h"
 #include "../launcher/share.h"
+#include "../launcher/ctlproto.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -38,16 +39,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <poll.h>
+#include <time.h>
 #include <unistd.h>
 
-extern char **environ;
 
 #define LIST_MAX (1 << 20)
 #define WM_PROG     "/usr/lib/lordos/bin/lord-droid-wm"     /* what the entries' Exec= runs */
-#define EXPORT_ROOT "/var/lib/lordos/android"               /* lord-droid's DROID_VARDIR */
-static const char *prog = "/usr/lib/lordos/bin/lord-droid";  /* LORD_DROID_PROG (absolute) overrides it, for tests */
-static const char *export_root = EXPORT_ROOT;               /* LORD_DROID_EXPORT_ROOT, for tests */
+static char ctl_sock[200];                                  /* /run/lordos-android/<uid>/ctl.sock (LORD_DROID_CTL: tests) */
 
 static void die(const char *m) { fprintf(stderr, "lord-droid-wm: %s\n", m); exit(1); }
 
@@ -106,22 +108,66 @@ static int same_file(const char *path, const char *data, size_t n) {
     return same;
 }
 
-/* Android's export folder, <root>/<uid>/data/lordos/icons, opened one component at a time without following links
- * (Android owns everything below data/); a directory fd or -1 */
-static int export_dir(void) {
-    char uid[16];
-    snprintf(uid, sizeof uid, "%u", (unsigned)getuid());
-    const char *const steps[] = { uid, "data", "lordos", "icons", NULL };
-    int fd = open(export_root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    for (int i = 0; fd >= 0 && steps[i]; i++) {
-        int next = openat(fd, steps[i], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        close(fd);
-        fd = next;
+/* One request on the person's control socket (ctlproto.h). The answer's exit code (>= 0) with its output in *out
+ * (malloc'd, NUL-terminated, at most CTL_OUT_MAX bytes); -1: no socket (Android isn't running); -2: "err <word>" (in
+ * err); -3: anything else. 35 s at most. */
+static int ctl_call(const char *line, char **out, size_t *outn, char *err, size_t en) {
+    *out = NULL;
+    *outn = 0;
+    if (err && en) err[0] = 0;
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    if (strlen(ctl_sock) >= sizeof a.sun_path) return -3;
+    memcpy(a.sun_path, ctl_sock, strlen(ctl_sock) + 1);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -3;
+    if (connect(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return -1; }
+    size_t ln = strlen(line);
+    if (send(fd, line, ln, MSG_NOSIGNAL) != (ssize_t)ln || send(fd, "\n", 1, MSG_NOSIGNAL) != 1) { close(fd); return -3; }
+    shutdown(fd, SHUT_WR);
+    size_t cap = CTL_OUT_MAX + 64, n = 0;
+    char *b = malloc(cap + 1);
+    time_t until = time(NULL) + CTL_VERB_S + 5;
+    while (b && n < cap) {
+        struct pollfd p = { fd, POLLIN, 0 };
+        int left = (int)(until - time(NULL));
+        if (left <= 0 || poll(&p, 1, left * 1000) <= 0) break;
+        ssize_t r = recv(fd, b + n, cap - n, 0);
+        if (r <= 0) break;
+        n += (size_t)r;
     }
-    return fd;
+    close(fd);
+    if (!b) return -3;
+    b[n] = 0;
+    char *nl = memchr(b, '\n', n);
+    int code = -1;
+    char word[40];
+    int k = nl ? ctl_reply_parse(b, (size_t)(nl - b) + 1, &code, word, sizeof word) : -1;
+    if (k == 1) { if (err && en) snprintf(err, en, "%s", word); free(b); return -2; }
+    if (k != 0) { free(b); return -3; }
+    size_t hl = (size_t)(nl - b) + 1;
+    memmove(b, b + hl, n - hl + 1);
+    *out = b;
+    *outn = n - hl;
+    return code;
 }
 
-/* the list text and the folder its icons are in (*dirfd, or -1): --list FILE, else Android's export */
+/* a verb's answer as lord-droid-wm's own exit: the output to stdout, the code passed through; Android not running 3,
+ * refused 2, not an installed app 4, anything else 1 */
+static int ctl_verb(const char *line) {
+    char *out, err[40];
+    size_t n;
+    int rc = ctl_call(line, &out, &n, err, sizeof err);
+    if (rc >= 0) {
+        fwrite(out, 1, n, stdout);
+        free(out);
+        return fflush(stdout) ? 1 : rc;
+    }
+    if (rc == -1) { fprintf(stderr, "lord-droid-wm: Android is not running\n"); return SHARE_EXIT_OFF; }
+    if (rc == -2) fprintf(stderr, "lord-droid-wm: %s\n", err);
+    return rc == -2 && !strcmp(err, "refused") ? SHARE_EXIT_ARGS : rc == -2 && !strcmp(err, "not-installed") ? SHARE_EXIT_NOHANDLER : 1;
+}
+
+/* the list text: --list FILE (its icons in that file's folder: *dirfd), else Android's own, through the socket */
 static char *app_list(const char *file, size_t *len, int *dirfd) {
     *dirfd = -1;
     if (file) {
@@ -133,12 +179,23 @@ static char *app_list(const char *file, size_t *len, int *dirfd) {
         if (t) *dirfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         return t;
     }
-    int d = export_dir();
-    if (d < 0) return NULL;
-    char *t = read_file_at(d, "apps.list", LIST_MAX, len);
-    if (!t) { close(d); return NULL; }
-    *dirfd = d;
-    return t;
+    char *out;
+    int rc = ctl_call("list", &out, len, NULL, 0);
+    if (rc != 0) { free(rc >= 0 ? out : NULL); return NULL; }
+    if (*len > LIST_MAX) { free(out); return NULL; }
+    return out;
+}
+
+/* an app's icon: from the list's folder, or through the socket; malloc'd or NULL */
+static char *icon_of(int srcfd, int via_ctl, const char *pkg, size_t *len) {
+    char name[DW_PKG_MAX + 16];
+    snprintf(name, sizeof name, "%.200s.png", pkg);
+    if (!via_ctl) return srcfd >= 0 ? read_file_at(srcfd, name, DW_ICON_MAX, len) : NULL;
+    char line[DW_PKG_MAX + 16], *out;
+    snprintf(line, sizeof line, "icon %.200s", pkg);
+    int rc = ctl_call(line, &out, len, NULL, 0);
+    if (rc != 0 || *len > DW_ICON_MAX) { free(rc >= 0 ? out : NULL); return NULL; }
+    return out;
 }
 
 typedef struct { int written, same, icons, icon_bad, removed, bad, apps; } Stats;
@@ -148,29 +205,40 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
     size_t len = 0;
     int srcfd = -1;
     char *text = app_list(list_file, &len, &srcfd);
-    if (!text) { fprintf(stderr, "lord-droid-wm: no app list (has Android started once, with LordOS's image?)\n"); return -1; }
+    if (!text) { fprintf(stderr, "lord-droid-wm: no app list (is Android running, with LordOS's image?)\n"); return -1; }
     if (!dw_applist_is_export(text, len)) {             /* only LordOSIconExport's format is taken */
         fprintf(stderr, "lord-droid-wm: the app list is not LordOSIconExport's\n");
         free(text);
         if (srcfd >= 0) close(srcfd);
         return -1;
     }
+    /* the list carries every app's version and icon CRC: the same list as the last sync's means nothing changed, so
+     * no icon is asked for again (LordOS syncs every 20 s while Android runs) */
+    char dh[3000], appdir[4096], icondir[4096], sumf[4096], sum[32];
+    data_home(dh, sizeof dh);
+    snprintf(appdir, sizeof appdir, "%s/applications", dh);
+    snprintf(icondir, sizeof icondir, "%s/lordos/android/icons", dh);
+    snprintf(sumf, sizeof sumf, "%s/lordos/android/apps.list.sum", dh);
+    unsigned long long h = 1469598103934665603ULL;           /* FNV-1a */
+    for (size_t i = 0; i < len; i++) { h ^= (unsigned char)text[i]; h *= 1099511628211ULL; }
+    int sl = snprintf(sum, sizeof sum, "%016llx\n", h);
+    if (!list_file && same_file(sumf, sum, (size_t)sl)) {
+        free(text);
+        if (srcfd >= 0) close(srcfd);
+        st->same = -1;                                         /* unchanged since the last sync */
+        return 0;
+    }
     static DwApp apps[DW_APPS_MAX];
     int n = dw_applist_parse(text, len, apps, DW_APPS_MAX, &st->bad);
     free(text);
     st->apps = n;
-
-    char dh[3000], appdir[4096], icondir[4096];
-    data_home(dh, sizeof dh);
-    snprintf(appdir, sizeof appdir, "%s/applications", dh);
-    snprintf(icondir, sizeof icondir, "%s/lordos/android/icons", dh);
     if (mkdirs(appdir) || mkdirs(icondir)) die("cannot create the applications or icon folder");
 
     for (int i = 0; i < n; i++) {
         char name[DW_PKG_MAX + 16], icon[4096] = "", txt[8192];
         snprintf(name, sizeof name, "%.200s.png", apps[i].pkg);
         size_t il;
-        char *png = srcfd >= 0 ? read_file_at(srcfd, name, DW_ICON_MAX, &il) : NULL;
+        char *png = icon_of(srcfd, !list_file, apps[i].pkg, &il);
         if (png) {
             const char *why = dw_png_check_export((unsigned char *)png, il);
             char dst[4096];
@@ -234,6 +302,11 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
         free(b);
     }
     if (d) closedir(d);
+    if (!list_file) {
+        char adir[4096];
+        snprintf(adir, sizeof adir, "%s/lordos/android", dh);
+        write_atomic(adir, "apps.list.sum", sum, (size_t)sl);
+    }
     return 0;
 }
 
@@ -267,64 +340,28 @@ static int cmd_settings(void) {
 }
 
 int main(int argc, char **argv) {
-    const char *e = getenv("LORD_DROID_PROG");
-    if (e && e[0] == '/') prog = e;
-    e = getenv("LORD_DROID_EXPORT_ROOT");
-    if (e && e[0] == '/') export_root = e;
-    char uid[16];                                           /* the caller's own uid: lord-droid app <uid> … */
-    snprintf(uid, sizeof uid, "%u", (unsigned)getuid());
+    const char *e = getenv("LORD_DROID_CTL");
+    if (e && e[0] == '/') snprintf(ctl_sock, sizeof ctl_sock, "%.190s", e);
+    else snprintf(ctl_sock, sizeof ctl_sock, "%s/%u/%s", CTL_RUNDIR, (unsigned)getuid(), CTL_SOCK_NAME);
     if (argc < 2) {
-        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--list FILE] [--interval S] | launch PACKAGE | info PACKAGE | props | settings\n"
-                        "       lord-droid-wm share PACKAGE DROP-ID | share-targets MIME...\n");
+        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--list FILE] [--interval S] | props | settings\n"
+                        "       lord-droid-wm launch PACKAGE | info PACKAGE | resize PACKAGE WIDTH HEIGHT\n"
+                        "       lord-droid-wm share PACKAGE DROP-ID | share-targets MIME... | apply-settings KEY=VALUE...\n");
         return 2;
     }
     if (!strcmp(argv[1], "props")) return cmd_props();
     if (!strcmp(argv[1], "settings")) return cmd_settings();
-    if (!strcmp(argv[1], "launch")) {
-        if (argc != 3 || !dw_pkg_ok(argv[2])) die("launch: not a package name");
-        char *av[] = { (char *)prog, "app", uid, "launch", argv[2], NULL };
-        execve(prog, av, environ);
-        die("cannot run the launcher");
-    }
-    if (!strcmp(argv[1], "info")) {
-        if (argc != 3 || !dw_pkg_ok(argv[2])) die("info: not a package name");
-        /* and an installed Android app as LordOS knows it: the entry sync wrote for it (X-LordOS-Android=<pkg>) */
-        char dh[3000], ent[4096], want[DW_PKG_MAX + 24];
-        data_home(dh, sizeof dh);
-        snprintf(ent, sizeof ent, "%s/applications/waydroid.%.200s.desktop", dh, argv[2]);
-        snprintf(want, sizeof want, "\nX-LordOS-Android=%s\n", argv[2]);
-        size_t el;
-        char *b = read_file_at(AT_FDCWD, ent, 1 << 16, &el);
-        int installed = b && strstr(b, want);
-        free(b);
-        if (!installed) die("info: not an installed Android app");
-        char *av[] = { (char *)prog, "app", uid, "info", argv[2], NULL };
-        execve(prog, av, environ);
-        die("cannot run the launcher");
-    }
-    if (!strcmp(argv[1], "share")) {
-        if (argc != 4 || !dw_pkg_ok(argv[2]) || !share_pkg_ok(argv[2], SHARE_PKG_MAX) || !share_drop_id_ok(argv[3])) {
-            fprintf(stderr, "lord-droid-wm: share: refused arguments\n");
-            return SHARE_EXIT_ARGS;
-        }
-        char *av[] = { (char *)prog, "app", uid, "share", argv[2], argv[3], NULL };
-        execve(prog, av, environ);
-        die("cannot run the launcher");
-    }
-    if (!strcmp(argv[1], "share-targets")) {
-        if (argc < 3 || argc > 2 + SHARE_TYPES_MAX) {
-            fprintf(stderr, "lord-droid-wm: share-targets: 1 to %d types\n", SHARE_TYPES_MAX);
-            return SHARE_EXIT_ARGS;
-        }
-        char *av[4 + SHARE_TYPES_MAX + 1];
-        av[0] = (char *)prog; av[1] = "app"; av[2] = uid; av[3] = "share-targets";
-        for (int i = 2; i < argc; i++) {
-            if (!share_mime_ok(argv[i])) { fprintf(stderr, "lord-droid-wm: share-targets: refused type\n"); return SHARE_EXIT_ARGS; }
-            av[i + 2] = argv[i];
-        }
-        av[argc + 2] = NULL;
-        execve(prog, av, environ);
-        die("cannot run the launcher");
+    /* the verbs: one request line, checked here by the same grammar the supervisor checks again (exit 2 refused) */
+    static const char *const verbs[][2] = { { "launch", "launch" }, { "info", "info" }, { "share", "share" },
+        { "share-targets", "share-targets" }, { "apply-settings", "settings" }, { "resize", "resize" } };
+    for (size_t v = 0; v < sizeof verbs / sizeof verbs[0]; v++) {
+        if (strcmp(argv[1], verbs[v][0])) continue;
+        char line[CTL_LINE_MAX];
+        size_t o = (size_t)snprintf(line, sizeof line, "%s", verbs[v][1]);
+        for (int i = 2; i < argc && o < sizeof line; i++) o += (size_t)snprintf(line + o, sizeof line - o, " %s", argv[i]);
+        CtlReq rq;
+        if (o >= sizeof line || ctl_parse(line, o, &rq)) { fprintf(stderr, "lord-droid-wm: %s: refused arguments\n", argv[1]); return SHARE_EXIT_ARGS; }
+        return ctl_verb(line);
     }
     const char *list = NULL;
     int every = 5;
@@ -337,6 +374,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "sync")) {
         Stats st;
         if (do_sync(list, 1, &st)) return 1;
+        if (st.same < 0) { puts("unchanged"); return 0; }
         printf("apps %d, entries written %d, unchanged %d, icons %d (refused %d), removed %d, bad names %d\n",
                st.apps, st.written, st.same, st.icons, st.icon_bad, st.removed, st.bad);
         return 0;
