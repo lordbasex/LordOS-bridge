@@ -246,10 +246,34 @@ int droid_path_beneath(const char *path, const char *dir) {
     return 1;
 }
 
-int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base) {
+int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base, unsigned long android_id) {
     if (!buf || base == (uid_t)-1 || host_id == 0 || host_id > 0xFFFFFFFEul) return -1;   /* never root */
-    int l = snprintf(buf, n, "%lu %lu 1\n", host_id, (unsigned long)base + DROID_AID_MEDIA_RW);
+    if (android_id == 0 || android_id >= DROID_MAP_COUNT) return -1;                  /* never Android's root */
+    int l = snprintf(buf, n, "%lu %lu 1\n", host_id, (unsigned long)base + android_id);
     return l < 0 || (size_t)l >= n ? -1 : l;
+}
+
+int droid_pkglist_uid(const char *buf, size_t n, const char *pkg, unsigned long *uid) {
+    size_t pl = pkg ? strlen(pkg) : 0;
+    int found = 0;
+    unsigned long v = 0;
+    if (!buf || !pkg || !pl || !uid || memchr(buf, 0, n)) return -1;
+    for (size_t i = 0; i < n;) {
+        const char *l = buf + i, *e = memchr(l, '\n', n - i);
+        size_t ll = e ? (size_t)(e - l) : n - i;
+        i += ll + 1;
+        if (ll <= pl || memcmp(l, pkg, pl) || l[pl] != ' ') continue;
+        if (found++) return -1;                                   /* twice: refused */
+        const char *d = l + pl + 1, *end = l + ll;
+        size_t k = 0;
+        v = 0;
+        while (d + k < end && d[k] >= '0' && d[k] <= '9' && k < 6) v = v * 10 + (unsigned long)(d[k++] - '0');
+        if (!k || (d + k < end && d[k] != ' ') || (d + k == end)) return -1;   /* digits, then the next field */
+        if (k > 1 && d[0] == '0') return -1;
+    }
+    if (found != 1 || v < 10000 || v > 19999) return -1;
+    *uid = v;
+    return 0;
 }
 
 unsigned long long droid_shared_attr(void) {

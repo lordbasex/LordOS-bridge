@@ -425,8 +425,48 @@ static void t_shared_dir(void) {
     if (system(cmd)) CHECK(!"cleanup");
 }
 
+/* droid_media_uid: <data>/system/packages.list, each component without links */
+static void t_media_uid(void) {
+    char root[] = "/tmp/share-test-pl-XXXXXX", p[200], q[200];
+    if (!mkdtemp(root)) { CHECK(!"mkdtemp"); return; }
+    unsigned long u = 0;
+    CHECK(droid_media_uid(root, &u) < 0);                                   /* first boot: no system/ */
+    snprintf(p, sizeof p, "%s/system", root);
+    CHECK(!mkdir(p, 0700));
+    CHECK(droid_media_uid(root, &u) < 0);                                   /* no packages.list yet */
+    snprintf(p, sizeof p, "%s/system/packages.list", root);
+    FILE *f = fopen(p, "w");
+    if (f) { fputs("com.android.providers.media.module 10068 0 /data/user/0/x media:privapp 3007 0 36 1 @system\n", f); fclose(f); }
+    CHECK(!droid_media_uid(root, &u) && u == 10068);
+    CHECK(droid_media_uid("relative", &u) < 0 && droid_media_uid(NULL, &u) < 0);
+    /* a link anywhere is refused: the file, system/, /data itself */
+    snprintf(q, sizeof q, "%s/system/real.list", root);
+    CHECK(!rename(p, q) && !symlink("real.list", p));
+    CHECK(droid_media_uid(root, &u) < 0);
+    CHECK(!unlink(p) && !rename(q, p));
+    snprintf(p, sizeof p, "%s/system", root);
+    snprintf(q, sizeof q, "%s/sys2", root);
+    CHECK(!rename(p, q) && !symlink("sys2", p));
+    CHECK(droid_media_uid(root, &u) < 0);
+    CHECK(!unlink(p) && !rename(q, p));
+    snprintf(q, sizeof q, "%s-link", root);
+    CHECK(!symlink(root, q));
+    CHECK(droid_media_uid(q, &u) < 0);
+    CHECK(!droid_media_uid(root, &u));                                      /* back as it was */
+    /* a FIFO in its place is refused without blocking */
+    snprintf(p, sizeof p, "%s/system/packages.list", root);
+    CHECK(!unlink(p) && !mkfifo(p, 0600));
+    CHECK(droid_media_uid(root, &u) < 0);
+    unlink(q);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/system", root);
+    rmdir(p);
+    rmdir(root);
+}
+
 int main(void) {
     t_shared_dir();
+    t_media_uid();
     t_args();
     t_names();
     t_answers();

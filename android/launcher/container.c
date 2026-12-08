@@ -323,12 +323,12 @@ static int gid_private(const DroidCfg *c) {
     return !over && droid_gid_private(c->gid, c->uid, c->user, members, users, n);
 }
 
-static int shared_idmap_ns(const DroidCfg *c) {
+static int shared_idmap_ns(const DroidCfg *c, unsigned long media_uid) {
     char ul[64], gl[64], p[64];
     int map_gid = gid_private(c);
     if (!map_gid) logf_("~/Android: the person's primary group is shared with others; only the uid is mapped");
-    if (droid_shared_map_line(ul, sizeof ul, c->uid, c->base) < 0 ||
-        (map_gid && droid_shared_map_line(gl, sizeof gl, c->gid, c->base) < 0))
+    if (droid_shared_map_line(ul, sizeof ul, c->uid, c->base, media_uid) < 0 ||
+        (map_gid && droid_shared_map_line(gl, sizeof gl, c->gid, c->base, DROID_AID_MEDIA_RW) < 0))
         return -1;
     int pp[2];
     if (pipe2(pp, O_CLOEXEC)) return -1;
@@ -357,8 +357,8 @@ static int shared_idmap_ns(const DroidCfg *c) {
 
 /* The shared folder (docs/ANDROID.md §7, X6): the person's own ~/Android, opened as the person (person_fd: one
  * component from the home, O_PATH | O_NOFOLLOW, owner and mode checked), cloned alone (no submounts, nothing else of
- * the home), private, idmapped to media_rw, nosuid, nodev, noexec. A detached mount, -2 when the person has none to
- * give, -1 on failure (Android then starts without it). */
+ * the home), private, idmapped (the uid to MediaProvider's, the gid to media_rw), nosuid, nodev, noexec. A detached
+ * mount, -2 when the person has none to give, -1 on failure (Android then starts without it). */
 static const char *shared_off;             /* H: why the shared folder is off (droid_shared_reason_ok) */
 static int shared_tree(const DroidCfg *c) {
     int code = 0;
@@ -370,11 +370,20 @@ static int shared_tree(const DroidCfg *c) {
         return -2;
     }
     shared_off = "mapfail";
+    /* MediaProvider's uid from this /data's packages.list (the host directory attached as Android's /data); a
+     * first boot has none yet: no bind this time, the next start has it */
+    unsigned long media_uid = 0;
+    if (droid_media_uid(c->data, &media_uid)) {
+        close(dfd);
+        logf_("~/Android: not shared this time: no usable %s line in Android's /data/system/packages.list (a first "
+              "boot has none yet; the next start shares it)", DROID_MEDIA_PKG);
+        return -1;
+    }
     int m = (int)open_tree(dfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     close(dfd);
     if (m < 0) { logf_("open_tree ~/Android: %s", strerror(errno)); return -1; }
     if ((m = private_tree(m, "~/Android")) < 0) return -1;
-    int ns = shared_idmap_ns(c);
+    int ns = shared_idmap_ns(c, media_uid);
     if (ns < 0) { logf_("~/Android: no idmap namespace"); close(m); return -1; }
     struct mount_attr a = { .attr_set = droid_shared_attr(), .userns_fd = (unsigned)ns };
     int r = mount_setattr(m, "", AT_EMPTY_PATH, &a, sizeof a);
@@ -602,7 +611,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         return -1;
     if (shared >= 0 && !attach_shared(c, shared)) {
         shared_off = NULL;
-        logf_("~/Android shared as /sdcard/LordOS (idmapped to media_rw)");
+        logf_("~/Android shared as /sdcard/LordOS (idmapped to MediaProvider's uid and media_rw)");
     }
     write_shared(shf, shared_off);
     return 0;

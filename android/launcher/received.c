@@ -338,3 +338,28 @@ int droid_received_run(const DroidCfg *c) {
     closedir(d);
     return swept_bad ? -3 : moved;
 }
+
+int droid_media_uid(const char *data, unsigned long *uid) {
+    int d = data && data[0] == '/' ? open(data, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int s = d >= 0 ? openat(d, "system", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    int f = s >= 0 ? openat(s, "packages.list", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1;
+    if (d >= 0) close(d);
+    if (s >= 0) close(s);
+    struct stat st;
+    if (f < 0 || fstat(f, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (unsigned long long)st.st_size > DROID_PKGLIST_MAX) {
+        if (f >= 0) close(f);
+        return -1;
+    }
+    size_t n = (size_t)st.st_size, got = 0;
+    char *buf = malloc(n);
+    while (buf && got < n) {
+        ssize_t r = read(f, buf + got, n - got);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    close(f);
+    int rc = buf && got == n ? droid_pkglist_uid(buf, n, DROID_MEDIA_PKG, uid) : -1;
+    free(buf);
+    return rc;
+}
