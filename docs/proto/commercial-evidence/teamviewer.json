@@ -1,0 +1,49 @@
+{
+ "size": 255269062,
+ "sha256": "5c4efa94b7acea18f69fa6e52856d122ea34caf4f47a0ad5ec0092dbbce4fdb5",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+     "subject": "CN=TeamViewer GmbH,OU=TeamViewer GmbH,O=TeamViewer GmbH,L=Goeppingen,ST=Baden Wuerttemberg,C=DE",
+     "key": "RSA-2048",
+     "notBefore": "2010-10-21"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 1584335,
+  "versionName": "15.84.335",
+  "package": "com.teamviewer.teamviewer.market.mobile",
+  "minSdk": 26,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+  "lineage": []
+ }
+}

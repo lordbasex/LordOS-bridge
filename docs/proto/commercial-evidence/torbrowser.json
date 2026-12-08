@@ -1,0 +1,66 @@
+{
+ "size": 116058386,
+ "sha256": "392b0fe0a761ccec934e3a3e7311b0da7afad5f1375cb2b32e258d790c603a62",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8",
+     "subject": "C=US,ST=WA,L=Seattle,O=The Tor Project,CN=Tor Browser",
+     "key": "RSA-4096",
+     "notBefore": "2019-05-18"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8",
+     "subject": "C=US,ST=WA,L=Seattle,O=The Tor Project,CN=Tor Browser",
+     "key": "RSA-4096",
+     "notBefore": "2019-05-18"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 2016197966,
+  "versionName": "16.0.3 (153.8.0esr)",
+  "package": "org.torproject.torbrowser",
+  "minSdk": 26,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8",
+  "lineage": []
+ }
+}

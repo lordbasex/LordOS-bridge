@@ -1,0 +1,72 @@
+{
+ "size": 175441570,
+ "sha256": "77549e16b23eb6b4dff2aa9f37d02c452c2bccbed8344ab92852a0ed83c9e9d9",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+     "subject": "CN=Proton Technologies AG,OU=Proton Technologies AG,O=Proton Technologies AG,L=Geneva,ST=Geneva,C=CH",
+     "key": "RSA-2048",
+     "notBefore": "2015-03-18"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+     "subject": "CN=Proton Technologies AG,OU=Proton Technologies AG,O=Proton Technologies AG,L=Geneva,ST=Geneva,C=CH",
+     "key": "RSA-2048",
+     "notBefore": "2015-03-18"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi",
+  "armeabi-v7a",
+  "mips",
+  "mips64",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 19338,
+  "versionName": "7.12.4",
+  "package": "ch.protonmail.android",
+  "minSdk": 29,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+  "lineage": []
+ }
+}
