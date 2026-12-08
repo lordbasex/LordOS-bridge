@@ -5,6 +5,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/sysmacros.h>
 #include <sys/stat.h>
@@ -236,6 +237,30 @@ int main(void) {
         CHECK(!droid_path_beneath("/x", "/"));
         CHECK(!droid_path_beneath("/x/", "/x/"));
         CHECK(!droid_path_beneath("/x", NULL) && !droid_path_beneath(NULL, "/x"));
+    }
+    {   /* the shared folder's idmapped bind: only the person's ids, to base + media_rw; never root */
+        char l[64];
+        uid_t base = droid_map_base(1000);
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, base) > 0 && !strcmp(l, "1000 1073742847 1\n"));
+        CHECK(droid_shared_map_line(l, sizeof l, 100, droid_map_base(1001)) > 0 &&
+              !strcmp(l, "100 1074791423 1\n"));                       /* a shared primary group: still one id */
+        CHECK(droid_shared_map_line(l, sizeof l, 0, base) < 0);
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, (uid_t)-1) < 0);
+        CHECK(droid_shared_map_line(l, 8, 1000, base) < 0);
+        CHECK(droid_shared_map_line(NULL, 8, 1000, base) < 0);
+        unsigned long long a = droid_shared_attr();
+        CHECK((a & MOUNT_ATTR_IDMAP) && (a & MOUNT_ATTR_NOSUID) && (a & MOUNT_ATTR_NODEV) && (a & MOUNT_ATTR_NOEXEC));
+        CHECK(!(a & MOUNT_ATTR_RDONLY));                                    /* Android may write there */
+        CHECK(droid_shared_dir_ok(S_IFDIR | 0700, 1000, 1000));
+        CHECK(droid_shared_dir_ok(S_IFDIR | 0755, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0700, 1001, 1000));            /* someone else's */
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0700, 0, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0770, 1000, 1000));            /* group may write */
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0707, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFDIR | 0500, 1000, 1000));            /* the person can't write */
+        CHECK(!droid_shared_dir_ok(S_IFLNK | 0777, 1000, 1000));
+        CHECK(!droid_shared_dir_ok(S_IFREG | 0700, 1000, 1000));
+        CHECK(!strcmp(DROID_SHARED_IN, "media/0/LordOS"));
     }
     if (fails) return 1;
     puts("droid-test: ok");

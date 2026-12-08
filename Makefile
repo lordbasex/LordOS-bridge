@@ -62,7 +62,7 @@ build/droidhal-test: tests/droidhal_test.c android/hal/droidhal.c
 build/droid-test: tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/droid.h
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c
-SHARE := android/launcher/share.c android/launcher/received.c
+SHARE := android/launcher/share.c android/launcher/received.c android/launcher/plan.c
 build/share-test: tests/share_test.c $(SHARE) android/launcher/share.h android/launcher/droid.h
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/share_test.c $(SHARE)

@@ -27,6 +27,7 @@
 #include <grp.h>
 #include <linux/loop.h>
 #include <poll.h>
+#include <pwd.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -116,6 +117,9 @@ static long cgroup_read(const char *sub, const char *file) {
     close(fd);
     return r > 0 ? atol(v) : -1;
 }
+
+static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg);
+static int open_shared_as_person(const DroidCfg *c, const char *unused);
 
 /* ---- H: the mounts ---- */
 static int loop_mount(const char *img, int userns) {
@@ -297,6 +301,90 @@ static int test_display_tree(const DroidCfg *c) {
     return private_tree(m, c->test_display);
 }
 
+/* The helper user namespace of the shared folder's idmap: only the person's uid and gid, each to base + media_rw
+ * (droid_shared_map_line). A child unshares it and waits; its ns fd is kept, the child killed. fd or -1. */
+static int shared_idmap_ns(const DroidCfg *c) {
+    char ul[64], gl[64], p[64];
+    if (droid_shared_map_line(ul, sizeof ul, c->uid, c->base) < 0 || droid_shared_map_line(gl, sizeof gl, c->gid, c->base) < 0)
+        return -1;
+    int pp[2];
+    if (pipe2(pp, O_CLOEXEC)) return -1;
+    pid_t k = fork();
+    if (k == 0) {
+        close(pp[0]);
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (unshare(CLONE_NEWUSER) || write(pp[1], "u", 1) != 1) _exit(1);
+        for (;;) pause();
+    }
+    close(pp[1]);
+    char b;
+    int ns = -1;
+    if (k > 0 && read(pp[0], &b, 1) == 1) {
+        snprintf(p, sizeof p, "/proc/%d/uid_map", (int)k);
+        int ok = !write_file(p, ul);
+        snprintf(p, sizeof p, "/proc/%d/gid_map", (int)k);
+        ok = ok && !write_file(p, gl);
+        snprintf(p, sizeof p, "/proc/%d/ns/user", (int)k);
+        if (ok) ns = open(p, O_RDONLY | O_CLOEXEC);
+    }
+    close(pp[0]);
+    if (k > 0) { kill(k, SIGKILL); waitpid(k, NULL, 0); }
+    return ns;
+}
+
+/* The shared folder (docs/ANDROID.md §7, X6): the person's own ~/Android, opened as the person (person_fd: one
+ * component from the home, O_PATH | O_NOFOLLOW, owner and mode checked), cloned alone (no submounts, nothing else of
+ * the home), private, idmapped to media_rw, nosuid, nodev, noexec. A detached mount, -2 when the person has none to
+ * give, -1 on failure (Android then starts without it). */
+static int shared_tree(const DroidCfg *c) {
+    int dfd = person_fd(c, open_shared_as_person, NULL);
+    if (dfd < 0) { logf_("~/Android: not the person's own folder (or a link); Android starts without it"); return -2; }
+    int m = (int)open_tree(dfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+    close(dfd);
+    if (m < 0) { logf_("open_tree ~/Android: %s", strerror(errno)); return -1; }
+    if ((m = private_tree(m, "~/Android")) < 0) return -1;
+    int ns = shared_idmap_ns(c);
+    if (ns < 0) { logf_("~/Android: no idmap namespace"); close(m); return -1; }
+    struct mount_attr a = { .attr_set = droid_shared_attr(), .userns_fd = (unsigned)ns };
+    int r = mount_setattr(m, "", AT_EMPTY_PATH, &a, sizeof a);
+    int e = errno;
+    close(ns);
+    if (r) {
+        logf_("~/Android: idmapped mount refused (%s): the home's filesystem or the kernel can't idmap it", strerror(e));
+        close(m);
+        return -1;
+    }
+    return m;
+}
+
+/* Attaches the shared folder at <root>/data/media/0/LordOS, after /data is attached. Every step is opened from the
+ * attached /data with O_NOFOLLOW (Android's /data is the container's: a link there is never followed); folders that
+ * are missing are made for media_rw, 0770, as vold and init make them. */
+static int attach_shared(const DroidCfg *c, int m) {
+    char p[400];
+    snprintf(p, sizeof p, "%s/data", c->root);
+    int d = open(p, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    static const char *const steps[] = { "media", "0", "LordOS" };
+    uid_t mrw = c->base + DROID_AID_MEDIA_RW;
+    for (size_t i = 0; d >= 0 && i < sizeof steps / sizeof *steps; i++) {
+        int made = mkdirat(d, steps[i], 0770) == 0;
+        if (made && (fchownat(d, steps[i], mrw, mrw, AT_SYMLINK_NOFOLLOW) || fchmodat(d, steps[i], 0770, 0))) {
+            close(d);
+            d = -1;
+            break;
+        }
+        int n = openat(d, steps[i], O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(d);
+        d = n;
+    }
+    if (d < 0) { logf_("/data/" DROID_SHARED_IN ": not a folder; Android starts without ~/Android"); close(m); return -1; }
+    int r = move_mount(m, "", d, "", MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH);
+    if (r) logf_("attach ~/Android: %s", strerror(errno));
+    close(d);
+    close(m);
+    return r ? -1 : 0;
+}
+
 /* A copy of one of the image's init files, edited line by line, bound over the original. The image is data:
  * size-capped read, no links followed, only whole lines dropped or replaced. */
 typedef const char *(*LineEdit)(const char *line, size_t len);
@@ -442,6 +530,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     snprintf(p, sizeof p, "%s/pulse/native", c->run);
     int snd = access(p, F_OK) == 0 ? bind_tree(p) : -2;
     if (data < 0 || prop < 0 || wl == -1 || snd == -1) return -1;
+    int shared = shared_tree(c);              /* optional: Android starts without it */
 
     snprintf(p, sizeof p, "%s/ueventd.rc", c->run);
     int uev = bind_tree(p);
@@ -465,6 +554,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")) ||
         (snd >= 0 && attach(snd, c->root, DROID_PULSE_DIR "/native")))
         return -1;
+    if (shared >= 0 && !attach_shared(c, shared)) logf_("~/Android shared as /sdcard/LordOS (idmapped to media_rw)");
     return 0;
 }
 
@@ -633,16 +723,27 @@ static int start_wayland(const DroidCfg *c, int *close_wr) {
 /* The person's pulse socket, opened as the person (O_PATH, last component not followed) and checked to be a socket
  * the person owns, handed back over a socketpair: root never resolves a path in the person's runtime directory, which
  * the person controls (a swapped symlink would otherwise have root bind any file). -1 on failure. */
-static int person_socket(const DroidCfg *c, const char *path) {
+static int open_socket_as_person(const DroidCfg *c, const char *path) {
+    int fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != c->uid)) { close(fd); fd = -1; }
+    return fd;
+}
+static int open_shared_as_person(const DroidCfg *c, const char *unused) {
+    (void)unused;
+    struct passwd *pw = getpwuid(c->uid);
+    return pw ? droid_shared_dir_open(pw->pw_dir, c->uid) : -1;
+}
+/* An fd opened by open_fn in a child that dropped to the person (groups, gid, uid), handed back over a socketpair. */
+static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg) {
     int sp[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp)) return -1;
     pid_t k = fork();
     if (k == 0) {
         close(sp[0]);
         if (setgroups(0, NULL) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid)) _exit(1);
-        int fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-        struct stat st;
-        if (fd < 0 || fstat(fd, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != c->uid) _exit(2);
+        int fd = open_fn(c, arg);
+        if (fd < 0) _exit(2);
         char b = 's';
         union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
         struct iovec io = { &b, 1 };
@@ -670,6 +771,10 @@ static int person_socket(const DroidCfg *c, const char *path) {
     }
     close(sp[0]);
     if (fd >= 0 && (!WIFEXITED(st) || WEXITSTATUS(st))) { close(fd); fd = -1; }
+    return fd;
+}
+static int person_socket(const DroidCfg *c, const char *path) {
+    int fd = person_fd(c, open_socket_as_person, path);
     if (fd < 0) logf_("sound: %s is not the person's own socket", path);
     return fd;
 }

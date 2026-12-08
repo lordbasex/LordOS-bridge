@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
@@ -243,4 +244,18 @@ int droid_path_beneath(const char *path, const char *dir) {
     for (const char *s = path; (s = strstr(s, "/..")); s += 3)       /* a mount point never holds "..": be strict */
         if (s[3] == 0 || s[3] == '/') return 0;
     return 1;
+}
+
+int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base) {
+    if (!buf || base == (uid_t)-1 || host_id == 0 || host_id > 0xFFFFFFFEul) return -1;   /* never root */
+    int l = snprintf(buf, n, "%lu %lu 1\n", host_id, (unsigned long)base + DROID_AID_MEDIA_RW);
+    return l < 0 || (size_t)l >= n ? -1 : l;
+}
+
+unsigned long long droid_shared_attr(void) {
+    return MOUNT_ATTR_IDMAP | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC;
+}
+
+int droid_shared_dir_ok(unsigned mode, uid_t owner, uid_t person) {
+    return S_ISDIR(mode) && owner == person && (mode & 0700) == 0700 && !(mode & 0022);
 }

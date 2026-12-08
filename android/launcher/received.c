@@ -184,6 +184,20 @@ int share_received_dir(const char *home, uid_t uid) {
     return fd;
 }
 
+int droid_shared_dir_open(const char *home, uid_t person) {
+    int h = home && home[0] == '/' ? open(home, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+    if (h < 0) return -1;
+    if (mkdirat(h, DROID_SHARED_NAME, 0700) && errno != EEXIST) { close(h); return -1; }
+    int fd = openat(h, DROID_SHARED_NAME, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(h);
+    struct stat st;
+    if (fd >= 0 && (fstat(fd, &st) || !droid_shared_dir_ok(st.st_mode, st.st_uid, person))) {
+        close(fd);
+        fd = -1;
+    }
+    return fd;
+}
+
 static int drop_to(uid_t uid, gid_t gid) {
     if (setgroups(1, &gid) || setresgid(gid, gid, gid) || setresuid(uid, uid, uid)) return -1;
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return -1;

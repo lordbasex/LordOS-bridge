@@ -60,6 +60,7 @@ extern const char *const droid_input_fifo[DROID_INPUT_FIFOS];
 int droid_dev_input(int devdir, uid_t owner, gid_t group);
 #define DROID_AID_SYSTEM  1000u
 #define DROID_AID_AUDIO   1005u
+#define DROID_AID_MEDIA_RW 1023u
 #define DROID_PULSE_DIR   "/run/pulse"        /* inside the container: the sound proxy's socket is native in it */
 
 /* Render nodes (docs/ANDROID.md §9.3). Only DRM render nodes, never a primary node (card*, KMS/modesetting) or
@@ -88,6 +89,23 @@ int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char 
 int droid_mountinfo_propagates(const char *line);
 int droid_mountinfo_point(const char *line, char *out, size_t n);
 int droid_path_beneath(const char *path, const char *dir);
+
+/* The shared folder (docs/ANDROID.md §7, X6): the person's ~/Android bound onto Android's /data/media/0/LordOS (the
+ * lower path MediaProvider's FUSE serves as /sdcard/LordOS). An idmapped bind: only the person's uid and gid are
+ * mapped, to Android's media_rw (1023); every other owner shows as the overflow id. nosuid, nodev, noexec, private.
+ *   droid_shared_map_line: the helper user namespace's uid_map / gid_map line, "<host id> <base + 1023> 1\n";
+ *     on an idmapped mount the on-disk id is read as the namespace id and shown as the host id beside it
+ *   droid_shared_attr: the mount_setattr attributes
+ *   droid_shared_dir_ok: the opened ~/Android may be bound: a folder (not a link: opened O_NOFOLLOW), owned by the
+ *     person, nobody else may write it (no g+w, o+w), the person may (u+rwx) */
+#define DROID_SHARED_NAME  "Android"
+#define DROID_SHARED_IN    "media/0/LordOS"      /* under Android's /data */
+int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base);
+unsigned long long droid_shared_attr(void);
+int droid_shared_dir_ok(unsigned mode, uid_t owner, uid_t person);
+/* received.c, run as the person: <home>/Android, made 0700 when missing, opened O_PATH | O_DIRECTORY | O_NOFOLLOW (a
+ * link is refused) and checked with droid_shared_dir_ok. The fd, or -1. */
+int droid_shared_dir_open(const char *home, uid_t person);
 
 /* seccomp.c */
 int droid_seccomp_install(void);

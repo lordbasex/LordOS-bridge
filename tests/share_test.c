@@ -2,6 +2,7 @@
  * `share` / `share-targets`, LordOSShare's answers, the outbox index, the name cleaner (with a random loop) and the
  * move into a Received folder on temporary folders (links, FIFOs, limits, clashes, never overwriting). */
 #include "../android/launcher/share.h"
+#include "../android/launcher/droid.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -333,7 +334,44 @@ static void t_move(void) {
     if (system(cmd)) CHECK(!"cleanup");
 }
 
+/* ~/Android for the idmapped bind, opened as the person: made 0700 when missing, never a link, only the person's */
+static void t_shared_dir(void) {
+    char root[512];
+    const char *tmpdir = getenv("TMPDIR");
+    snprintf(root, sizeof root, "%s/shared-test-XXXXXX", tmpdir && tmpdir[0] == '/' ? tmpdir : "/tmp");
+    if (!mkdtemp(root)) { CHECK(!"mkdtemp"); return; }
+    char home[600], other[600];
+    snprintf(home, sizeof home, "%s/home", root);
+    snprintf(other, sizeof other, "%s/elsewhere", root);
+    CHECK(!mkdir(home, 0700) && !mkdir(other, 0700));
+    int fd = droid_shared_dir_open(home, getuid());     /* missing: made 0700 */
+    struct stat st;
+    CHECK(fd >= 0 && !fstat(fd, &st) && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700);
+    if (fd >= 0) close(fd);
+    CHECK(droid_shared_dir_open(home, getuid() + 1) < 0);   /* not that person's */
+    char p[700];
+    snprintf(p, sizeof p, "%s/Android", home);
+    CHECK(!chmod(p, 0770));
+    CHECK(droid_shared_dir_open(home, getuid()) < 0);       /* group-writable */
+    CHECK(!chmod(p, 0755));
+    fd = droid_shared_dir_open(home, getuid());
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+    CHECK(!rmdir(p) && !symlink(other, p));
+    CHECK(droid_shared_dir_open(home, getuid()) < 0);       /* a link: refused, never followed */
+    CHECK(!unlink(p));
+    int f = open(p, O_WRONLY | O_CREAT, 0600);
+    if (f >= 0) close(f);
+    CHECK(droid_shared_dir_open(home, getuid()) < 0);       /* a file */
+    CHECK(droid_shared_dir_open("relative", getuid()) < 0);
+    CHECK(droid_shared_dir_open(NULL, getuid()) < 0);
+    char cmd[700];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
+    if (system(cmd)) CHECK(!"cleanup");
+}
+
 int main(void) {
+    t_shared_dir();
     t_args();
     t_names();
     t_answers();
