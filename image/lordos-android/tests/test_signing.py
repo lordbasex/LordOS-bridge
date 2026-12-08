@@ -558,7 +558,7 @@ class ImageMeta(unittest.TestCase):
             zz.writestr("META/filesystem_config.txt", fsc if fsc is not None else self.FSC)
             if root_fsc is not None:
                 zz.writestr("META/root_filesystem_config.txt", root_fsc)
-        return subprocess.run([sys.executable, "-I", CHECKMETA, "check", so, se, z, "SYSTEM"],
+        return subprocess.run([sys.executable, "-I", CHECKMETA, "check", cmds, so, se, z, "SYSTEM"],
                               capture_output=True, text=True)
 
     def test_matching_image_passes(self):
@@ -598,6 +598,75 @@ class ImageMeta(unittest.TestCase):
         p = self.run_case(fsc=self.FSC.replace("system/etc/a 0 0 644 capabilities=0x0\n", ""))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no fs_config line: system/etc/a", p.stderr)
+
+
+class ImageMetaParser(unittest.TestCase):
+    """check_image_meta.py on hand-made debugfs output: nothing in it is trusted as free-form text."""
+
+    CMDS = "ls -p /\nls -p /system\nea_get -x /system/t security.capability\n"
+    FSC = "system/ 0 0 755 capabilities=0x0\nsystem/t 0 0 755 capabilities=0x1000\n"
+    ROOT = "/2/040755/0/0/.//\n/2/040755/0/0/..//\n/12/040755/0/0/system//\n"
+    SYS = "/12/040755/0/0/.//\n/2/040755/0/0/..//\n/13/100755/0/0/t/1/\n"
+    CAP = "security.capability (20) = 01 00 00 02 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def out(self, root=ROOT, sys_=SYS, cap=CAP, extra=""):
+        return (f"debugfs: ls -p /\n{root}\ndebugfs: ls -p /system\n{sys_}\n"
+                f"debugfs: ea_get -x /system/t security.capability\n{cap}\n{extra}")
+
+    def run_check(self, stdout, cmds=CMDS):
+        files = {}
+        for n, data in (("cmds", cmds), ("so", stdout), ("se", "debugfs 1.47.2 (1-Jan-2025)\n")):
+            files[n] = os.path.join(self.d, n)
+            with open(files[n], "w") as f:
+                f.write(data)
+        z = os.path.join(self.d, "z.zip")
+        with zipfile.ZipFile(z, "w") as zz:
+            zz.writestr("META/filesystem_config.txt", self.FSC)
+            zz.writestr("META/root_filesystem_config.txt", "")
+        return subprocess.run([sys.executable, "-I", CHECKMETA, "check", files["cmds"], files["so"], files["se"],
+                               z, "SYSTEM"], capture_output=True, text=True)
+
+    def refused(self, stdout, text, cmds=CMDS):
+        p = self.run_check(stdout, cmds)
+        self.assertNotEqual(p.returncode, 0, stdout)
+        self.assertIn(text, p.stderr)
+
+    def test_good_output_passes(self):
+        p = self.run_check(self.out())
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_duplicate_name_refused(self):
+        self.refused(self.out(sys_=self.SYS + "/14/100644/0/0/t/1/\n"), "the same name twice: system/t")
+
+    def test_second_capability_result_refused(self):
+        self.refused(self.out(cap=self.CAP + "\n" + self.CAP), "a second capability result for system/t")
+
+    def test_capability_must_be_plain_revision_2(self):
+        v3 = "security.capability (24) = 01 00 00 03 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "
+        self.refused(self.out(cap=v3), "24 bytes")
+        self.refused(self.out(cap=self.CAP.replace("01 00 00 02", "01 00 00 01")), "not revision 2")
+        self.refused(self.out(cap=self.CAP.replace("01 00 00 02", "00 00 00 02")), "effective flag")
+        inh = "security.capability (20) = 01 00 00 02 00 10 00 00 01 00 00 00 00 00 00 00 00 00 00 00 "
+        self.refused(self.out(cap=inh), "inheritable capabilities set")
+
+    def test_unsafe_name_and_fake_empty_slot_refused(self):
+        self.refused(self.out(sys_=self.SYS + "/14/100644/0/0/a b/1/\n"), "name not allowed")
+        self.refused(self.out(sys_=self.SYS + "/14/100644/0/0/a$b/1/\n"), "name not allowed")
+        self.refused(self.out(sys_=self.SYS + "/0/100644/0/0/hidden/1/\n"), "unexpected listing line")
+
+    def test_command_echoes_must_match_the_commands_file(self):
+        self.refused(self.out(extra="debugfs: ls -p /system\n" + self.SYS), "directory listed twice")
+        self.refused(self.out(), "not the 4 given", cmds=self.CMDS + "ls -p /x\n")
+        swapped = (f"debugfs: ls -p /system\n{self.SYS}\ndebugfs: ls -p /\n{self.ROOT}\n"
+                   f"debugfs: ea_get -x /system/t security.capability\n{self.CAP}\n")
+        self.refused(swapped, "not in order")
+        self.refused("stray\n" + self.out(), "output before the first command")
 
 
 def read(path):

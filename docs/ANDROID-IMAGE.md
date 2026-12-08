@@ -375,7 +375,7 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
       `META/*filesystem_config.txt` lines are dropped. Only the signed APEXes are unpacked, in the next step.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (73 cases, among them: a malicious `misc_info`, a
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (79 cases, among them: a malicious `misc_info`, a
     planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
     step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
     dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
@@ -386,7 +386,9 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     entry beneath an added or original symlink, fifo/device/socket entries, the image-tree check, link versus file
     in the zip comparison, the system-as-root root against `ROOT/` (match, extra root entry, changed root file, no
     `ROOT/`, `ROOT/` holding `system/` entries); and on a real ext4 image, owner, setuid, capability and
-    missing-line differences, root entries against the root `fs_config`, and a missing root `fs_config`).
+    missing-line differences, root entries against the root `fs_config`, and a missing root `fs_config`; and on
+    hand-made debugfs output: a duplicate name, a second capability result, v3, wrong-magic, effective-flag and
+    inheritable capabilities, unsafe names, a fake empty slot, and extra, missing or reordered commands).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
     `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
@@ -441,6 +443,10 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     separately. A sandboxed debugfs lists every directory and reads every file's `security.capability`, and each
     entry's uid, gid, permission bits (setuid included) and capability mask must equal its line in the checked
     zip's `fs_config`. An entry without a line fails, and so does a directory or file debugfs did not report on.
+    debugfs's output is not trusted as free-form text. Its command echoes must be exactly the generated command
+    list, in order. Every listed name must be a plain name, appearing once, with one capability result per file.
+    An unused slot is skipped only with inode 0 and an empty name. A capability xattr must be exactly 20 bytes
+    of revision 2, with the effective flag set exactly when the mask is non-zero and no inheritable bits.
     Then `check_flattened.py tree` checks the extracted image itself: **any `.apex` or `.capex` left without its
     payload tree fails the release.** A `system.img` with no flattened APEX at all fails too.
   - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is

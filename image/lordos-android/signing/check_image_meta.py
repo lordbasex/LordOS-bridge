@@ -2,7 +2,7 @@
 """Check an image's owners, modes and capabilities against the checked fs_config (sign.sh, ANDROID-IMAGE §6).
 
     check_image_meta.py cmds <extracted image dir> <commands file>
-    check_image_meta.py check <debugfs stdout> <debugfs stderr> <checked target-files.zip> <PARTITION>
+    check_image_meta.py check <commands file> <debugfs stdout> <debugfs stderr> <checked target-files.zip> <PARTITION>
                                                                               (run with python3 -I)
 
 compare_image_tree.py compares bytes and link targets; `debugfs rdump` as a normal user keeps neither owners
@@ -14,7 +14,11 @@ was built from:
 - the permission bits (setuid/setgid/sticky included) must be equal, except for symlinks;
 - the capability mask must be equal (no xattr means 0).
 
-Fails closed:
+Fails closed (debugfs output is not trusted as free-form text):
+- command echoes that are not exactly the commands file, in order;
+- a name that is not a plain name, the same path twice, a second capability result for a file;
+- a capability xattr that is not exactly 20 bytes of revision 2, with the effective flag set exactly when the
+  mask is non-zero and no inheritable bits;
 - an entry without an fs_config line;
 - a directory in a listing that was not itself listed;
 - a regular file whose capability was not read;
@@ -62,52 +66,97 @@ def cmds(root, out):
     print(f"check_image_meta: {len(lines)} debugfs commands")
 
 
-def parse(stdout):
-    listed, entries, caps, cur = set(), {}, {}, None
+VFS_CAP_REVISION_2 = 0x02000000
+VFS_CAP_FLAGS_EFFECTIVE = 0x000001
+EMPTY_SLOT = re.compile(r"^/0/[0-7]+/\d+/\d+//\d*/$")   # an unused directory slot: inode 0 and no name
+
+
+class Refused(Exception):
+    pass
+
+
+def parse_cap(path, hexdump):
+    """The permitted mask of a security.capability xattr, which must be a plain v2 one."""
+    raw = bytes.fromhex(hexdump.replace(" ", ""))
+    if len(raw) != 20:
+        raise Refused(f"capability xattr of {len(raw)} bytes (only 20, revision 2): {path}")
+    magic, p_lo, i_lo, p_hi, i_hi = struct.unpack("<IIIII", raw)
+    if magic & ~VFS_CAP_FLAGS_EFFECTIVE != VFS_CAP_REVISION_2:
+        raise Refused(f"capability xattr not revision 2 ({magic:#x}): {path}")
+    mask = p_lo | (p_hi << 32)
+    if bool(magic & VFS_CAP_FLAGS_EFFECTIVE) != bool(mask):
+        raise Refused(f"capability effective flag does not match the mask: {path}")
+    if i_lo or i_hi:
+        raise Refused(f"inheritable capabilities set: {path}")
+    return mask
+
+
+def parse(cmdfile, stdout):
+    """debugfs's stdout for the commands in cmdfile, in exactly that order; anything unexpected is refused."""
+    with open(cmdfile) as f:
+        want = [l.rstrip("\n") for l in f if l.strip()]
+    seen, listed, entries, caps, cur = [], set(), {}, {}, None
     with open(stdout, errors="surrogateescape") as f:
         for line in f:
             line = line.rstrip("\n")
-            m = CMD.match(line)
-            if m:
+            if line.startswith("debugfs: "):
+                cmd = line[len("debugfs: "):]
+                m = CMD.match(line)
+                if not m:
+                    raise Refused(f"unexpected command echo {line!r}")
+                seen.append(cmd)
                 cur = (m.group(1), m.group(2).strip("/"))
                 if cur[0] == "ls -p":
+                    if cur[1] in listed:
+                        raise Refused(f"directory listed twice: /{cur[1]}")
                     listed.add(cur[1])
-                else:
-                    caps.setdefault(cur[1], 0)
                 continue
-            if not line.strip() or cur is None:
+            if not line.strip():
                 continue
+            if cur is None:
+                raise Refused(f"output before the first command: {line!r}")
             if cur[0] == "ls -p":
-                if line.startswith("/0/"):
-                    continue                  # an unused directory slot (inode 0), not an entry
+                if EMPTY_SLOT.match(line):
+                    continue
                 e = LS.match(line)
-                if not e:
-                    sys.exit(f"check_image_meta: unexpected listing line {line!r}")
+                if not e or e.group(1) == "0":
+                    raise Refused(f"unexpected listing line {line!r}")
                 name = e.group(5)
                 if name in (".", ".."):
                     continue
+                if not SAFE.match(name):
+                    raise Refused(f"name not allowed in an image: {name!r} in /{cur[1]}")
                 path = f"{cur[1]}/{name}" if cur[1] else name
+                if path in entries:
+                    raise Refused(f"the same name twice: {path}")
                 entries[path] = (int(e.group(2), 8), int(e.group(3)), int(e.group(4)))
             else:
                 c = CAP.match(line.strip())
                 if not c:
-                    sys.exit(f"check_image_meta: unexpected ea_get line {line!r}")
-                raw = bytes.fromhex(c.group(2).replace(" ", ""))
-                if len(raw) < 20:
-                    sys.exit(f"check_image_meta: short capability xattr on {cur[1]}")
-                _, p_lo, _, p_hi, _ = struct.unpack("<IIIII", raw[:20])
-                caps[cur[1]] = p_lo | (p_hi << 32)
+                    raise Refused(f"unexpected ea_get line {line!r}")
+                if cur[1] in caps:
+                    raise Refused(f"a second capability result for {cur[1]}")
+                caps[cur[1]] = parse_cap(cur[1], c.group(2))
+    if seen != want:
+        raise Refused(f"debugfs ran {len(seen)} commands, not the {len(want)} given (or not in order)")
+    # every file whose ea_get ran and printed nothing has no capability xattr
+    for cmd in want:
+        if cmd.startswith("ea_get -x "):
+            caps.setdefault(cmd.split()[2].strip("/"), 0)
     return listed, entries, caps
 
 
-def check(stdout, stderr, zpath, part):
+def check(cmdfile, stdout, stderr, zpath, part):
     bad = []
     with open(stderr, errors="surrogateescape") as f:
         for line in f:
             line = line.strip()
             if line and line != EA_NOT_FOUND and not line.startswith("debugfs 1."):
                 bad.append(f"debugfs: {line}")
-    listed, entries, caps = parse(stdout)
+    try:
+        listed, entries, caps = parse(cmdfile, stdout)
+    except Refused as e:
+        return [str(e)], 0
     meta, prefix = FS_CONFIG[part]
     sar = part == "SYSTEM" and "system" in entries and any(p.startswith("system/") for p in entries)
 
@@ -167,7 +216,7 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == "cmds":
         cmds(sys.argv[2], sys.argv[3])
         return
-    if len(sys.argv) != 6 or sys.argv[1] != "check" or sys.argv[5] not in FS_CONFIG:
+    if len(sys.argv) != 7 or sys.argv[1] != "check" or sys.argv[6] not in FS_CONFIG:
         sys.exit(__doc__)
     bad, n = check(*sys.argv[2:])
     for b in bad[:50]:
