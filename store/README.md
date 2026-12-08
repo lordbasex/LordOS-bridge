@@ -70,8 +70,9 @@ through the open fd 0 with lseek + read: the end of central directory, the centr
 Signing Block (pairs ≤ 64, a v2/v3 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, without v2/v3, the
 v1 PKCS#7 (≤ 1 MiB). The signer: v3 (0xf05368c0), else v2 (0x7109871a), else the one META-INF/*.RSA|DSA|EC; more
 than one signer, a malformed signing block, two AndroidManifest.xml entries, an attribute whose resource id and name
-disagree, or a value twice: refused. Signatures are not verified (Android does at install). Checked on real F-Droid
-APKs (v1-only, v2+v3): the signer equals the index's `signer.sha256`.
+disagree, or a value twice: refused. Signatures are not verified (Android does at install). Checked on 87 real APKs
+from F-Droid and IzzyOnDroid (2026-12-08; v1-only, v2, v2+v3, 37 KB to 114 MB): package, versionCode and signer all
+equal the index's V line (`signer.sha256`).
 
 ### Trust chain
 
