@@ -220,6 +220,7 @@ int droid_received_run(const DroidCfg *c) {
     int moved = 0;
     for (int i = 0; i < nb; i++) {
         ShareBatch b;
+        int kept = 0;
         if (share_out_open(dirfd(d), batches[i], &b) > 0) {
             pid_t p = fork();
             if (p == 0) {
@@ -233,11 +234,17 @@ int droid_received_run(const DroidCfg *c) {
             }
             int st = 0;
             if (p > 0) waitpid(p, &st, 0);
-            if (p < 0 || !WIFEXITED(st) || WEXITSTATUS(st) == 1) fprintf(stderr, "lord-droid: received: could not write to ~/Android/Received\n");
-            else moved++;
+            if (p < 0 || !WIFEXITED(st) || WEXITSTATUS(st) == 1) {
+                /* nothing was written (no ~/Android/Received, a link there, ...): the batch stays for a later try */
+                fprintf(stderr, "lord-droid: received: could not open ~/Android/Received; kept for later\n");
+                kept = 1;
+            } else {
+                moved++;
+            }
         }
         share_batch_close(&b);
-        share_out_remove(dirfd(d), batches[i]);        /* one attempt a batch: a bad one never loops */
+        if (kept) { moved = -2; break; }
+        share_out_remove(dirfd(d), batches[i]);        /* written, partly written or bad: one attempt, never a loop */
     }
     closedir(d);
     return moved;

@@ -976,7 +976,10 @@ int droid_run(DroidCfg *c) {
             break;
         }
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
-        if (w == recv && recv > 0) recv = -1;
+        if (w == recv && recv > 0) {
+            recv = -1;
+            if (WIFEXITED(ws) && WEXITSTATUS(ws) == 3) next_recv = now_s() + 60;   /* Received unusable: back off */
+        }
         if (w == snd && snd > 0) { logf_("sound proxy exited (%d)", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws)); snd = -1; }
         double t = now_s();
         if (launcher < 0 && t >= next_scan && pidns) {
@@ -1003,7 +1006,8 @@ int droid_run(DroidCfg *c) {
             if (recv == 0) {
                 signal(SIGTERM, SIG_DFL);                  /* on_term only sets a flag: the worker must stop on it */
                 signal(SIGINT, SIG_DFL);
-                _exit(droid_received_run(c) < 0 ? 1 : 0);
+                int r = droid_received_run(c);
+                _exit(r == -2 ? 3 : r < 0 ? 1 : 0);
             }
         }
         if (stop_req && !term_at) {

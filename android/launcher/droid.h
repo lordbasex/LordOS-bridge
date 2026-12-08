@@ -117,7 +117,8 @@ int droid_run(DroidCfg *c);         /* the supervisor: builds the container, wai
 int droid_leftover_mounts(const DroidCfg *c, int report);
 
 /* received.c: moves what Android apps shared with "LordOS" (LordOSShareTarget's outbox) into ~/Android/Received/, as
- * the person (share.h). Run by the supervisor in a worker process. Batches moved, or -1. */
+ * the person (share.h). Run by the supervisor in a worker process. Batches moved; -2 when ~/Android/Received could
+ * not be opened (the batch is kept: the supervisor tries again later); -1 on other errors. */
 int droid_received_run(const DroidCfg *c);
 
 #endif
