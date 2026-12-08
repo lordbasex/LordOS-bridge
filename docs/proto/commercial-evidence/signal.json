@@ -1,0 +1,124 @@
+{
+ "size": 116400893,
+ "sha256": "20468c91c2ffa3ed18d84c675d10a999c207f69faecd7ffb06e6b2c1dcf0bc49",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+     "subject": "CN=Whisper Systems,OU=Research and Development,O=Whisper Systems,L=Pittsburgh,ST=PA,C=US",
+     "key": "RSA-1024",
+     "notBefore": "2010-05-25"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3.1": [
+   {
+    "cert": {
+     "sha256": "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8",
+     "subject": "CN=Signal Messenger\\, LLC,2.5.4.5=6703101,2.5.4.15=Private Organization,O=Signal Messenger\\, LLC,1.3.6.1.4.1.311.60.2.1.2=Delaware,1.3.6.1.4.1.311.60.2.1.3=US,L=Mountain View,ST=California,C=US",
+     "key": "RSA-4096",
+     "notBefore": "2023-11-14"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     33,
+     2147483647
+    ],
+    "attrs": [
+     "0x3ba06f8c"
+    ],
+    "lineage": {
+     "version": 1,
+     "nodes": [
+      {
+       "sha256": "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+       "subject": "CN=Whisper Systems,OU=Research and Development,O=Whisper Systems,L=Pittsburgh,ST=PA,C=US",
+       "key": "RSA-1024",
+       "notBefore": "2010-05-25",
+       "flags": 23,
+       "link_sigalg": null,
+       "next_sigalg": "0x103"
+      },
+      {
+       "sha256": "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8",
+       "subject": "CN=Signal Messenger\\, LLC,2.5.4.5=6703101,2.5.4.15=Private Organization,O=Signal Messenger\\, LLC,1.3.6.1.4.1.311.60.2.1.2=Delaware,1.3.6.1.4.1.311.60.2.1.3=US,L=Mountain View,ST=California,C=US",
+       "key": "RSA-4096",
+       "notBefore": "2023-11-14",
+       "flags": 23,
+       "link_sigalg": "0x103",
+       "next_sigalg": "0x0"
+      }
+     ],
+     "links_verified": true
+    }
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+     "subject": "CN=Whisper Systems,OU=Research and Development,O=Whisper Systems,L=Pittsburgh,ST=PA,C=US",
+     "key": "RSA-1024",
+     "notBefore": "2010-05-25"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     32
+    ],
+    "attrs": [
+     "0x559f8b02"
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 178601,
+  "versionName": "8.37.3",
+  "package": "org.thoughtcrime.securesms",
+  "minSdk": 23,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.geo.API_KEY",
+  "com.google.android.gms.auth.api.signin.RevocationBoundService",
+  "com.google.android.gms.auth.api.signin.internal.SignInHubActivity",
+  "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
+  "com.google.android.gms.version",
+  "com.google.android.gms.wallet.api.enabled",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3.1",
+  "sha256": "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8",
+  "lineage": [
+   "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+   "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8"
+  ]
+ }
+}

@@ -1,0 +1,68 @@
+{
+ "size": 128862575,
+ "sha256": "bec773926aa6d328c4d31857ab017626b6299936ade5d9851f833545ab761b25",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+     "subject": "CN=Proton Technologies AG,OU=Proton Technologies AG,O=Proton Technologies AG,L=Geneva,ST=Geneva,C=CH",
+     "key": "RSA-2048",
+     "notBefore": "2015-03-18"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+     "subject": "CN=Proton Technologies AG,OU=Proton Technologies AG,O=Proton Technologies AG,L=Geneva,ST=Geneva,C=CH",
+     "key": "RSA-2048",
+     "notBefore": "2015-03-18"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 361,
+  "versionName": "2.34.2",
+  "package": "me.proton.android.calendar",
+  "minSdk": 23,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.gms.auth.api.signin.RevocationBoundService",
+  "com.google.android.gms.auth.api.signin.internal.SignInHubActivity",
+  "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+  "lineage": []
+ }
+}

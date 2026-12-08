@@ -1,0 +1,42 @@
+{
+ "size": 98735146,
+ "sha256": "1492b07b7982608f3a702c88fa6b963e2a0293291ebd73c0ad6cee564fb0f200",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "6dfbfc62e16587a78aa2d9585ae9bb7f6973c2bf84034b7b90101a401409f5aa",
+     "subject": "CN=Kiwix Developers,OU=Kiwix Development Team,O=Kiwix,L=Bamako,ST=Unknown,C=ML",
+     "key": "RSA-2048",
+     "notBefore": "2013-04-04"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 7231955,
+  "versionName": "4.0.1",
+  "package": "org.kiwix.kiwixmobile.standalone",
+  "minSdk": 25,
+  "targetSdk": 37
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "6dfbfc62e16587a78aa2d9585ae9bb7f6973c2bf84034b7b90101a401409f5aa",
+  "lineage": []
+ }
+}

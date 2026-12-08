@@ -1,0 +1,50 @@
+{
+ "size": 112065871,
+ "sha256": "173a7c44278b2d9ff706c501a450729b3a35631e12fd7702d109cdd8f07f1b4b",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "f540e937419a1fe308e33531359c23ce19dfd84a6601e2ef85c217c823a7087f",
+     "subject": "CN=Wikimedia Foundation,OU=Mobile,O=Wikimedia Foundation,L=San Francisco,ST=California,C=US",
+     "key": "RSA-2048",
+     "notBefore": "2012-01-12"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x504b4453",
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 50622,
+  "versionName": "50622-r-2026-12-02",
+  "package": "org.wikipedia",
+  "minSdk": 24,
+  "targetSdk": 37
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.android.gms.wallet.api.enabled",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "f540e937419a1fe308e33531359c23ce19dfd84a6601e2ef85c217c823a7087f",
+  "lineage": []
+ }
+}

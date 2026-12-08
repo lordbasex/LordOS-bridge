@@ -1,0 +1,62 @@
+{
+ "size": 11754664,
+ "sha256": "149a0c796d9c7eacb0d12d6536c1661be4f81d191fac51767aabb7f503b6ac44",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1",
+     "subject": "C=US,ST=California,L=San Fransisco,O=MZLA Technologies Corporation,OU=Mobile,CN=Android Team",
+     "key": "RSA-2048",
+     "notBefore": "2024-07-24"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1",
+     "subject": "C=US,ST=California,L=San Fransisco,O=MZLA Technologies Corporation,OU=Mobile,CN=Android Team",
+     "key": "RSA-2048",
+     "notBefore": "2024-07-24"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 35,
+  "versionName": "26.0",
+  "package": "net.thunderbird.android",
+  "minSdk": 24,
+  "targetSdk": 36
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1",
+  "lineage": []
+ }
+}

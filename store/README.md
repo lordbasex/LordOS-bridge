@@ -14,6 +14,7 @@ fingerprint). What LordOS needs to use it is in `docs/proto/store-lordos-needs.m
 ```
 fdroid/     the reader: runs only inside lordos-bridge-fdroid (fdhelper.c), except fdline_parse (the trusted check)
   jar.c       entry.jar: strict ZIP, JAR manifest + .SF + PKCS#7, RSA against the pinned certificate's SHA-256
+  apk.c       an APK's identity for --apk: package, versionCode, minSdk, signer certificate SHA-256 (self-contained)
   inflate.c   raw DEFLATE for the jar's entries
   json.c      strict JSON: validate once, then walk in place; duplicate keys refused where read
   fdindex.c   entry.json and index-v2.json → line index in the person's language; fdline_parse
@@ -22,7 +23,8 @@ src/        lordos-bridge-store: repositories, refresh, catalog, search, assets,
 js/         androidstoremodel.js: the Store section's plain logic (becomes LordOS sdk/androidmodel.js)
 tests/      fdroid_test.c (ASan+UBSan), store_cli_test.sh (end to end, offline), androidstoremodel_test.mjs,
             fdroid_fuzz.c (+ fuzz_driver.c), fakebin/waydroid, fixtures/ (recorded; gen/make-fixtures.sh rebuilds
-            the test repository with a throwaway key)
+            the test repository with a throwaway key, gen/make-apks.sh the APKs in fixtures/apks with throwaway
+            certificates and their expected.txt)
 ```
 
 ### Build and run
@@ -50,6 +52,70 @@ Options: `--root DIR`, `--lang` (default from `LANG`), `--arch x86_64|arm64`, `-
 none|general|games`, `--beta`, `--offline DIR` (read `<DIR>/<repo id><path>` instead of the network),
 `--backend stub|waydroid|adb|lord-droid`, `--adb-serial`, `--repo`, `--category`, `--version`, `--offset`, `--limit`.
 Every answer is one JSON object: `{"ok":true,…}` or `{"ok":false,"error":"<code>","detail":"…"}` (exit status 1).
+
+### The `--apk` mode (an APK's identity)
+
+`lordos-bridge-fdroid --apk <the.apk` (LordOS: `lord-fdroid --apk`, mandatory before an install; decided 2026-12-08,
+docs/ANDROID.md §4.2) prints exactly one line
+
+```
+P\t<package>\t<versionCode>\t<signer certificate sha256, 64 lowercase hex>\t<minSdk or -1>\t<lineage>\n
+```
+
+and exits 0; on any refusal nothing on stdout, the reason on stderr, exit 3 (stdin isn't a regular file of 22 bytes
+to 2 GiB), 4 (the sandbox) or 5 (the APK). The trusted side checks the line again (`fdline_parse`, type `P`: exactly
+5 fields) and compares the identities with the index's V line. versionCode is `versionCodeMajor << 32 | versionCode`
+(up to 2^63-1). The helper locks itself in first (no_new_privs + the seccomp allowlist), then reads only what it
+needs through the open fd 0 with lseek + read: the end of central directory, the central directory (≤ 16 MiB), the
+APK Signing Block (pairs ≤ 64, a v2/v3/v3.1 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, when there
+is one, the v1 PKCS#7 (≤ 1 MiB).
+
+**The signer** (field 3) is the certificate Android 16 (SDK 36) verifies: the v3.1 (0x1b93ad61, key rotation for SDK
+33+) signer whose `[minSdk, maxSdk]` contains 36, else the v3 (0xf05368c0) signer whose range contains 36, else v2's
+(0x7109871a), else the one META-INF/*.RSA|DSA|EC. A v3/v3.1 list may hold up to 8 signers (one per SDK range; signed
+and unsigned ranges equal; two covering 36 refused); v2 exactly one. A v2/v3/v3.1 ID twice is refused unless both
+values are the same bytes (WhatsApp 2.26 ships its v3.1 entry twice; Android reads the first).
+
+**The lineage** (field 6): when the chosen v3/v3.1 signer carries a proof-of-rotation (attribute 0x3ba06f8c), the
+SHA-256s of the certificates older than the signer, oldest first, comma-separated, at most 8 — only those from which
+every link up to the signer verified. A link is verified when it is RSA PKCS#1 v1.5 with SHA-256 or SHA-512 (Android
+IDs 0x0103, 0x0104, 0x0421) with an RSA key of 1024 to 8192 bits; a link with another algorithm (DSA, ECDSA,
+RSA-PSS) stays unverified, so it and everything older are left out (WhatsApp's DSA original: empty lineage). Refused:
+a wrong link signature, a link whose signed algorithm isn't its parent's, a certificate twice, over 8 older
+certificates, a lineage version other than 1, two lineage attributes, a last certificate that isn't the signer's.
+Empty when there is no lineage.
+
+**Every signer agrees**: an APK can carry other signers than the one Android 16 verifies (each v3.1 and v3 signer of
+any SDK range, the v2 signer, the v1 signer). Every one of them is read (every v3.1 / v3 / v2 entry present, and the
+v1 signature even beside a signing block, exactly one file) and its certificate must be the chosen signer's (field 3)
+or one of the older certificates in the chosen signer's proof-of-rotation; otherwise the APK is refused (exit 5, "a
+signer certificate (…) that is neither the signer's nor in its lineage"). So an APK can't name one key for Android
+16 and an unrelated one for other SDK ranges or schemes. Only the chosen signer's lineage counts: another signer's
+own lineage, or a key newer than the chosen signer (a v3.1 range starting after 36), doesn't make it acceptable.
+
+For this check only, the proof-of-rotation's older certificates count whether or not their link was verified here
+(field 6 keeps only the verified ones, and only field 6 is matched against the index). Why: Android verifies every
+link, DSA, ECDSA and RSA-PSS included, when it installs the APK (ApkSigningBlockUtils.verifyProofOfRotationStruct)
+and refuses the APK if one fails; and apksig compares the v1/v2 signer with the lineage's certificates by their bytes
+(V3_SIG_PAST_SIGNERS_MISMATCH). An older signer reached through a link not checked here is one Android itself checks
+before installing. A link whose algorithm ID Android doesn't define, or whose algorithm the parent's key can't make
+(RSA, EC, DSA), is refused, as Android refuses it.
+
+**Matching rule for callers**: the index's signer (V line, F-Droid's `signer.sha256`, which for a rotated app may be
+the original or the current certificate) matches when it equals field 3 or one of field 6's certificates. Package and
+versionCode must be equal as before.
+
+More than one v2 signer, a malformed signing block, two AndroidManifest.xml entries, an attribute whose resource id
+and name disagree, or a value twice: refused. The APK's own signatures are not verified (Android does at install);
+only the proof-of-rotation links are (so a signer can still name any certificate as its own; Android 16 refuses that
+at install when it checks the signer's signature). Before every signer was checked: on 87 real APKs from F-Droid and
+IzzyOnDroid (2026-12-08; v1-only, v2, v2+v3, 37 KB to 114 MB): package, versionCode and signer all equal the index's V
+line (`signer.sha256`); and on Signal 8.37.3 and AnyDesk 9.1.0 (v3.1, 2026-12-08): field 3 and field 6 equal
+docs/proto/commercial-tools/apkinfo.py's `sdk36_signer`. WhatsApp 2.26.48.75 too: its v1, v2 and v3 (SDK 24-32) signer
+is its original DSA certificate, in the v3.1 signer's proof-of-rotation but behind a DSA link not verified here, so it
+passes the every-signer check and stays out of field 6 (empty). With every signer checked (2026-12-08): the same P
+lines on Signal, AnyDesk, WhatsApp and 16 F-Droid APKs (all v1+v2+v3 by one key); no v1-only, v2/v3-only, IzzyOnDroid
+or multi-v1-file real APK tried since, only fixtures.
 
 ### Trust chain
 

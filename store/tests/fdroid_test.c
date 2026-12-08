@@ -3,15 +3,18 @@
  * generated test repository and the jars that must be refused, every byte of a good jar flipped and every length of
  * it truncated, JSON edge cases, the index to lines in two languages with hostile fields, the trusted side's line
  * check, and a deterministic mutation run over the index and the jar. Run from the repository root. */
+#include "../fdroid/apk.h"
 #include "../fdroid/crypto.h"
 #include "../fdroid/fdindex.h"
 #include "../fdroid/inflate.h"
 #include "../fdroid/jar.h"
 #include "../fdroid/json.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails = 0, oks = 0;
 #define CHECK(name, cond) do { if (cond) oks++; else { fails++; fprintf(stderr, "FAIL %s (line %d)\n", name, __LINE__); } } while (0)
@@ -323,6 +326,223 @@ static void test_mutations(uint8_t fp[32]) {
     free(jar);
 }
 
+/* ---- the --apk reader (apk.c) on store/tests/fixtures/apks (gen/make-apks.sh) ---- */
+
+static int apk_case(const char *file, const char *expect) {
+    char p[256], why[256], ln[1024];
+    snprintf(p, sizeof p, FX "apks/%s", file);
+    size_t n;
+    uint8_t *b = slurp(p, &n);
+    ApkId id, id2;
+    int r = apk_identity_mem(b, n, &id, why, sizeof why);
+    int ok;
+    if (!strcmp(expect, "refuse") || !strcmp(expect, "refuse-signers")) {
+        ok = r == -1 && why[0];
+        if (!ok) fprintf(stderr, "  %s: accepted, should be refused\n", file);
+        /* refused by the every-signer check, not by something else on the way */
+        if (ok && expect[6] && !strstr(why, "a signer certificate (")) {
+            fprintf(stderr, "  %s: refused for another reason: %s\n", file, why);
+            ok = 0;
+        }
+    } else {
+        char want[1024];
+        snprintf(want, sizeof want, "%s", expect + 3);          /* "ok <pkg> <vc> <sha> <minSdk> <lineage or ->" */
+        size_t wl = strlen(want);
+        if (wl >= 2 && !strcmp(want + wl - 2, " -")) want[wl - 1] = 0;   /* no lineage: an empty last field */
+        for (char *q = want; *q; q++) if (*q == ' ') *q = '\t';
+        int ln_n = r ? -1 : apk_line(&id, ln, sizeof ln);
+        ok = !r && ln_n > 0 && !strncmp(ln, "P\t", 2) && !strncmp(ln + 2, want, strlen(want)) && ln[2 + strlen(want)] == '\n';
+        static FdLine l;
+        if (ok) ok = !fdline_parse(ln, (size_t)ln_n - 1, &l) && l.type == 'P' && l.n == 5;
+        if (!ok) fprintf(stderr, "  %s: %s\n", file, r ? why : ln);
+        /* the same through a file descriptor (lseek + read, as the helper reads it) */
+        int fd = open(p, O_RDONLY | O_CLOEXEC);
+        ok = ok && fd >= 0 && !apk_identity_fd(fd, &id2, why, sizeof why) && !memcmp(&id, &id2, sizeof id);
+        if (fd >= 0) close(fd);
+    }
+    free(b);
+    return ok;
+}
+
+static void test_apk(void) {
+    size_t n;
+    char *ex = (char *)slurp(FX "apks/expected.txt", &n);
+    int cases = 0, goods = 0;
+    for (char *line = strtok(ex, "\n"); line; line = strtok(NULL, "\n")) {
+        char *sp = strchr(line, ' ');
+        if (!sp) continue;
+        *sp = 0;
+        cases++;
+        if (!strncmp(sp + 1, "ok ", 3)) goods++;
+        CHECK(line, apk_case(line, sp + 1));
+    }
+    free(ex);
+    CHECK("apk: every fixture named", cases >= 69 && goods >= 25);
+
+    /* the trusted side's P line */
+    static FdLine l;
+    const char *sig = "8adf385261d9c83ca0182e17135d1e0e6df103d11e102cffd70b25835b73205c";
+    char b[1024];
+    snprintf(b, sizeof b, "P\torg.a.b\t9223372036854775807\t%s\t-1\t", sig);
+    CHECK("P max versionCode", !fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t9223372036854775808\t%s\t21\t", sig);
+    CHECK("P versionCode past 2^63-1", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t-3\t%s\t21\t", sig);
+    CHECK("P negative versionCode", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t-2\t", sig);
+    CHECK("P minSdk -2", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t1000\t", sig);
+    CHECK("P minSdk 1000", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t03\t%s\t21\t", sig);
+    CHECK("P leading zero", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t3\t%.63s\t21\t", sig);
+    CHECK("P short signer", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\t1org.a\t3\t%s\t21\t", sig);
+    CHECK("P bad package", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t\textra", sig);
+    CHECK("P extra field", fdline_parse(b, strlen(b), &l));
+    snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21", sig);
+    CHECK("P without the lineage field", fdline_parse(b, strlen(b), &l));
+    /* the lineage: empty or 1 to 8 distinct 64-hex certificates, comma-separated, never the signer */
+    {
+        static const char *const hx[9] = {
+            "0000000000000000000000000000000000000000000000000000000000000001", "0000000000000000000000000000000000000000000000000000000000000002",
+            "0000000000000000000000000000000000000000000000000000000000000003", "0000000000000000000000000000000000000000000000000000000000000004",
+            "0000000000000000000000000000000000000000000000000000000000000005", "0000000000000000000000000000000000000000000000000000000000000006",
+            "0000000000000000000000000000000000000000000000000000000000000007", "0000000000000000000000000000000000000000000000000000000000000008",
+            "0000000000000000000000000000000000000000000000000000000000000009" };
+        char lin[700];
+        size_t o = 0;
+        for (int i = 0; i < 9; i++) {
+            if (i == 8) {
+                snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%s", sig, lin);
+                CHECK("P lineage of 8", !fdline_parse(b, strlen(b), &l) && strlen(l.f[4]) == 8 * 65 - 1);
+            }
+            o += (size_t)snprintf(lin + o, sizeof lin - o, "%s%s", i ? "," : "", hx[i]);
+        }
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%s", sig, lin);
+        CHECK("P lineage of 9", fdline_parse(b, strlen(b), &l));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%s,%s", sig, hx[0], hx[1]);
+        CHECK("P lineage of 2", !fdline_parse(b, strlen(b), &l) && !strcmp(l.f[4] + 65, hx[1]));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%s,", sig, hx[0]);
+        CHECK("P lineage trailing comma", fdline_parse(b, strlen(b), &l));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t,%s", sig, hx[0]);
+        CHECK("P lineage leading comma", fdline_parse(b, strlen(b), &l));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%s;%s", sig, hx[0], hx[1]);
+        CHECK("P lineage other separator", fdline_parse(b, strlen(b), &l));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%s,%s", sig, hx[1], hx[1]);
+        CHECK("P lineage twice", fdline_parse(b, strlen(b), &l));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%s", sig, sig);
+        CHECK("P lineage is the signer", fdline_parse(b, strlen(b), &l));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%.63sA", sig, hx[0]);
+        CHECK("P lineage uppercase", fdline_parse(b, strlen(b), &l));
+        snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t21\t%.63s", sig, hx[0]);
+        CHECK("P lineage short", fdline_parse(b, strlen(b), &l));
+    }
+    snprintf(b, sizeof b, "P\torg.a.b\t3\t%s\t36\t", sig);
+    CHECK("P ok", !fdline_parse(b, strlen(b), &l) && !strcmp(l.f[1], "3") && !strcmp(l.f[3], "36"));
+
+    /* every truncation, every single byte flipped and random damage of the good APKs: no crash, and whatever is
+     * accepted still makes a line the trusted side takes */
+    static const char *const goodf[] = { "good-v2.apk", "good-v3.apk", "v1-only.apk", "utf16.apk", "major.apk", "v31-three.apk",
+                                         "v31-ec-link.apk", "v31-rotated-v1.apk" };
+    int accepted_bad = 0;
+    for (size_t f = 0; f < sizeof goodf / sizeof *goodf; f++) {
+        char p[256], why[256], ln[1024];
+        snprintf(p, sizeof p, FX "apks/%s", goodf[f]);
+        uint8_t *g = slurp(p, &n);
+        uint8_t *m = malloc(n);
+        ApkId id;
+        for (size_t k = 0; k < n; k++)
+            if (!apk_identity_mem(g, k, &id, why, sizeof why)) accepted_bad++;      /* a truncated APK never passes */
+        for (size_t k = 0; k < n; k++) {
+            memcpy(m, g, n);
+            m[k] ^= (uint8_t)(1u << (k % 8));
+            if (!apk_identity_mem(m, n, &id, why, sizeof why)) {
+                int ln_n = apk_line(&id, ln, sizeof ln);
+                if (ln_n < 2 || fdline_parse(ln, (size_t)ln_n - 1, &l)) accepted_bad++;
+            }
+        }
+        for (int it = 0; it < 3000; it++) {
+            memcpy(m, g, n);
+            for (int e = 0; e < 4; e++) m[next() % n] = (uint8_t)next();
+            if (!apk_identity_mem(m, n, &id, why, sizeof why)) {
+                int ln_n = apk_line(&id, ln, sizeof ln);
+                if (ln_n < 2 || fdline_parse(ln, (size_t)ln_n - 1, &l)) accepted_bad++;
+            }
+        }
+        free(m);
+        free(g);
+    }
+    CHECK("apk: truncations refused, mutations never make a bad line", accepted_bad == 0);
+
+    /* apk_lineage alone: stand-in certificates (an EC key, no signature) linked with ECDSA SHA-256 (0x0201), a link
+     * that isn't verified here: listed in chain, never in lineage */
+    {
+        uint8_t v[1024];
+        ApkId li;
+        char lw[256];
+        enum { CERT = 32, NODE = 4 + 4 + 4 + CERT + 4 + 4 + 4 + 4 };
+        for (int nodes = 1; nodes <= 10; nodes++) {
+            size_t o = 0;
+            v[o++] = 1; v[o++] = 0; v[o++] = 0; v[o++] = 0;
+            for (int i = 0; i < nodes; i++) {
+                static const uint8_t node_t[NODE] = {
+                    NODE - 4, 0, 0, 0,                                         /* node */
+                    4 + CERT + 4, 0, 0, 0,                                     /* signed data */
+                    CERT, 0, 0, 0,                                             /* certificate: */
+                    0x30, 0x1e, 0x30, 0x1c, 0x02, 0x01, 0,                     /*  tbs, serial (i) */
+                    0x30, 0, 0x30, 0, 0x30, 0, 0x30, 0,                        /*  algorithm, issuer, validity, subject */
+                    0x30, 0x0f, 0x30, 0x09, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x03, 0x02, 0, 0,
+                    0x01, 0x02, 0, 0,                                          /* signed algorithm (the parent's) */
+                    0x17, 0, 0, 0, 0x01, 0x02, 0, 0,                           /* flags, algorithm */
+                    0, 0, 0, 0 };                                              /* signature */
+                memcpy(v + o, node_t, sizeof node_t);
+                v[o + 18] = (uint8_t)i;
+                o += sizeof node_t;
+            }
+            const uint8_t *last = v + o - NODE + 12;                                /* the last certificate */
+            int r = apk_lineage(v, o, last, CERT, &li, lw, sizeof lw);
+            if (nodes <= 9) CHECK("lineage: up to 8 older certificates, unverified links: in chain, not in lineage",
+                                  !r && li.nlineage == 0 && li.nchain == nodes - 1);
+            else CHECK("lineage: over 8 older certificates refused", r == -1 && lw[0] && li.nchain == 0);
+            if (nodes == 3) {
+                uint8_t other[CERT];
+                memcpy(other, last, CERT);
+                other[6] = 7;
+                CHECK("lineage: last certificate isn't the signer", apk_lineage(v, o, other, CERT, &li, lw, sizeof lw) == -1);
+                v[4 + 2 * NODE + 18] = 9;                                           /* the last one gets a new serial */
+                /* node 2's link algorithm (offset 52) and node 3's signed copy of it (offset 44), little-endian */
+#define LINK_ALG(lo, hi) (v[4 + NODE + 52] = (lo), v[4 + NODE + 53] = (hi), v[4 + 2 * NODE + 44] = (lo), v[4 + 2 * NODE + 45] = (hi))
+                LINK_ALG(0x99, 0x02);
+                CHECK("lineage: an algorithm ID Android doesn't define",
+                      apk_lineage(v, o, last, CERT, &li, lw, sizeof lw) == -1 && strstr(lw, "Android defines"));
+                LINK_ALG(0x03, 0x01);                                               /* RSA PKCS#1 with an EC key */
+                CHECK("lineage: an algorithm the parent's key can't make",
+                      apk_lineage(v, o, last, CERT, &li, lw, sizeof lw) == -1 && strstr(lw, "Android defines"));
+                LINK_ALG(0x01, 0x03);                                               /* DSA with an EC key */
+                CHECK("lineage: DSA with an EC key", apk_lineage(v, o, last, CERT, &li, lw, sizeof lw) == -1);
+                LINK_ALG(0x02, 0x02);                                               /* ECDSA SHA-512: fine */
+                CHECK("lineage: back to ECDSA", !apk_lineage(v, o, last, CERT, &li, lw, sizeof lw) && li.nchain == 2 && !li.nlineage);
+#undef LINK_ALG
+                v[4 + 2 * NODE + 18] = 0;                                           /* the last one equals the first */
+                CHECK("lineage: a certificate twice", apk_lineage(v, o, last, CERT, &li, lw, sizeof lw) == -1);
+                CHECK("lineage: a truncated value", apk_lineage(v, o - 1, last, CERT, &li, lw, sizeof lw) == -1);
+            }
+        }
+        CHECK("lineage: empty", apk_lineage(v, 4, v, 0, &li, lw, sizeof lw) == -1);
+        CHECK("lineage: no version", apk_lineage(v, 3, v, 0, &li, lw, sizeof lw) == -1);
+    }
+
+    /* the manifest reader alone, on hostile buffers */
+    ApkId id;
+    char why[256];
+    uint8_t tiny[8] = { 3, 0, 8, 0, 8, 0, 0, 0 };
+    CHECK("axml: an empty document", apk_manifest(tiny, sizeof tiny, &id, why, sizeof why));
+    uint8_t lie[16] = { 3, 0, 8, 0, 16, 0, 0, 0, 1, 0, 28, 0, 0xff, 0xff, 0xff, 0x7f };
+    CHECK("axml: a chunk size past the end", apk_manifest(lie, sizeof lie, &id, why, sizeof why));
+}
+
 int main(void) {
     uint8_t fp[32], other[32];
     char hex[65];
@@ -335,6 +555,7 @@ int main(void) {
     test_index();
     test_lines();
     test_mutations(fp);
+    test_apk();
     printf("fdroid-test: %d ok, %d failed\n", oks, fails);
     return fails ? 1 : 0;
 }

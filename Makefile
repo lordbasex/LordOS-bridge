@@ -12,13 +12,13 @@ CURL_LIBS := $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
 SAN := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 TESTCC = $(CC) $(SAN) $(WARN) -std=c11 -D_GNU_SOURCE
 # store/: the F-Droid reader (runs only inside the sandboxed helper) and the store backend
-FDLIB := store/fdroid/fdindex.c store/fdroid/json.c store/fdroid/jar.c store/fdroid/inflate.c store/fdroid/crypto.c
+FDLIB := store/fdroid/fdindex.c store/fdroid/json.c store/fdroid/jar.c store/fdroid/apk.c store/fdroid/inflate.c store/fdroid/crypto.c
 FDHDR := $(wildcard store/fdroid/*.h)
 STORESRC := store/src/store.c store/src/droid.c store/fdroid/fdindex.c store/fdroid/json.c store/fdroid/crypto.c
 
 DROID := android/launcher/main.c android/launcher/container.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/wlctx.c \
 	android/launcher/devices.c android/launcher/pulsefilter.c android/launcher/pulseproxy.c \
-	android/launcher/share.c android/launcher/received.c
+	android/launcher/share.c android/launcher/received.c android/launcher/appinst.c store/fdroid/crypto.c
 
 all: build/lordos-bridge build/lordos-bridge-fdroid build/lordos-bridge-store build/lord-droid build/lord-droid-wm build/droidhal
 build/lordos-bridge: $(SRC) $(wildcard src/*.h)
@@ -39,6 +39,7 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
       build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/droidwm-test build/pulse-test build/droidhal-test build/share-test
 	./build/detect-test
 	./build/droid-test
+	sh tests/droid_app_cli_test.sh
 	./build/share-test
 	./build/droidhal-test
 	./build/droidwm-test
@@ -59,9 +60,9 @@ build/droidhal: android/hal/droidhal.c
 build/droidhal-test: tests/droidhal_test.c android/hal/droidhal.c
 	@mkdir -p build
 	$(TESTCC) -pthread -o $@ tests/droidhal_test.c -lm
-build/droid-test: tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/droid.h
+build/droid-test: tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/appinst.c store/fdroid/crypto.c android/launcher/droid.h
 	@mkdir -p build
-	$(TESTCC) -o $@ tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c
+	$(TESTCC) -o $@ tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/appinst.c store/fdroid/crypto.c
 SHARE := android/launcher/share.c android/launcher/received.c android/launcher/plan.c
 build/share-test: tests/share_test.c $(SHARE) android/launcher/share.h android/launcher/droid.h
 	@mkdir -p build

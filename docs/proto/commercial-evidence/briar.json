@@ -1,0 +1,39 @@
+{
+ "size": 50686498,
+ "sha256": "fd01d439040c5964a3c986250cdcd4ff549405194f69ef8b972dc6aefd6f3ff7",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "501ddf14a6ecf904fb20285c56a565cb987a867f91572ee33c2d43771cca4e37",
+     "subject": "O=briarproject.org",
+     "key": "RSA-2048",
+     "notBefore": "2018-04-25"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 10524,
+  "versionName": "1.5.24",
+  "package": "org.briarproject.briar.android",
+  "minSdk": 21,
+  "targetSdk": 35
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "501ddf14a6ecf904fb20285c56a565cb987a867f91572ee33c2d43771cca4e37",
+  "lineage": []
+ }
+}

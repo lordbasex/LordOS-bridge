@@ -196,9 +196,22 @@ From `a1/audio-clipboard` (sound proxy, microphone switch, clipboard, input FIFO
 | — | `lord-droid` relays Android's PulseAudio connections through a filtering proxy running as the person (allowlist, own identity, default source only, no shared memory); part of X6 | root program (X6) |
 | S1–S7 | files between LordOS and Android apps: drops on Android windows, "Share with an Android app", Share → LordOS (approved 2026-12-07; docs/proto/android-share-dnd.md, wire contract in its §9). Bridge side built: `lord-droid app <uid> share` / `share-targets`, `lord-droid-wm share` / `share-targets`, the supervisor's move into `~/Android/Received`, the image's LordOSShare + LordOSShareTarget | compositor, verb, image apps |
 
-Still open in the store: checking that the APK's own package name and signer match the index
-(`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
-SHA-256 from the signed index pins the exact file and Android refuses an update signed by another key.
+Store install and remove, **decided by the maintainer on 2026-12-08** (docs/proto/store-install-design.md, option A
+with hardenings (i) and (ii); docs/ANDROID.md §4.2):
+
+| # | Hook | Kind |
+|---|---|---|
+| X31 | admin.c `android-app-install <package> <versionCode> <size> <sha256>` and `android-app-remove <package>`: uid from the session, one at a time per person, the APK opened as the person from the protected store folder and copied once into a sealed memfd while hashed (the `--apk` check and pm use that same immutable copy); run `lord-droid app <uid> install <pkg> <versionCode> <size> <sha256>\|remove <pkg>` with argv built in C | root action (2 verbs) |
+| X31 (i) | root re-verifies the staged APK in a sandbox before installing: size, SHA-256, then `lord-fdroid --apk` dropped to the person's uid (package and versionCode must equal the arguments) | root action |
+| X31 (ii) | install / update / remove only from a real person's click: person-only, Hands `'never'` (JS and C), refused outside the dispatch of a real person's input event | JS→program |
+| X10+ | `lord-fdroid --apk` (bridge `lordos-bridge-fdroid --apk`, `store/fdroid/apk.c`): the APK's package, versionCode and signer certificate SHA-256, mandatory in lord-server before any install; must equal the index's V line | parser |
+| X6+ | `lord-droid app <uid> install <package> <versionCode> <size>` (APK on stdin) and `app <uid> remove <package>`: `cmd package install -S <size> -i org.lordos.store` / `cmd package uninstall` in the container, fixed argv, no shell, the result confirmed from Android's package list; `busy=install` in the state file while they run; system apps and `com.android.*`, `org.lineageos.*`, `org.lordos.*` never removed | root program (X6) |
+
+The signer and package check that was still open here is now built: `--apk` reads the APK Signing Block (v3.1 for SDK
+36, then v3, then v2, with the proof-of-rotation's verified older certificates) or the v1 PKCS#7 and the binary AndroidManifest.xml in the same sandbox, and the trusted side compares all three
+with the index. The image's own apps are never removable. Bridge side built on branch `feat/store-install`; to confirm
+on the real image: `cmd package install -S` reading the APK from the stdin passed through `nsenter -a`, and Android
+accepting `-i org.lordos.store` while no such package is installed.
 
 The Waydroid MVP (docs/PROTOTYPE.md) uses stock Waydroid's privileged container on **test VMs only**; it needs none
 of these hooks because it runs from a terminal with sudo.

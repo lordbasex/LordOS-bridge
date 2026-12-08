@@ -1,0 +1,53 @@
+{
+ "size": 144824032,
+ "sha256": "ef7ecda031fbaf8a066ad61b5f33ad346bf9a22d18b51b4b09cb54e5cac28715",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "24e06c04c208048f19f1c993b4dda4430ea8b06db8375ea0e37b834696b9ac3a",
+     "subject": "CN=Unknown,OU=Engineering,O=8bit Solutions LLC,L=Jacksonville,ST=Florida,C=US",
+     "key": "RSA-2048",
+     "notBefore": "2016-08-27"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x504b4453",
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi",
+  "armeabi-v7a",
+  "mips",
+  "mips64",
+  "x86",
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 22056,
+  "versionName": "2026.11.1",
+  "package": "com.x8bit.bitwarden",
+  "minSdk": 29,
+  "targetSdk": 37
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "24e06c04c208048f19f1c993b4dda4430ea8b06db8375ea0e37b834696b9ac3a",
+  "lineage": []
+ }
+}
