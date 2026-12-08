@@ -1,6 +1,16 @@
 # lordos-android: LordOS's own Android image
 
-Status: **recipe written (build, pinned sources, fail-closed signing), not built yet** (2026-12-06). The build host does not have the resources (§5).
+Status 2026-12-07: **built and working as TEST images.** LineageOS 23.2 (Android 16), `userdebug`, test-keys,
+labelled "TEST — not for release", built on the build host (decided: the maintainer's PC, 20 threads; §5) in 13
+rounds. Boot to `sys.boot_completed` in 32–76 s, 10 of 10 warm boots, Android's own networking (netd clamps its
+uid-range rules to the user namespace's map, §3.3), LordOS branding (§7: crown boot animation, `LordOSHome`, the
+trimmed package list of §4, the accent), each app as its own freeform LordOS window with LordOS frames (hwcomposer
+patches 0001–0008 under `patches/lineage-23.2/hardware/waydroid/`), copy and paste both ways, drag-resize, icons
+from `LordOSIconExport`, no printing. Round 13 is in test (an unexplained resize to 1278x647 is being debugged).
+Not done yet: a release build signed with our own keys (§6) and the measurements table (§4). The Android 17 fork
+(§2, step 2) is on hold until the maintainer gives his OK.
+
+Status 2026-12-06 (kept for history): recipe written (build, pinned sources, fail-closed signing), not built yet.
 Decision (maintainer, 2026-12-06): instead of a root action that loads Android's BPF programs (docs/ANDROID.md §9.2,
 "Open: BPF" option a), LordOS builds its own Android image, patched to run in lord-droid's unprivileged user-namespace
 container. `lordos-android` is the technical name (product, build target, image files, branch, directory). Recipe:
@@ -196,6 +206,9 @@ Measurements to fill on the first build (target: smaller and faster than Waydroi
 | Memory 60 s after boot (cgroup) | 1277 MiB | — |
 
 ## 5. Build host
+
+**Decided 2026-12-07: the build host is the maintainer's PC** (20 threads), running the TEST builds under hard
+limits so the desktop stays usable. The analysis below (2026-12-06) is why the Proxmox host was ruled out.
 
 AOSP/LineageOS needs, per base: **~300–400 GB** of disk (sources ~120–180 GB with `--depth=1`, output ~100–150 GB,
 ccache 30–50 GB), **32 GB RAM** recommended (16 GB + 32 GB swap and `JOBS=8` works but is slow; 64 GB is comfortable),

@@ -3,7 +3,13 @@
 Direction approved by the maintainer on 2026-12-06: **approach A**. Waydroid's Android images (LineageOS 20, Android
 13) run in a **user-namespace container built by our own launcher `lord-droid`**, not in Waydroid's privileged LXC
 container. Android is opt-in, "like Flatpak": nothing Android is installed or running until the person turns it on.
-Each hook into LordOS (X1–X14, §6) still needs its own review before it is written.
+Each hook into LordOS was reviewed: X1–X30 and N2–N12 were approved by the maintainer on 2026-12-07, and S1–S7
+(files between LordOS and Android, `docs/proto/android-share-dnd.md` on branch `feat/android-share`) the same day.
+
+**Update 2026-12-07:** the MVP (stage A1) now targets our own image, `lordos-android` (LineageOS 23.2 / Android 16,
+docs/ANDROID-IMAGE.md), instead of Waydroid's VANILLA image. TEST builds of it boot and run apps as LordOS windows;
+the sections below that name Waydroid's LineageOS 20 images describe the prototype that came first. Stage status:
+docs/PHASES.md.
 
 The research behind this design (WSA community builds, Waydroid's source, Google Play licensing, Play Integrity, ARM
 translators) is summarised here; the prototype's results are in §8.
@@ -175,6 +181,8 @@ A research project after the MVP, measured before it is estimated.
      stay as options.
 
 ## 6. LordOS hooks (each reviewed before it is written)
+
+All approved by the maintainer on 2026-12-07, with the additions listed in docs/PHASES.md (X15–X30, N2–N12, S1–S7).
 
 | # | Hook | Kind |
 |---|---|---|
