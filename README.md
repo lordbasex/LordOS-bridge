@@ -1,15 +1,19 @@
 # LordBridge
 
-Run programs from other systems on [LordOS](https://lordos.org): **Android apps** (through Waydroid's Android images),
+Run programs from other systems on [LordOS](https://lordos.org): **Android apps** (through our own Android image),
 **Windows programs** (Wine) and **Windows games** (Proton through umu-run). Each one runs in its own isolated place,
 with its own window on the LordOS desktop, its own Dock entry and its own row in the LordOS firewall. Engine versions
 sit side by side and switch like `nvm`. macOS is research only.
 
-Status: **early development.** Phase 0 (the `lordos-bridge` command: `detect`, `doctor`, the runtime layout) exists, and
+Status (2026-12-07): **Android in progress.** Our own Android image (`lordos-android`, LineageOS 23.2 / Android 16)
+is built as TEST images and runs Android apps as LordOS windows; the LordOS hooks for the Android MVP were approved on
+2026-12-07 and are being written ([docs/PHASES.md](docs/PHASES.md)). Windows stages have not started.
+
+Phase 0 (the `lordos-bridge` command: `detect`, `doctor`, the runtime layout) exists, and
 a prototype of `lordos-bridge android` (the opt-in switch, verified image downloads, the guided Google Play flow and the
 ARM translation profiles, with the privileged steps as stubs for the future LordOS hooks). The
 Android stage-0 prototype was run on a test virtual machine ([docs/ANDROID.md](docs/ANDROID.md), "Prototype"). Nothing
-in LordOS depends on LordBridge yet, and LordOS does not install it.
+in a LordOS release depends on LordBridge yet, and LordOS does not install it.
 
 ```sh
 make && make test
@@ -52,6 +56,7 @@ The LordOS side of the plan is `docs/LORDBRIDGE.md` in the LordOS repository.
 
 - [docs/PHASES.md](docs/PHASES.md): every stage, Android first, with deliverables, LordOS hooks and effort.
 - [docs/ANDROID.md](docs/ANDROID.md): the Android design and the prototype's findings.
+- [docs/ANDROID-IMAGE.md](docs/ANDROID-IMAGE.md): `lordos-android`, our own Android image.
 - [docs/SECURITY.md](docs/SECURITY.md): the trust model.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit LordOS.
 - [docs/RUNTIMES.md](docs/RUNTIMES.md): engine versions side by side and per-app pins.

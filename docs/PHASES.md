@@ -5,25 +5,51 @@ and check on a LordOS machine. Every **LordOS hook** below is a reviewed excepti
 maintainer approves it and it is recorded in LordOS's `AGENTS.md`. Effort is in **agent-hours** (one coding agent
 working), with the wall-clock time at our usual pace of several agents in parallel.
 
+## Status 2026-12-07
+
+- **A5, our own image, is built and works.** TEST images (LineageOS 23.2 / Android 16, `userdebug`, test-keys,
+  labelled "TEST — not for release") were built on the build host, the maintainer's PC (20 threads), in 13 rounds.
+  Results: boot to `sys.boot_completed` in 32–76 s; Android's native networking (netd clamps its uid-range rules to
+  the user namespace's map, no supervisor route); LordOS branding (crown boot animation, `LordOSHome`, the trimmed
+  package list, the LordOS accent); each Android app as its own freeform LordOS window with LordOS frames (hwcomposer
+  patches 0001–0008); copy and paste both ways; drag-resize; 10 of 10 warm boots; app icons from `LordOSIconExport`;
+  no printing. Round 13 is in test: an unexplained resize to 1278x647 is being debugged. The Android 17 fork (A5
+  step 2) is on hold until the maintainer gives his OK.
+- **A1 is in progress** and now targets our own image instead of Waydroid's VANILLA image. **Every hook X1–X30 and
+  N2–N12 was approved on 2026-12-07** (X14, Google Play: installed only on the person's decision, never hosted by us;
+  the legal analysis is in `docs/legal/`, and a lawyer's review is recommended). The Android lifecycle (end of this
+  file) was approved the same day.
+- **New hooks S1–S7, approved 2026-12-07:** files between LordOS and Android (drops on Android windows and "Share
+  with an Android app", copies kept in `~/Android/From LordOS`, Android's Share → `~/Android/Received`). The design
+  is `docs/proto/android-share-dnd.md`, on branch `feat/android-share`.
+- **LordOS side done (on LordOS branch `feat/android-apps-ux`, not yet in a release):** Android apps in the launcher's
+  own category, the Store's Android section, squircle icons with the green A badge re-encoded through lord-media (N4,
+  icons only), the loading window while Android starts; and a lord-server fix to the initial configure (a window
+  maximized before it is mapped gets the work area's size).
+- **A3 has a working prototype** on branch `a3/devices` (camera lent and returned through v4l2loopback, sensors over
+  hwbinder; GNSS binds, an app's location fix not verified yet).
+
 ## Summary
 
-| Stage | What | LordOS hooks | Feasibility | Agent-h | Wall-clock |
-|---|---|---|---|---|---|
-| **0** | repo, `lordos-bridge detect/doctor`, runtime layout | none | done | — | — |
-| **A0 · Android spike** | stock Waydroid on a throwaway test VM: windows on lord-server, GPU, input, clipboard, audio; unprivileged-container proof | none | **done (part 1), see ANDROID.md** | 15 | 6 h |
-| **A1 · Android MVP** | Android 13 on x86-64 PCs, own launcher, F-Droid in the Store, guided Google Play | X1–X14 | medium | ~140 | 30–40 h over 3–4 days |
-| **A2 · ARM apps** | translation profiles at install: General (libndk_translation) or Games (libhoudini), downloaded on the person's request, hash-pinned | X2 slot, X11 host, legal check | medium | 25 | 6–8 h |
-| **A8 · Own ARM translator** | LordOS's clean-room ARM64 → x86-64 translator (NativeBridge), default once it passes the compatibility bar | none new | research | estimate after A1, measured | months |
-| **A3 · Devices and privacy** | camera through a proxy, mic, location, sensors, per-app permissions mirror | camera proxy, location provider | medium | 45 | 10–12 h |
-| **A4 · Raspberry Pi 5** | arm64 images, v3d GPU, 16 KB page question | kernel decision | medium-low | 25+ | 8 h + kernel |
-| **A5 · Own Android image** | `lordos-android`: Android 17 (LineageOS 24.x) via 23.2, our own signing; recipe written, not built (needs a build host and a signing-machine decision) | none new | medium | 30 + build host / ongoing | — |
-| **A6 · VM-grade isolation** | Android in a Machines-style microVM with per-app windows | QEMU display path | low-medium | ~300 | ~2 weeks |
-| **A7 · microG** | FOSS Google-services replacement | none new | medium | 20 | 5 h |
-| **W1 · Wine** | `app add/run/stop`, a prefix per app, Manager app, "Open with LordBridge" | `lord.bridge.*` | **high** | 50 | 12–15 h |
-| **W2 · Versions** | `runtime install/use/remove`, per-app pins, recipes, winetricks verbs | signed catalog + downloader | **high** | 35 | 8–10 h |
-| **W3 · Proton / games** | umu-run + GE-Proton outside Steam, DXVK/VKD3D, gamepads | none beyond W1/W2 | medium-high | 45 | 10–12 h |
-| **W4 · ARM64 x86** | FEX / Box64 on the Raspberry Pi 5 for x86 Linux and Wine | FEX packages | medium | 40 | 10 h |
-| **W5 · macOS** | Mach-O inspector; Darling for command-line tools only | none | low (GUI apps: no-go) | research | — |
+Agent-h and wall-clock are for **what is left**, at our pace (several agents in parallel), as of 2026-12-07.
+
+| Stage | What | LordOS hooks | Status 2026-12-07 | What's left | Agent-h left | Wall-clock left |
+|---|---|---|---|---|---|---|
+| **0** | repo, `lordos-bridge detect/doctor`, runtime layout | none | done | — | — | — |
+| **A0 · Android spike** | stock Waydroid on a throwaway test VM; unprivileged-container proof | none | **done** (parts 1 and 2, ANDROID.md §9) | — | — | — |
+| **A1 · Android MVP** | Android on x86-64 PCs from our own image (A5), own launcher, F-Droid in the Store, Google Play only on the person's decision | X1–X30, N2–N12, S1–S7: **all approved 2026-12-07** | **in progress**: launcher, WM, sound, clipboard, store and manager prototypes here; LordOS's Android apps UX on `feat/android-apps-ux` | write the approved hooks in LordOS (admin.c verbs, `lord.android.*`, `lord-droidd`, fsops entries, Settings → Android, the lifecycle, S1–S7), the `lordos-bridge-android` and image packages, F-Droid live in the Store, e2e on a test VM, Claude Security per feature | ~80 | 20–25 h over 2–3 days |
+| **A2 · ARM apps** | translation profiles at install: General (libndk_translation) or Games (libhoudini), downloaded on the person's request, hash-pinned | X2 slot, X11 host, legal check | not started (manager prototype only) | the profiles against our 23.2 image, the extractor helper, the legal check | 25 | 6–8 h |
+| **A8 · Own ARM translator** | LordOS's clean-room ARM64 → x86-64 translator (NativeBridge), default once it passes the compatibility bar | none new | research | everything | estimate after A1, measured | months |
+| **A3 · Devices and privacy** | camera through a proxy, mic, location, sensors, per-app permissions mirror | X19–X26 (approved), X27–X28 (mic) | **prototype** on `a3/devices`: camera lend/return, sensors; GNSS binds | an app's location fix, camera preview with a GPU gralloc, the LordOS side, the per-app permission mirror | 30 | 8–10 h |
+| **A4 · Raspberry Pi 5** | arm64 images, v3d GPU, 16 KB page question | kernel decision | not started | an arm64 build of our image, the page-size decision | 25+ | 8 h + kernel |
+| **A5 · Own Android image** | `lordos-android`: LineageOS 23.2 (Android 16) now; Android 17 (LineageOS 24.x) later | none new | **built (TEST)**: rounds 1–13 on the build host, boots in 32–76 s, see above | round 13's resize bug, the measurements table, a release build signed with our own keys (sign.sh) and its package; the 24.x fork waits for the maintainer's OK | 15 (+ 24.x port) | 4–6 h, then ~1 h a month for security merges |
+| **A6 · VM-grade isolation** | Android in a Machines-style microVM with per-app windows | QEMU display path | not needed (A0 part 2 said yes) | — | ~300 | ~2 weeks |
+| **A7 · microG** | FOSS Google-services replacement | none new | not started; easier now that we build the image (signature spoofing) | everything | 20 | 5 h |
+| **W1 · Wine** | `app add/run/stop`, a prefix per app, Manager app, "Open with LordBridge" | `lord.bridge.*` | not started (feasibility high) | everything | 50 | 12–15 h |
+| **W2 · Versions** | `runtime install/use/remove`, per-app pins, recipes, winetricks verbs | signed catalog + downloader | runtime layout only (feasibility high) | everything else | 35 | 8–10 h |
+| **W3 · Proton / games** | umu-run + GE-Proton outside Steam, DXVK/VKD3D, gamepads | none beyond W1/W2 | not started (feasibility medium-high) | everything | 45 | 10–12 h |
+| **W4 · ARM64 x86** | FEX / Box64 on the Raspberry Pi 5 for x86 Linux and Wine | FEX packages | not started (feasibility medium) | everything | 40 | 10 h |
+| **W5 · macOS** | Mach-O inspector; Darling for command-line tools only | none | research (GUI apps: no-go) | — | research | — |
 
 ## A0 · Android spike (prototype)
 
@@ -33,11 +59,17 @@ from its official repository is acceptable there only to measure. Only F-Droid i
 libndk are not downloaded.
 
 Part 2 (**done 2026-12-06, yes**: `lord-droid` boots the images to the home screen in a user-namespace container,
-docs/ANDROID.md §9.2; open item: Android's BPF-based network stack): boot Waydroid's images in an **unprivileged** user-namespace container (`lxc.idmap` to a subuid
+docs/ANDROID.md §9.2; open item: Android's BPF-based network stack, solved in our own image, A5): boot Waydroid's images in an **unprivileged** user-namespace container (`lxc.idmap` to a subuid
 range, only binder and render nodes bind-mounted, no `chmod 777`, network through `pasta`). If it fails, A1 switches
 to approach A6 (VM) or stops.
 
-## A1 · Android MVP (x86-64, Android 13, one Android per computer)
+## A1 · Android MVP (x86-64, one Android per computer)
+
+**Status 2026-12-07: in progress.** A1 now runs our own image (A5, LineageOS 23.2 / Android 16) instead of
+Waydroid's VANILLA image (LineageOS 20 / Android 13). The launcher, WM, sound, clipboard, store and manager pieces
+are prototyped in this repository; on the LordOS side the Android apps UX is on branch `feat/android-apps-ux`. Every
+hook in this section (X1–X30, N2–N12) and S1–S7 was approved on 2026-12-07; each is written in LordOS and
+recorded in its `AGENTS.md` as part of A1's remaining work. Left: see the summary table.
 
 Deliverables:
 
@@ -49,7 +81,9 @@ Deliverables:
    `waydroid.<package>` app id with the app's icon, theme frames, audio as one "Android" app (mic asks).
 4. `lord-droidd`, the person's sandboxed host agent: binder only through fds handed by admin.c; list, launch,
    install-from-fd, uninstall, notifications into LordOS notifications, the GSF id for the Google flow.
-5. Images: signed catalog with Waydroid's VANILLA and GAPPS x86_64 images (name, size, SHA-256), sandboxed fetcher.
+5. Images: our own `lordos-android` image (A5) as a signed LordOS package; the signed catalog with Waydroid's
+   images (name, size, SHA-256) and the sandboxed fetcher remain for the Google Play path only, used on the person's
+   decision.
 6. Store: "Android apps" live with F-Droid (signed index-v2, sandboxed parser), install/update/remove, "Installed",
    the "Add Google Play" card (off by default, person-driven, docs/ANDROID.md §4) and "Open Google Play".
 7. Settings → Android: on/off, start on demand, the `~/Android` shared folder, storage, Remove Google Play, Remove
@@ -60,7 +94,7 @@ Deliverables:
    lord-server test with a fake `waydroid.*` client, e2e on a Proxmox test VM with screenshots, a Claude Security
    review per feature.
 
-LordOS hooks (each to be approved; details in docs/ANDROID.md §6):
+LordOS hooks (all approved by the maintainer on 2026-12-07; details in docs/ANDROID.md §6):
 
 | # | Hook | Kind |
 |---|---|---|
@@ -77,17 +111,17 @@ LordOS hooks (each to be approved; details in docs/ANDROID.md §6):
 | X11 | fetcher for `ota.waydro.id` (+ its mirror) and `f-droid.org`, fixed hosts, size caps | network path |
 | X12 | `fsops_protected`: Android data, images, `waydroid.*` desktop entries; `~/Android` stays writable | deny list |
 | X13 | dependencies: `passt` (already used by Machines), optionally libgbinder in `lord-droidd` only; no LXC, no Waydroid Python, no dnsmasq | dependency policy |
-| X14 | the "Add Google Play" card downloading Waydroid's GAPPS image on request | product + legal decision |
+| X14 | the "Add Google Play" card: Google Play installed only on the person's decision, from its publisher, never hosted or shipped by us (approved 2026-12-07 after the legal analysis in `docs/legal/`; a lawyer's review is recommended before release) | product + legal decision |
 
 Direction approved by the maintainer on 2026-12-06: approach A (Waydroid's Android images with our own `lord-droid`
-launcher, not Waydroid's privileged LXC). It supersedes the 2026-11-22 "Android only as a Machines VM" decision. Each
-hook X1–X14 still needs its own review before it is written in LordOS; until then the launcher and the manager are
-developed and tested in this repository, on test VMs, and the LordOS side stays a proposal.
+launcher, not Waydroid's privileged LXC). It supersedes the 2026-11-22 "Android only as a Machines VM" decision. On
+2026-12-07 the maintainer approved every hook X1–X30 and N2–N12, and our own image (A5) replaced Waydroid's images
+as A1's target.
 
 ### What the prototypes added to the hook list (2026-12-06)
 
-From `lordos-bridge android hooks` (proto/manager) and `docs/proto/store-lordos-needs.md` (proto/store). Still
-proposals, each for review:
+From `lordos-bridge android hooks` (proto/manager) and `docs/proto/store-lordos-needs.md` (proto/store). Approved
+2026-12-07:
 
 | # | Hook | Kind | Source |
 |---|---|---|---|
@@ -103,17 +137,17 @@ proposals, each for review:
 | X12 | `fsops_protected` += `~/.local/share/lordos/android/store/` (pinned repository keys, verified caches) | (X12) | store |
 | X16 | **MVP only**: lord-server runs `/usr/bin/waydroid app install <its own cache path>` / `app remove <package>` with a fixed argv (the `waydroid` backend), a new closed "lord-server runs a program" exception like Flatpak E1; replaced by `lord-droidd` over its socket | JS→program | store |
 
-From `proto/droid` (`lord-droid` boots the images unprivileged, docs/ANDROID.md §9.2), **pending approval**:
+From `proto/droid` (`lord-droid` boots the images unprivileged, docs/ANDROID.md §9.2), **approved 2026-12-07**:
 
 | # | Hook | Kind |
 |---|---|---|
 | X1+ | `modprobe ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy` (fixed list, joins X1) | root action |
 | X6+ | `lord-droid run` as root does only: loop devices and idmapped read-only image mounts, a private `/dev`, `/var/lib/lordos/android/<uid>/data`, uid/gid maps, cgroup delegation, nsfs bind mounts for pasta, one route rule in the container's netns | root program (X6) |
 | X17 | the launcher binds **edited copies of two Android init files** over the image's: `ueventd.rc` (netlink buffer 128K instead of 16 MiB) and `bpfloader.rc` (no reboot when BPF can't load) | image modification |
-| X18 | Android 13's BPF network stack (netd maps, per-app traffic stats, per-app blocking): (a) a closed root action loading the image's BPF objects into a bpffs bound into the container (untrusted ELF parsed by our loader, the kernel verifier as boundary), (b) BPF tokens with a patched image, or (c) keep the route-rule workaround (apps get network; no per-app stats or blocking inside Android). Prototype uses (c) | decision |
+| X18 | Android 13's BPF network stack (netd maps, per-app traffic stats, per-app blocking): (a) a closed root action loading the image's BPF objects into a bpffs bound into the container (untrusted ELF parsed by our loader, the kernel verifier as boundary), (b) BPF tokens with a patched image, or (c) keep the route-rule workaround (apps get network; no per-app stats or blocking inside Android). Prototype used (c); **decided:** our own image (A5), where netd clamps its uid-range rules to the user namespace's map and Android's networking works natively | decision |
 | — | seccomp returns ENOSYS for `userfaultfd`; SYSLOG, SYS_MODULE, SYS_TIME kept in the container's bounding set (inside the user namespace only) | container policy (X6) |
 
-From `proto/wm` (Android windows on lord-server, `docs/proto/wm-lordos-needs.md`), **pending approval**:
+From `proto/wm` (Android windows on lord-server, `docs/proto/wm-lordos-needs.md`), **N2–N12 approved 2026-12-07**:
 
 | # | LordOS change | Kind |
 |---|---|---|
@@ -135,8 +169,8 @@ From `a1/gpu` (docs/ANDROID.md §9.3): `lord-droid start --gpu renderD<n> <uid>`
 offscreen GPU test on the maintainer's computer (UHD 630 `renderD128`, RX 580 `renderD129`) was approved but needs
 root for every step; `prototype/android/gpu-test.sh` waits for his sudo OK, and the numbers go into §9.3.
 
-From `a3/devices` (camera lend/return, sensors and GNSS over hwbinder; `docs/proto/droid-devices.md`), **pending
-approval**. Status: the camera lend/return through a dedicated v4l2loopback and the sensors (`lord-droidhal`,
+From `a3/devices` (camera lend/return, sensors and GNSS over hwbinder; `docs/proto/droid-devices.md`), **approved
+2026-12-07**. Status: the camera lend/return through a dedicated v4l2loopback and the sensors (`lord-droidhal`,
 ISensors) work end to end on the test VM; GNSS (IGnss) binds but no app location fix was verified yet.
 
 | # | Hook | Kind |
@@ -151,7 +185,7 @@ ISensors) work end to end on the test VM; GNSS (IGnss) binds but no app location
 | X26 | lord-server sends readings to `lord-droidhal` only while lent: accelerometer from `hw/accel.c`, ambient light from a new sysfs read (`in_illuminance_*` of an IIO light sensor, same rules as accel.c: sysfs only, no library), the lent place from `geo_lookup` of the chosen city (coarse, never a GPS or network lookup) | lord-server feature |
 
 From `a1/audio-clipboard` (sound proxy, microphone switch, clipboard, input FIFOs; docs/ANDROID.md §9.4),
-**pending approval**:
+**approved 2026-12-07**:
 
 | # | Hook | Kind |
 |---|---|---|
@@ -188,10 +222,13 @@ A multi-month research project, estimated with measurements after A1 ships. Deta
 
 ## A3 · Devices and privacy
 
+**Status 2026-12-07: prototype** on branch `a3/devices`; hooks X19–X26 approved 2026-12-07. Left: an app's location
+fix through GNSS, the camera preview (needs a GPU gralloc), the LordOS side of the hooks, the per-app permission mirror.
+
 Prototype 2026-12-06 (docs/proto/droid-devices.md): the camera lent as a node of LordOS's own "LordOS Android"
 v4l2loopback in Android's private `/dev` (listed, opened, evicted on return; preview needs a GPU gralloc), host-side
 `ISensors@1.0` and `IGnss@1.0` HALs over hwbinder (`android/hal/droidhal.c`: sensors live in sensorservice; GNSS bound
-by the framework, a fix to an app not yet verified). Proposed hooks X19–X26.
+by the framework, a fix to an app not yet verified). Hooks X19–X26, approved 2026-12-07.
 
 Camera through a proxy with LordOS's `camera` permission (never the device node in the container), mic indicator,
 location from LordOS's own provider, sensors, per-app network rules mapped to firewall rows, per-app permission mirror
@@ -203,20 +240,31 @@ arm64 images (no translation), v3d GPU, and the page size: LordOS's Pi kernel us
 
 ## A5 · Newer Android: our own image (`lordos-android`)
 
-Recipe written, **not built** (docs/ANDROID-IMAGE.md, `image/lordos-android/`): pinned sources, our container patches,
-and a separate fail-closed signing step (sanitised target-files, sandboxed signer, image verification; tests in
-`image/lordos-android/tests/test_signing.py`). Target: **Android 17 (LineageOS 24.x), reached via LineageOS 23.2
-(Android 16)** first with Waydroid's `dev/lineage-23.2` tree, then our own port to 24.x; fall back to 23.2 if 24 needs a
-host-kernel feature Debian's 6.12 lacks. A monthly patch cadence is a standing cost.
+**Built (TEST), 2026-12-07** (docs/ANDROID-IMAGE.md, `image/lordos-android/`). LineageOS 23.2 (Android 16) with
+Waydroid's `dev/lineage-23.2` tree and our patches, `userdebug` with test-keys, built in 13 rounds on the build host
+(decided: the maintainer's PC, 20 threads, under the limits of docs/ANDROID-IMAGE.md §5). What works:
 
-**Pending decisions:** a build host (our Proxmox host has no room today: ~300–400 GB disk, 32 GB RAM, 16+ cores per base;
-options: a dedicated SSD + RAM on the Proxmox host, or a separate build machine) and **where the signing keys live** (a
-separate signing VM or machine, chosen by the maintainer). Nothing is built or signed until he decides.
+- boot to `sys.boot_completed` in 32–76 s, 10 of 10 warm boots;
+- Android's native networking: netd clamps its uid-range rules to the user namespace's map (no supervisor route);
+- LordOS branding: crown boot animation, `LordOSHome` (no setup wizard), the trimmed package list, the LordOS accent;
+- each Android app as its own freeform LordOS window with LordOS frames, through hwcomposer patches 0001–0008
+  (roundtrips on a private queue, snapshot blit bounds, framed normal-size task cards, clipboard locked per offer,
+  each task card its task's size, task HAL 1.2 `resizeTask` from the host, trampoline activities fitted, the first
+  click delivered, no configure wait under the lock);
+- copy and paste both ways, drag-resize of Android windows;
+- app icons written by `LordOSIconExport` for the launcher; no printing (print stack removed).
+
+Left: round 13 is in test (an unexplained resize to 1278x647 is being debugged); fill the measurements table
+(docs/ANDROID-IMAGE.md §4); a release build signed with our own keys through `sign.sh` and its `lordos-android-image`
+package. The monthly security merge is a standing cost (about 1 h a month at our pace).
+
+**Android 17 (LineageOS 24.x):** our own fork of Waydroid's device tree, **on hold** until the maintainer gives his
+OK; fall back to staying on 23.2 if 24 needs a host-kernel feature Debian's 6.12 lacks.
 
 ## A6 · VM-grade isolation
 
 Android in a Machines-style microVM; per-app windows need a Wayland proxy over vsock or a QEMU with rutabaga
-cross-domain (not in Debian 13's QEMU). The fallback if A0 part 2 says no.
+cross-domain (not in Debian 13's QEMU). The fallback if A0 part 2 said no; it said yes, so A6 is not planned.
 
 ## A7 · microG
 
