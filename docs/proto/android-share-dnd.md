@@ -165,3 +165,18 @@ own private outbox; `lord-droid`'s supervisor moves each file to `~/Android/Rece
   Not verified on a VM yet: MediaProvider's FUSE daemon reads the lower filesystem as its own app uid with the
   `media_rw` group (ProcessList, pass-through mount mode), so files the person keeps owner-only (0600/0700) may be
   refused, and its writes (its uid is not mapped) may fail with EOVERFLOW. prototype/android/share-e2e.sh checks both.
+- `lord-droid status` prints `shared=on`, or `shared=off limit` (the sweep hit its cap, depth or an error),
+  `shared=off refused` (no ~/Android of the person's own, or a link), `shared=off mapfail` (the idmapped bind
+  failed), after the `launcher=` line; the state file carries the same `shared=` line.
+
+### 10.1 First run on the test VM (TEST image with LordOSShare hot-swapped, ShareProbe test app)
+
+- Pass: Android boots with the bind (`shared=on`; Android's root sees /data/media/0/LordOS as 1023:1023 0700);
+  share-targets lists a SEND handler; Share → LordOS lands in ~/Android/Received as the person's, 0600, same
+  SHA-256 (also after a second start on the same /data).
+- Fail, for a reason the uid map does not touch: apps never see the bind. vold bind-mounts /data/media into
+  /mnt/pass_through/0/emulated with a plain MS_BIND (system/vold Utils.cpp `BindMount`, not recursive), and the FUSE
+  daemon serves /storage/emulated from that copy, which has no submounts. An app's read of /sdcard/LordOS/<file>
+  gives ENOENT, its write lands in the empty folder under the bind (hidden), and LordOSShare refuses every drop
+  (`lstat failed: ENOENT`). The bind at /data/media/0/LordOS must therefore reach the pass-through copy too (a
+  recursive bind in vold, an image patch, or a second attach after vold's) before the ids question can be tested.
