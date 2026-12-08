@@ -34,11 +34,9 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.waydroid.multi_windows=true \
     waydroid.blacklist_apps=org.lordos.home
 
-# TEST (userdebug) images only: an 8 MiB log buffer, so a boot's hwcomposer and task lines are still
-# there when a test reads them (256 KiB is gone within a minute). A release (user) build keeps the default.
-ifneq ($(TARGET_BUILD_VARIANT),user)
-PRODUCT_PROPERTY_OVERRIDES += ro.logd.size=8M
-endif
+# TEST (userdebug) images only: an 8 MiB log buffer (etc/lordos-test-logd.rc). PRODUCT_PACKAGES_DEBUG is
+# installed in userdebug and eng builds, never in a user (release) build.
+PRODUCT_PACKAGES_DEBUG += lordos-test-logd.rc
 
 # LOCAL_PATH is not set while product makefiles are read; the path is spelled out.
 DEVICE_PACKAGE_OVERLAYS += device/lordos/lordos_android_x86_64/overlay

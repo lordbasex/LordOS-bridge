@@ -5,3 +5,11 @@ prebuilt_etc {
     sub_dir: "permissions",
     product_specific: true,
 }
+
+// TEST (userdebug) images only, through PRODUCT_PACKAGES_DEBUG.
+prebuilt_etc {
+    name: "lordos-test-logd.rc",
+    src: "lordos-test-logd.rc",
+    sub_dir: "init",
+    product_specific: true,
+}

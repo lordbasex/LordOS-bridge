@@ -1,0 +1,5 @@
+# TEST (userdebug) images only: an 8 MiB log buffer, so a boot's hwcomposer and task lines are still there when
+# a test reads them (256 KiB is gone within a minute). logd ignores ro.logd.size on a debuggable build unless
+# ro.hardware.type is automotive or desktop, so the size is set at run time, as `logcat -G` does.
+on property:init.svc.logd=running
+    exec - system log -- /system/bin/logcat -G 8M
