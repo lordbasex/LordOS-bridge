@@ -155,8 +155,9 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
   requested versionCode. While either runs, the state file carries `busy=install`, so the lifecycle never freezes or
   stops Android mid-install.
 - **`lord-fdroid --apk` is mandatory** in lord-server before anything goes to root: the APK's package, versionCode
-  and signer certificate SHA-256 (v3, else v2, else v1; more than one signer refused) must equal the verified
-  index's V line. The reader is `store/fdroid/apk.c` (see store/README.md).
+  and signer certificate SHA-256 must equal the verified index's V line. The signer is the one Android 16 verifies
+  (v3.1 for SDK 36, else v3, else v2, else v1); the index's signer may also equal one of the older certificates of
+  its proof-of-rotation whose links verified (a rotated app). The reader is `store/fdroid/apk.c` (see store/README.md).
 - **(i)** root re-reads the staged APK and verifies it in a sandbox before the install: size and SHA-256, then
   `lord-fdroid --apk` run sandboxed as the person; its package and versionCode must equal the action's arguments.
 - **(ii)** install, update and remove need a real person's click in the Store: person-only, Hands `'never'` (JS and

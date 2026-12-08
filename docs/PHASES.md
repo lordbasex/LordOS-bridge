@@ -207,8 +207,8 @@ with hardenings (i) and (ii); docs/ANDROID.md §4.2):
 | X10+ | `lord-fdroid --apk` (bridge `lordos-bridge-fdroid --apk`, `store/fdroid/apk.c`): the APK's package, versionCode and signer certificate SHA-256, mandatory in lord-server before any install; must equal the index's V line | parser |
 | X6+ | `lord-droid app <uid> install <package> <versionCode> <size>` (APK on stdin) and `app <uid> remove <package>`: `cmd package install -S <size> -i org.lordos.store` / `cmd package uninstall` in the container, fixed argv, no shell, the result confirmed from Android's package list; `busy=install` in the state file while they run; system apps and `com.android.*`, `org.lineageos.*`, `org.lordos.*` never removed | root program (X6) |
 
-The signer and package check that was still open here is now built: `--apk` reads the APK Signing Block (v3, then v2)
-or the v1 PKCS#7 and the binary AndroidManifest.xml in the same sandbox, and the trusted side compares all three
+The signer and package check that was still open here is now built: `--apk` reads the APK Signing Block (v3.1 for SDK
+36, then v3, then v2, with the proof-of-rotation's verified older certificates) or the v1 PKCS#7 and the binary AndroidManifest.xml in the same sandbox, and the trusted side compares all three
 with the index. The image's own apps are never removable. Bridge side built on branch `feat/store-install`; to confirm
 on the real image: `cmd package install -S` reading the APK from the stdin passed through `nsenter -a`, and Android
 accepting `-i org.lordos.store` while no such package is installed.

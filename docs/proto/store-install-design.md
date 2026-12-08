@@ -62,9 +62,10 @@ Recommended for the MVP; B replaces it later without changing the Store or the J
    button). JS gives no URL, size, hash or path.
 2. Downloads it (X11) into a sealed memfd, checks size and SHA-256 against the signed index.
 3. **APK identity check (required; built: `store/fdroid/apk.c`):** `lord-fdroid --apk` (same helper, same sandbox, the memfd as
-   fd 0) reads the APK's signing block (v2/v3) and its binary `AndroidManifest.xml`, and prints the package name,
-   `versionCode` and the signer certificate's SHA-256. lord-server refuses the APK unless all three equal the index
-   (`packageName`, `versionCode`, `manifest.signer.sha256`). Without this, a repository could serve a correctly
+   fd 0) reads the APK's signing block (v2/v3/v3.1) and its binary `AndroidManifest.xml`, and prints the package name,
+   `versionCode`, the SHA-256 of the signer certificate Android 16 verifies and the verified older certificates of
+   its proof-of-rotation. lord-server refuses the APK unless package and versionCode equal the index (`packageName`,
+   `versionCode`) and `manifest.signer.sha256` equals the signer or one of those older certificates. Without this, a repository could serve a correctly
    hashed APK that installs under another package name.
 4. Writes it, `O_EXCL`, 0600, into `~/.local/share/lordos/android/store/apk/<package>_<versionCode>.apk` (protected by
    X12, so no page and no `lord.fs` caller can swap it), then asks admin.c (below). The file is removed when the

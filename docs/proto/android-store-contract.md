@@ -8,8 +8,9 @@ docs/proto/store-install-design.md (option A, approved 2026-12-08 with hardening
 - Closed admin.c actions `android-app-install <pkg> <versionCode> <size> <sha256>` and `android-app-remove <pkg>`
   run `/usr/lib/lordos/bin/lord-droid app <uid> install <pkg> <versionCode> <size> <sha256>` (APK on stdin) and
   `app <uid> remove <pkg>`.
-- lord-server checks every APK with `lord-fdroid --apk` before anything goes to root: package, versionCode and
-  signer certificate SHA-256 must equal the verified index's `V` line.
+- lord-server checks every APK with `lord-fdroid --apk` before anything goes to root: package and versionCode must
+  equal the verified index's `V` line, and the `V` line's signer must equal the P line's signer (field 3) or one of
+  its verified lineage certificates (field 6).
 - (i) Root reads the person's APK exactly once into a private memfd while hashing, seals it
   (`F_SEAL_WRITE|F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL`), runs `lord-fdroid --apk` on that memfd (sandboxed, dropped
   to the person's uid; package and versionCode must equal the arguments) and hands the same sealed memfd to
@@ -34,8 +35,13 @@ docs/proto/store-install-design.md (option A, approved 2026-12-08 with hardening
 - `lord-fdroid <cert sha256> <lang>`: stdin entry.jar, fd 3 index-v2.json → R/C/A/D/S/V lines, E last
   (store/fdroid/fdindex.h).
 - `lord-fdroid --entry <cert sha256>`: stdin entry.jar → one N line.
-- `lord-fdroid --apk`: stdin the APK → `P\t<package>\t<versionCode>\t<signer sha256>\t<minSdk or -1>\n`, exit 0;
-  exit 3 bad input, 4 sandbox, 5 refused. Signer from v3, else v2, else v1; more than one signer refused.
+- `lord-fdroid --apk`: stdin the APK → `P\t<package>\t<versionCode>\t<signer sha256>\t<minSdk or -1>\t<lineage>\n`,
+  exit 0; exit 3 bad input, 4 sandbox, 5 refused. Signer: the one Android 16 (SDK 36) verifies — the v3.1 signer
+  whose SDK range contains 36, else the v3 one, else v2, else v1 (more than one v2 signer, or two v3/v3.1 signers
+  covering 36, refused). Lineage: empty, or up to 8 comma-separated SHA-256s (64 lowercase hex, distinct, never the
+  signer), oldest first: the certificates older than the signer in its proof-of-rotation from which every link up to
+  the signer verified (RSA PKCS#1 v1.5 SHA-256/512; DSA/ECDSA/PSS links stay unverified and cut the list there).
+  Matching rule: the index's signer must equal field 3 or one of field 6's certificates (store/README.md).
 
 ## lord-droid app verbs: exit codes
 

@@ -143,9 +143,16 @@ three** (checked: `commercial-evidence/{signal,whatsapp,anydesk}.bridge` vs `.js
 and is read correctly. This also matters for the F-Droid path (an index whose signer is the rotated certificate would
 never match); **to pass to whoever owns `apk.c` on the F-Droid/Izzy side** (not done by this work).
 
+**Fixed in the bridge (feat/store-install, 2026-12-08):** `--apk` now prints the SDK-36 signer (v3.1, else v3, else v2,
+else v1) and a 6th field, the older certificates of its proof-of-rotation whose links up to the signer all verified
+(RSA PKCS#1 v1.5 SHA-256/512; DSA/ECDSA/PSS links unverified). Re-run on the same APKs: Signal `4be4f6cd…` / lineage
+`29f34e5f…`, AnyDesk `c4f5781d…` / `74dc8452…`, WhatsApp `fb920d38…` / empty (DSA link). The F-Droid matching rule:
+the index signer equals field 3 or one of field 6's (store/README.md).
+
 ### 4.2 `lord-fdroid --apk-verify` (X10 extended, same helper, same sandbox, libc + `pkg/crypto.c`)
 
-A new mode; the `P` line of `--apk` stays as it is (the F-Droid path compares it with the index). Stdin the APK, then:
+A new mode; the `P` line of `--apk` keeps its own format (since 2026-12-08: the SDK-36 signer, then a 6th field with
+the verified older lineage certificates; §4.1), which the F-Droid path compares with the index. Stdin the APK, then:
 
 1. Signing block: v2 (`0x7109871a`), v3 (`0xf05368c0`), v3.1 (`0x1b93ad61`); the signer Android 36 binds is the v3.1
    signer whose `[minSdk,maxSdk]` contains 36, else the v3 one, else v2. More than one signer covering 36 → refused.
