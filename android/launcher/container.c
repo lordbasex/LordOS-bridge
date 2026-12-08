@@ -534,7 +534,8 @@ static void child(const DroidCfg *c) {
     wait_go();
     if (unshare(CLONE_NEWCGROUP)) cfail(123, "cgroup namespace");
     if (setresgid(0, 0, 0) || setgroups(0, NULL) || setresuid(0, 0, 0)) cfail(124, "become root of the namespace");
-    sethostname("lordos-android", 14);
+    /* Cosmetic: the container has its own UTS namespace, so a failure leaves only the inherited name in it. */
+    if (sethostname("lordos-android", 14)) { /* not fatal */ }
     snprintf(p, sizeof p, "%s/proc", c->root);
     if (mount("proc", p, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "hidepid=2,gid=3009")) cfail(125, "mount proc");
     snprintf(p, sizeof p, "%s/sys", c->root);
