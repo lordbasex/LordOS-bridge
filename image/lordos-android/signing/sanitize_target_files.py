@@ -11,7 +11,10 @@ next to the keys. So, fail closed:
 - META/ keeps only an allowlist of data files; Python files and anything named releasetools are dropped;
 - META/misc_info.txt is rewritten from signing/misc_info.allow: unknown keys abort, every value is checked,
   every tool key is forced to the trusted otatools name;
-- META/apexkeys.txt loses sign_tool and every path must be a plain name.
+- META/apexkeys.txt loses sign_tool and every path must be a plain name;
+- unpacked APEX payload trees (<PART>/.../apex/<dir>/..., left by a TEST flatten in the build's $OUT) are
+  dropped, and so are their META/*filesystem_config.txt lines: flatten_target_files.py makes them again from
+  the SIGNED APEXes, never from the build's unsigned payloads.
 
 Usage: sanitize_target_files.py <allowlist> <in.zip> <out.zip>   (run with python3 -I)
 """
@@ -35,6 +38,11 @@ ARG_FLAGS = {  # flag -> value pattern, for *_args keys
     "--header_version": r"[0-9]+",
 }
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.@+-]+$")
+# A directory inside an APEX folder (only .apex/.capex files belong there) is an unpacked payload tree.
+PAYLOAD_TREE = re.compile(r"^(SYSTEM|VENDOR|PRODUCT|SYSTEM_EXT|ODM)/(?:system_ext/|product/)?apex/[^/]+/")
+FSC_PREFIX = {"SYSTEM": "system/", "VENDOR": "vendor/", "PRODUCT": "product/", "SYSTEM_EXT": "system_ext/",
+              "ODM": "odm/"}
+PAYLOAD_LINE = re.compile(r"^(?:system|vendor|product|system_ext|odm)/(?:system_ext/|product/)?apex/[^/ ]+/")
 
 
 class Refused(Exception):
@@ -130,6 +138,12 @@ def check_apkcerts(data):
     return data
 
 
+def drop_payload_lines(data):
+    """fs_config lines of unpacked payload trees go with the trees (see PAYLOAD_TREE)."""
+    keep = [l for l in data.decode("utf-8").splitlines(True) if not PAYLOAD_LINE.match(l)]
+    return "".join(keep).encode()
+
+
 def is_symlink(info):
     return (info.external_attr >> 16) & 0o170000 == 0o120000
 
@@ -154,6 +168,9 @@ def sanitize(allow, src, dst):
                     if "/".join(parts[:n]) in links:
                         raise Refused(f"{name!r} sits beneath a symlink entry")
                 top = parts[0]
+                if PAYLOAD_TREE.match(name):
+                    dropped.append(name)
+                    continue
                 if top in DROPPED_TOP or name.endswith(".py") or "releasetools" in name.lower():
                     dropped.append(name)
                     continue
@@ -169,6 +186,8 @@ def sanitize(allow, src, dst):
                         data = rewrite_apexkeys(data)
                     elif name == "META/apkcerts.txt":
                         data = check_apkcerts(data)
+                    elif name.endswith("filesystem_config.txt"):
+                        data = drop_payload_lines(data)
                     zout.writestr(zipfile.ZipInfo(name, i.date_time), data)
                     continue
                 if top not in PARTITIONS:

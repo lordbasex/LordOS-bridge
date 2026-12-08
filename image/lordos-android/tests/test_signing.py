@@ -20,6 +20,8 @@ ALLOW = os.path.join(SIGNING, "misc_info.allow")
 SANDBOX = os.path.join(SIGNING, "sandbox.sh")
 EXTRACT = os.path.join(SIGNING, "extract_zip.py")
 SIGN = os.path.join(HERE, "..", "sign.sh")
+FLATTEN = os.path.join(SIGNING, "flatten_target_files.py")
+CHECKFLAT = os.path.join(SIGNING, "check_flattened.py")
 
 GOOD_MISC = "recovery_api_version=3\nfstab_version=2\nsystem_fs_type=ext4\nsystem_size=2147483648\nextfs_sparse_flag=-s\n"
 
@@ -137,6 +139,174 @@ class Sanitize(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("mke2fs") or os.path.exists("/usr/sbin/mke2fs"), "needs e2fsprogs")
+class SanitizePayloadTrees(Sanitize):
+    def test_build_side_payload_trees_and_their_fs_config_lines_dropped(self):
+        fsc = ("system/apex/com.x.apex 0 0 644 capabilities=0x0\n"
+               "system/apex/com.x/ 0 0 755 capabilities=0x0\n"
+               "system/apex/com.x/bin/t 0 2000 755 capabilities=0x0\n"
+               "system/build.prop 0 0 644 capabilities=0x0\n")
+        p, dst = self.run_sanitize(self.base() + [
+            ("SYSTEM/apex/com.x.apex", "apex"), ("SYSTEM/apex/com.x/bin/t", "unsigned payload"),
+            ("SYSTEM/system_ext/apex/com.v/lib64/l.so", "x"), ("META/filesystem_config.txt", fsc)])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with zipfile.ZipFile(dst) as z:
+            names = z.namelist()
+            self.assertIn("SYSTEM/apex/com.x.apex", names)
+            self.assertFalse([n for n in names if n.startswith(("SYSTEM/apex/com.x/", "SYSTEM/system_ext/apex/com.v/"))])
+            out = z.read("META/filesystem_config.txt").decode()
+        self.assertEqual(out, "system/apex/com.x.apex 0 0 644 capabilities=0x0\nsystem/build.prop 0 0 644 capabilities=0x0\n")
+
+
+FAKE_DEAPEXER = """#!/bin/sh
+# fake deapexer: [--debugfs_path P --fsckerofs_path P] info|extract APEX [DEST]
+while [ "${1#--}" != "$1" ]; do shift 2; done
+case $1 in
+  info) n=$(basename "$2"); echo "{\\"name\\": \\"${n%.apex}\\"}" ;;
+  extract) mkdir -p "$3/bin" "$3/lib64"; cp "$2" "$3/apex_manifest.pb"; echo tool > "$3/bin/tool"
+           echo lib > "$3/lib64/libx.so"; ln -s libx.so "$3/lib64/liby.so" ;;
+esac
+"""
+FAKE_FS_CONFIG = """#!/bin/sh
+# fake fs_config -C -D DIR -R PREFIX: one line per path read
+while read -r p; do
+  case $p in */) echo "$p 0 0 755 capabilities=0x0" ;; */bin/*) echo "$p 0 2000 755 capabilities=0x0" ;;
+  *) echo "$p 0 0 644 capabilities=0x0" ;; esac
+done
+"""
+
+
+class Flatten(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.tools = os.path.join(self.d, "otatools")
+        os.makedirs(os.path.join(self.tools, "bin"))
+        for n, body in (("deapexer", FAKE_DEAPEXER), ("fs_config", FAKE_FS_CONFIG)):
+            p = os.path.join(self.tools, "bin", n)
+            with open(p, "w") as f:
+                f.write(body)
+            os.chmod(p, 0o755)
+        self.signed = os.path.join(self.d, "signed.zip")
+        with zipfile.ZipFile(self.signed, "w") as z:
+            z.writestr("META/misc_info.txt", GOOD_MISC)
+            z.writestr("META/filesystem_config.txt", "system/build.prop 0 0 644 capabilities=0x0\n")
+            z.writestr("META/vendor_filesystem_config.txt", "vendor/build.prop 0 0 644 capabilities=0x0\n")
+            z.writestr("SYSTEM/build.prop", "ro.build.tags=release-keys\n")
+            z.writestr("SYSTEM/apex/com.a.apex", "manifest a")
+            z.writestr("SYSTEM/system_ext/apex/com.v.apex", "manifest v")
+            z.writestr("VENDOR/apex/com.h.apex", "manifest h")
+            z.writestr(symlink_info("SYSTEM/bin/sh"), "toybox")
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def flatten(self, src=None):
+        out = os.path.join(self.d, "flat.zip")
+        if os.path.exists(out):
+            os.unlink(out)
+        p = subprocess.run([sys.executable, "-I", FLATTEN, src or self.signed, out, self.tools],
+                           capture_output=True, text=True)
+        return p, out
+
+    def check(self, flat, signed=None):
+        return subprocess.run([sys.executable, "-I", CHECKFLAT, "zip", signed or self.signed, flat],
+                              capture_output=True, text=True)
+
+    def rewrite(self, src, dst, change=None, add=()):
+        with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w") as zo:
+            for i in zi.infolist():
+                data = zi.read(i)
+                if change and i.filename in change:
+                    data = change[i.filename]
+                zo.writestr(i, data)
+            for n, data in add:
+                zo.writestr(n, data)
+        return dst
+
+    def test_flatten_then_check_passes(self):
+        p, flat = self.flatten()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        c = self.check(flat)
+        self.assertEqual(c.returncode, 0, c.stderr)
+        self.assertIn("3 APEXes flattened", c.stdout)
+        with zipfile.ZipFile(flat) as z:
+            self.assertEqual(z.read("SYSTEM/apex/com.a/lordos-apex-file"), b"com.a.apex\n")
+            self.assertEqual(z.read("SYSTEM/system_ext/apex/com.v/apex_manifest.pb"), b"manifest v")
+            link = z.getinfo("SYSTEM/apex/com.a/lib64/liby.so")
+            self.assertEqual((link.external_attr >> 16) & 0o170000, 0o120000)
+            self.assertIn("system/apex/com.a/bin/tool 0 2000 755 capabilities=0x0",
+                          z.read("META/filesystem_config.txt").decode())
+            self.assertIn("vendor/apex/com.h/ 0 0 755 capabilities=0x0",
+                          z.read("META/vendor_filesystem_config.txt").decode())
+
+    def test_existing_payload_tree_in_input_refused(self):
+        src = self.rewrite(self.signed, os.path.join(self.d, "planted.zip"),
+                           add=[("SYSTEM/apex/com.a/bin/tool", "planted")])
+        p, _ = self.flatten(src)
+        self.assertNotEqual(p.returncode, 0)
+
+    def test_changed_original_entry_detected(self):
+        _, flat = self.flatten()
+        bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), change={"SYSTEM/build.prop": b"evil"})
+        c = self.check(bad)
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("changed: SYSTEM/build.prop", c.stderr)
+
+    def test_file_added_outside_a_payload_tree_detected(self):
+        _, flat = self.flatten()
+        bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), add=[("SYSTEM/etc/init/evil.rc", "x")])
+        c = self.check(bad)
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("added outside an APEX payload tree: SYSTEM/etc/init/evil.rc", c.stderr)
+
+    def test_unflattened_apex_detected(self):
+        c = self.check(self.signed)
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("not flattened (or flattened twice): SYSTEM/apex/com.a.apex", c.stderr)
+
+    def test_fs_config_line_with_capabilities_or_other_owner_detected(self):
+        _, flat = self.flatten()
+        with zipfile.ZipFile(flat) as z:
+            fsc = z.read("META/filesystem_config.txt").decode()
+        for evil in (fsc.replace("bin/tool 0 2000 755 capabilities=0x0", "bin/tool 0 2000 755 capabilities=0x1000"),
+                     fsc.replace("bin/tool 0 2000 755", "bin/tool 0 2000 6755"),
+                     fsc.replace("bin/tool 0 2000", "bin/tool 1000 2000"),
+                     fsc + "system/etc/init/x.rc 0 0 644 capabilities=0x0\n"):
+            bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), change={"META/filesystem_config.txt": evil})
+            c = self.check(bad)
+            self.assertNotEqual(c.returncode, 0, evil)
+
+    def test_original_fs_config_line_changed_detected(self):
+        _, flat = self.flatten()
+        with zipfile.ZipFile(flat) as z:
+            fsc = z.read("META/filesystem_config.txt").decode()
+        bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), change={
+            "META/filesystem_config.txt": fsc.replace("system/build.prop 0 0 644", "system/build.prop 0 0 666")})
+        c = self.check(bad)
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("original lines changed", c.stderr)
+
+    def tree(self, flattened):
+        root = os.path.join(self.d, "tree")
+        shutil.rmtree(root, ignore_errors=True)
+        os.makedirs(os.path.join(root, "system", "apex", "com.a"))
+        with open(os.path.join(root, "system", "apex", "com.a.apex"), "w") as f:
+            f.write("x")
+        if flattened:
+            with open(os.path.join(root, "system", "apex", "com.a", "lordos-apex-file"), "w") as f:
+                f.write("com.a.apex\n")
+            with open(os.path.join(root, "system", "apex", "com.a", "apex_manifest.pb"), "w") as f:
+                f.write("m")
+        return subprocess.run([sys.executable, "-I", CHECKFLAT, "tree", root], capture_output=True, text=True)
+
+    def test_tree_check(self):
+        c = self.tree(True)
+        self.assertEqual(c.returncode, 0, c.stderr)
+        self.assertIn("1 APEXes flattened", c.stdout)
+        c = self.tree(False)
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("not flattened: system/apex/com.a.apex", c.stderr)
+
+
 class CompareImage(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -195,6 +365,33 @@ class CompareImage(unittest.TestCase):
         p = self.compare(self.image_of(root))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("only in image (root): init.evil.rc", p.stderr)
+
+
+class CompareImageZip(CompareImage):
+    """The --zip form: the verified tree read from the zip, symlinks compared as symlinks."""
+
+    def zip_of(self, link_as_file=False):
+        z = os.path.join(self.d, "tf.zip")
+        with zipfile.ZipFile(z, "w") as zz:
+            zz.writestr("SYSTEM/etc/a", "hi\n")
+            if link_as_file:
+                zz.writestr("SYSTEM/sh", "/system/bin/sh")
+            else:
+                zz.writestr(symlink_info("SYSTEM/sh"), "/system/bin/sh")
+        return z
+
+    def compare_zip(self, extracted, z):
+        return subprocess.run([sys.executable, "-I", COMPARE, extracted, "--zip", z, "SYSTEM"],
+                              capture_output=True, text=True)
+
+    def test_zip_identical(self):
+        p = self.compare_zip(self.image_of(self.tree), self.zip_of())
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_zip_link_versus_file_detected(self):
+        p = self.compare_zip(self.image_of(self.tree), self.zip_of(link_as_file=True))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("differs: sh", p.stderr)
 
 
 def read(path):

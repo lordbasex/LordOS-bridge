@@ -152,6 +152,14 @@ Recommendation: (2), because it keeps the container unprivileged with no new exc
 1–2 days (port the flattened path into apexd 16, build-time unpacking, 3–5 incremental builds of 30–60 min).
 (1) is smaller in code but adds a root-side step.
 
+**Done: option (2)** (apexd patch `0001-apexd-flattened-payloads`, `ro.lordos.apex.flattened`). Payloads are
+unpacked in two places, with the same result:
+- TEST images: `build-host.sh build` runs `flatten-apex.py` on `$OUT`.
+- Signed releases: `sign.sh` runs `signing/flatten_target_files.py` on the signed target-files, after the
+  signature checks and before the images are made (§6). It unpacks the signed payloads, not the build's.
+
+A release whose image holds any `.apex` without its unpacked payload fails in `sign.sh` and is never written.
+
 ## 4. What is removed, and why
 
 Removed by `LordOSSlim` (`device/lordos/lordos_android_x86_64/Android.mk`, `LOCAL_OVERRIDES_PACKAGES`). To re-add one,
@@ -362,14 +370,20 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
       `--hash_algorithm`, `--rollback_index`, `--os_version`, `--os_patch_level` and `--header_version`.
       `avb_enable` must be false (the signing side has no AVB keys yet), the tool keys are forced to the trusted
       otatools names, and `tool_extensions` is removed;
-    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names.
+    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names;
+    - unpacked APEX payload trees (`<PART>/apex/<dir>/…`, left in `$OUT` by a TEST flatten) and their
+      `META/*filesystem_config.txt` lines are dropped. Only the signed APEXes are unpacked, in the next step.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (31 cases: a malicious `misc_info`, a
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (59 cases, among them: a malicious `misc_info`, a
     planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
     step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
     dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
-    extractor (link destinations and sources refused)).
+    extractor (link destinations and sources refused); and for the flattening: build-side payload trees and
+    their `fs_config` lines dropped, flatten then check passes, a payload tree planted in the input refused, a
+    changed entry, a file added outside a payload tree, an unflattened APEX, an `fs_config` line with capabilities,
+    setuid, another owner or an extra path, an original line changed, the image-tree check, and link versus
+    file in the zip comparison).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
     `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
@@ -386,12 +400,33 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     signature checks, the reference tree for the image comparison and the signed target-files that is installed
     all come from that copy, which those steps see read-only at most (`add_img_to_target_files -a`, which rewrites
     its zip, gets a copy in its scratch dir). Our certificate digests live in a directory no sandbox sees.
+  - **Flattened APEXes, from the signed APEXes (§3.5).** lord-droid cannot loop-mount an APEX payload, so a
+    release image needs every pre-installed payload unpacked next to its `.apex`, exactly as the TEST build does in
+    `$OUT` (`flatten-apex.py`). After the signature checks, `signing/flatten_target_files.py` runs in a no-key
+    sandbox on a copy of the verified signed target-files. It uses the trusted otatools' `deapexer` to unpack
+    each `.apex`/`.capex` under `SYSTEM/apex`, `SYSTEM/system_ext/apex`, `SYSTEM/product/apex`, `VENDOR/apex` (and
+    the other partitions' `apex/`) into `<dir>/<manifest name>/`, adds `lordos-apex-file`, and appends each new
+    path's line to the partition's `META/*filesystem_config.txt`. The lines come from the otatools' `fs_config`
+    reading the image's own `etc/fs_config_{dirs,files}`, which is how the build writes those files, so modes
+    and owners match the TEST image. The shell then checks the result with `signing/check_flattened.py zip`:
+    - every entry of the verified zip is there with the same bytes and type;
+    - the only additions are payload trees next to an APEX whose `lordos-apex-file` names it, each with an
+      `apex_manifest.pb`;
+    - every APEX has exactly one such tree;
+    - the appended `fs_config` lines name exactly the added paths, as uid 0, gid root or shell, mode 0755 or
+      0644 and no capabilities. Anything else stops the release.
+
+    The images are built from that checked zip.
   - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
     images are rebuilt from the verified signed copy. Each `system.img`/`vendor.img` must be ext4 (an erofs check
     is not written yet, so erofs fails closed) and must carry no AVB footer (no AVB is configured). It is then
-    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the verified
-    `SYSTEM/`/`VENDOR/` tree (`signing/compare_image_tree.py`). Only `lost+found` may exist in the image alone.
-    With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
+    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the
+    `SYSTEM/`/`VENDOR/` tree of the checked zip (`signing/compare_image_tree.py --zip`). The tree is read straight
+    from the zip, so a symlink is compared as a symlink. The extractor writes links as plain files, and the old
+    tree comparison would have failed on the 279 symlinks of `/system`. Only `lost+found` may exist in the image
+    alone. With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
+    Then `check_flattened.py tree` checks the extracted image itself: **any `.apex` or `.capex` left without its
+    payload tree fails the release.** A `system.img` with no flattened APEX at all fails too.
   - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is
     missing; if the passphrase does not open them; or if, after `sign_target_files_apks -o -d <keys>
     --extra_apks/--extra_apex_payload_key <each APEX>`, any APK, APEX or CAPEX has a signer certificate that is not
