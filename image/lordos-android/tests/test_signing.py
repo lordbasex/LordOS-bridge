@@ -6,6 +6,7 @@ Run: python3 -I image/lordos-android/tests/test_signing.py
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ EXTRACT = os.path.join(SIGNING, "extract_zip.py")
 SIGN = os.path.join(HERE, "..", "sign.sh")
 FLATTEN = os.path.join(SIGNING, "flatten_target_files.py")
 CHECKFLAT = os.path.join(SIGNING, "check_flattened.py")
+CHECKMETA = os.path.join(SIGNING, "check_image_meta.py")
 
 GOOD_MISC = "recovery_api_version=3\nfstab_version=2\nsystem_fs_type=ext4\nsystem_size=2147483648\nextfs_sparse_flag=-s\n"
 
@@ -285,6 +287,53 @@ class Flatten(unittest.TestCase):
         self.assertNotEqual(c.returncode, 0)
         self.assertIn("original lines changed", c.stderr)
 
+    def renamed_tree(self, new_base):
+        """flat.zip with SYSTEM/apex/com.a/ moved to new_base/."""
+        _, flat = self.flatten()
+        out = os.path.join(self.d, "moved.zip")
+        with zipfile.ZipFile(flat) as zi, zipfile.ZipFile(out, "w") as zo:
+            for i in zi.infolist():
+                data = zi.read(i)
+                if i.filename.startswith("SYSTEM/apex/com.a/"):
+                    i = zipfile.ZipInfo(new_base + i.filename[len("SYSTEM/apex/com.a"):], i.date_time) \
+                        if not ((i.external_attr >> 16) & 0o170000 == 0o120000) else i
+                    if i.filename.startswith("SYSTEM/apex/com.a/"):
+                        continue
+                zo.writestr(i, data)
+        return out
+
+    def test_payload_tree_name_must_be_plain(self):
+        c = self.check(self.renamed_tree("SYSTEM/apex/.com.a"))
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("bad payload tree name: SYSTEM/apex/.com.a", c.stderr)
+
+    def test_dot_dotdot_and_empty_parts_refused(self):
+        _, flat = self.flatten()
+        for evil in ("SYSTEM/apex/com.a/../../etc/init/x.rc", "SYSTEM/apex/com.a/./x", "SYSTEM/apex/com.a//x"):
+            bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), add=[(evil, "x")])
+            c = self.check(bad)
+            self.assertNotEqual(c.returncode, 0, evil)
+            self.assertIn("unsafe added entry", c.stderr, evil)
+
+    def test_added_entry_beneath_a_symlink_refused(self):
+        _, flat = self.flatten()
+        # beneath an added link (lib64/liby.so is one) and beneath an original link (SYSTEM/bin/sh)
+        for evil in ("SYSTEM/apex/com.a/lib64/liby.so/x", "SYSTEM/bin/sh/x"):
+            bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), add=[(evil, "x")])
+            c = self.check(bad)
+            self.assertNotEqual(c.returncode, 0, evil)
+            self.assertIn("added entry beneath a symlink", c.stderr, evil)
+
+    def test_added_entry_of_another_type_refused(self):
+        _, flat = self.flatten()
+        for mode in (0o010644, 0o020644, 0o060644, 0o140644):   # fifo, char, block device, socket
+            fifo = zipfile.ZipInfo("SYSTEM/apex/com.a/dev")
+            fifo.external_attr = mode << 16
+            bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), add=[(fifo, "")])
+            c = self.check(bad)
+            self.assertNotEqual(c.returncode, 0, oct(mode))
+            self.assertIn("type other than file", c.stderr, oct(mode))
+
     def tree(self, flattened):
         root = os.path.join(self.d, "tree")
         shutil.rmtree(root, ignore_errors=True)
@@ -392,6 +441,94 @@ class CompareImageZip(CompareImage):
         p = self.compare_zip(self.image_of(self.tree), self.zip_of(link_as_file=True))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("differs: sh", p.stderr)
+
+
+class ImageMeta(unittest.TestCase):
+    """check_image_meta.py on a real ext4 image whose owners, modes and capabilities debugfs sets."""
+
+    FSC = ("system/ 0 0 755 capabilities=0x0\n"
+           "system/bin/ 0 2000 755 capabilities=0x0\n"
+           "system/bin/t 0 2000 755 capabilities=0x1000\n"
+           "system/bin/l 0 0 644 capabilities=0x0\n"
+           "system/etc/ 0 0 755 capabilities=0x0\n"
+           "system/etc/a 0 0 644 capabilities=0x0\n")
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.mke2fs = shutil.which("mke2fs") or "/usr/sbin/mke2fs"
+        self.debugfs = shutil.which("debugfs") or "/usr/sbin/debugfs"
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def run_case(self, edits=(), fsc=None, cap=0x1000):
+        root = os.path.join(self.d, "root")
+        shutil.rmtree(root, ignore_errors=True)
+        os.makedirs(os.path.join(root, "system", "bin"))
+        os.makedirs(os.path.join(root, "system", "etc"))
+        with open(os.path.join(root, "system", "bin", "t"), "w") as f:
+            f.write("t")
+        with open(os.path.join(root, "system", "etc", "a"), "w") as f:
+            f.write("a")
+        os.symlink("t", os.path.join(root, "system", "bin", "l"))
+        img = os.path.join(self.d, "system.img")
+        subprocess.run([self.mke2fs, "-q", "-F", "-t", "ext4", "-d", root, img, "8M"], check=True)
+        capf = os.path.join(self.d, "cap")
+        with open(capf, "wb") as f:
+            f.write(struct.pack("<IIIII", 0x02000001, cap & 0xffffffff, 0, cap >> 32, 0))
+        w = ["sif / uid 0", "sif / gid 0", "sif /lost+found uid 0", "sif /lost+found gid 0"]
+        for p, mode, gid in (("/system", "040755", 0), ("/system/bin", "040755", 2000),
+                             ("/system/bin/t", "0100755", 2000), ("/system/etc", "040755", 0),
+                             ("/system/etc/a", "0100644", 0), ("/system/bin/l", None, 0)):
+            w += [f"sif {p} uid 0", f"sif {p} gid {gid}"] + ([f"sif {p} mode {mode}"] if mode else [])
+        if cap:
+            w.append(f"ea_set -f {capf} /system/bin/t security.capability")
+        w += list(edits)
+        wf = os.path.join(self.d, "w")
+        with open(wf, "w") as f:
+            f.write("\n".join(w) + "\n")
+        subprocess.run([self.debugfs, "-w", "-f", wf, img], capture_output=True, check=True)
+        out = os.path.join(self.d, "x")
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out)
+        subprocess.run([self.debugfs, "-R", f"rdump / {out}", img], capture_output=True)
+        cmds = os.path.join(self.d, "cmds")
+        if os.path.exists(cmds):
+            os.unlink(cmds)
+        subprocess.run([sys.executable, "-I", CHECKMETA, "cmds", out, cmds], check=True, capture_output=True)
+        so, se = os.path.join(self.d, "so"), os.path.join(self.d, "se")
+        with open(so, "w") as o, open(se, "w") as e:
+            subprocess.run([self.debugfs, "-f", cmds, img], stdout=o, stderr=e)
+        z = os.path.join(self.d, "flat.zip")
+        with zipfile.ZipFile(z, "w") as zz:
+            zz.writestr("META/filesystem_config.txt", fsc if fsc is not None else self.FSC)
+        return subprocess.run([sys.executable, "-I", CHECKMETA, "check", so, se, z, "SYSTEM"],
+                              capture_output=True, text=True)
+
+    def test_matching_image_passes(self):
+        p = self.run_case()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("6 entries match", p.stdout)
+
+    def test_owner_change_detected(self):
+        p = self.run_case(edits=["sif /system/etc/a uid 1000"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("owner 1000:0 instead of 0:0: system/etc/a", p.stderr)
+
+    def test_setuid_detected(self):
+        p = self.run_case(edits=["sif /system/etc/a mode 0104644"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("mode 4644 instead of 644: system/etc/a", p.stderr)
+
+    def test_capability_change_detected(self):
+        p = self.run_case(cap=0x200000)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("capabilities 0x200000 instead of 0x1000: system/bin/t", p.stderr)
+
+    def test_entry_without_fs_config_line_detected(self):
+        p = self.run_case(fsc=self.FSC.replace("system/etc/a 0 0 644 capabilities=0x0\n", ""))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no fs_config line: system/etc/a", p.stderr)
 
 
 def read(path):

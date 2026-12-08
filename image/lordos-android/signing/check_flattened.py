@@ -32,6 +32,9 @@ FS_CONFIG = {
 }
 META_FSC = {v[0]: k for k, v in FS_CONFIG.items()}
 STAMP = "lordos-apex-file"
+# The payload tree's directory is the APEX manifest name: a plain name, never "." or "..".
+TREE_NAME = re.compile(r"^[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*$")
+TYPES = {0: None, 0o100000: "f", 0o040000: "d", 0o120000: "l"}
 FSC_LINE = re.compile(r"^(\S+) 0 (0|2000) (0?755|0?644) capabilities=0x0$")
 
 
@@ -90,11 +93,27 @@ def check_zip(signed, flat):
                 bad.append(f"not flattened (or flattened twice): {n}")
                 continue
             base = stamps[0][: -len("/" + STAMP)]
+            tree_name = base.rsplit("/", 1)[1]
+            if not TREE_NAME.match(tree_name) or tree_name in (".", ".."):
+                bad.append(f"bad payload tree name: {base}")
+                continue
             if base + "/apex_manifest.pb" not in fi:
                 bad.append(f"{base}: no apex_manifest.pb")
             trees[base] = part
-        for n in fi:
+        links = {n.rstrip("/") for n, i in fi.items() if kind(i) == "l"}
+        for n, i in fi.items():
             if n in si:
+                continue
+            parts = n.rstrip("/").split("/")
+            if n.startswith("/") or "\\" in n or any(p in ("", ".", "..") for p in parts):
+                bad.append(f"unsafe added entry: {n!r}")
+                continue
+            t = (i.external_attr >> 16) & 0o170000
+            if t not in TYPES or (TYPES[t] == "d" and not i.is_dir()) or (i.is_dir() and TYPES[t] not in (None, "d")):
+                bad.append(f"added entry of a type other than file, directory or symlink: {n!r}")
+                continue
+            if any("/".join(parts[:k]) in links for k in range(1, len(parts))):
+                bad.append(f"added entry beneath a symlink: {n}")
                 continue
             base = next((b for b in trees if n == b + "/" or n.startswith(b + "/")), None)
             if base is None:

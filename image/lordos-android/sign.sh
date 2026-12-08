@@ -202,6 +202,14 @@ for i in system vendor; do
     # symlinks are compared as symlinks.
     python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" --zip "$REF/flat.zip" "${i^^}" \
         || die "$i.img does not match the verified tree"
+    # Owners, modes and capabilities too (rdump keeps neither owners nor xattrs): debugfs lists every directory
+    # and reads every file's capability in a sandbox; the shell compares that with the checked fs_config.
+    m=$(new_scratch)
+    python3 -I "$HERE/signing/check_image_meta.py" cmds "$s/check" "$m/cmds" >/dev/null
+    sandboxed "$m" --ro "$IMG" debugfs -f "$m/cmds" "$IMG/x/$i.img" > "$m/out" 2> "$m/err" || true
+    take_file "$m/out" && take_file "$m/err" || die "debugfs gave no metadata for $i.img"
+    python3 -I "$HERE/signing/check_image_meta.py" check "$m/out" "$m/err" "$REF/flat.zip" "${i^^}" \
+        || die "$i.img: owners, modes or capabilities differ from the checked fs_config"
     # No APEX may be left unflattened: lord-droid could not activate it and Android would not boot (§3.5).
     flat=$(python3 -I "$HERE/signing/check_flattened.py" tree "$s/check") || die "$i.img has an unflattened APEX"
     echo "$i.img: $flat"

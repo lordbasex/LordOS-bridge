@@ -375,15 +375,16 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
       `META/*filesystem_config.txt` lines are dropped. Only the signed APEXes are unpacked, in the next step.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (59 cases, among them: a malicious `misc_info`, a
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (68 cases, among them: a malicious `misc_info`, a
     planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
     step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
     dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
     extractor (link destinations and sources refused); and for the flattening: build-side payload trees and
     their `fs_config` lines dropped, flatten then check passes, a payload tree planted in the input refused, a
     changed entry, a file added outside a payload tree, an unflattened APEX, an `fs_config` line with capabilities,
-    setuid, another owner or an extra path, an original line changed, the image-tree check, and link versus
-    file in the zip comparison).
+    setuid, another owner or an extra path, an original line changed, a tree named `.x`, `..`/`.`/empty parts, an
+    entry beneath an added or original symlink, fifo/device/socket entries, the image-tree check, link versus file
+    in the zip comparison; and on a real ext4 image, owner, setuid, capability and missing-line differences).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
     `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
@@ -414,7 +415,12 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
       `apex_manifest.pb`;
     - every APEX has exactly one such tree;
     - the appended `fs_config` lines name exactly the added paths, as uid 0, gid root or shell, mode 0755 or
-      0644 and no capabilities. Anything else stops the release.
+      0644 and no capabilities;
+    - added entries get the same path checks the sanitizer gives the original ones: tree names are plain names
+      (`^[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*$`, never `.` or `..`), no `..`, `.` or empty parts, nothing beneath a
+      symlink entry (added or original), and only files, directories and symlinks.
+
+    Anything else stops the release.
 
     The images are built from that checked zip.
   - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
@@ -425,6 +431,10 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     from the zip, so a symlink is compared as a symlink. The extractor writes links as plain files, and the old
     tree comparison would have failed on the 279 symlinks of `/system`. Only `lost+found` may exist in the image
     alone. With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
+    `debugfs rdump` keeps neither owners nor xattrs, so `signing/check_image_meta.py` compares those
+    separately. A sandboxed debugfs lists every directory and reads every file's `security.capability`, and each
+    entry's uid, gid, permission bits (setuid included) and capability mask must equal its line in the checked
+    zip's `fs_config`. An entry without a line fails, and so does a directory or file debugfs did not report on.
     Then `check_flattened.py tree` checks the extracted image itself: **any `.apex` or `.capex` left without its
     payload tree fails the release.** A `system.img` with no flattened APEX at all fails too.
   - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is
