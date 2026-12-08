@@ -225,7 +225,7 @@ static void app_on_signal(int sig) {
     (void)sig;
     app_stop = 1;
     pid_t ch = app_child;
-    if (ch > 0) kill(ch, SIGKILL);
+    if (ch > 0) kill(-ch, SIGKILL);     /* the step's own process group: nsenter and the command it forked */
 }
 
 /* argv (no shell) with stdin = in_fd (or /dev/null when -1), stdout and stderr into out; killed after secs or on
@@ -236,6 +236,9 @@ static int app_run(const char **argv, int in_fd, char *out, size_t cap, int secs
     if (app_stop || pipe2(pfd, O_CLOEXEC)) return -1;
     pid_t p = fork();
     if (p == 0) {
+        /* a process group of its own: nsenter forks once more to enter the pid namespace, and a timeout or SIGTERM
+         * must stop that child (the command inside Android) too, not only nsenter */
+        setpgid(0, 0);
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         signal(SIGHUP, SIG_DFL);
@@ -246,8 +249,9 @@ static int app_run(const char **argv, int in_fd, char *out, size_t cap, int secs
     }
     close(pfd[1]);
     if (p < 0) { close(pfd[0]); return -1; }
+    setpgid(p, p);
     app_child = p;
-    if (app_stop) kill(p, SIGKILL);
+    if (app_stop) kill(-p, SIGKILL);
     int killed = 0;
     size_t n = 0;
     struct timespec t0;
@@ -257,7 +261,7 @@ static int app_run(const char **argv, int in_fd, char *out, size_t cap, int secs
         clock_gettime(CLOCK_MONOTONIC, &t);
         long left = (long)secs * 1000 - ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
         struct pollfd pf = { .fd = pfd[0], .events = POLLIN };
-        if (app_stop || left <= 0) { kill(p, SIGKILL); killed = 1; break; }
+        if (app_stop || left <= 0) { kill(-p, SIGKILL); killed = 1; break; }
         int pr = poll(&pf, 1, (int)(left < 500 ? left : 500));
         if (pr < 0 && errno == EINTR) continue;
         if (pr <= 0) continue;
@@ -272,6 +276,9 @@ static int app_run(const char **argv, int in_fd, char *out, size_t cap, int secs
     out[n] = 0;
     close(pfd[0]);
     int st = 0;
+    siginfo_t si;
+    while (waitid(P_PID, (id_t)p, &si, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+    kill(-p, SIGKILL);                  /* nothing of the step outlives it (the group stays ours until p is reaped) */
     while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
     app_child = 0;
     if (killed || app_stop) return -2;
@@ -292,13 +299,16 @@ static void app_busy(const DroidCfg *c, int on) {
     snprintf(p, sizeof p, "%s/state", c->run);
     snprintf(tmp, sizeof tmp, "%s.app.tmp", p);
     int fd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    mode_t mode = 0644;
+    if (fd >= 0 && !fstat(fd, &st)) mode = st.st_mode & 0777;   /* keep the supervisor's mode, whatever our umask */
     ssize_t n = fd >= 0 ? read(fd, in, sizeof in) : -1;
     if (fd >= 0) close(fd);
     long m = n >= 0 && (size_t)n < sizeof in ? droid_state_busy(in, (size_t)n, on, out, sizeof out) : -1;
     if (m >= 0) {
         int w = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (w >= 0) {
-            int ok = write(w, out, (size_t)m) == (ssize_t)m;
+            int ok = write(w, out, (size_t)m) == (ssize_t)m && !fchmod(w, mode);
             close(w);
             if (!ok || rename(tmp, p)) unlink(tmp);
         }

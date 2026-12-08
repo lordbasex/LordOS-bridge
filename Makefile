@@ -39,6 +39,7 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
       build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/droidwm-test build/pulse-test build/droidhal-test build/share-test
 	./build/detect-test
 	./build/droid-test
+	sh tests/droid_app_cli_test.sh
 	./build/share-test
 	./build/droidhal-test
 	./build/droidwm-test
