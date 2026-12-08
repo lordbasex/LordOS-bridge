@@ -1,7 +1,8 @@
 # "Comerciales": official vendor APKs for the Store (research, 2026-12-08)
 
-Status: research summary. The per-app JSON and the evidence files were lost in a reboot (scratchpad); the entries
-must be re-checked when the signed list is built anyway. Rules (maintainer, 2026-12-08): a LordOS-curated list signed
+Status: research summary, **re-verified 2026-12-08 (second pass, below)**. The first pass's evidence was lost in a
+reboot; the second pass's evidence is kept in `commercial-evidence/` and the result is
+[commercial-list.draft.json](commercial-list.draft.json); the design is [store-commercial-design.md](store-commercial-design.md). Rules (maintainer, 2026-12-08): a LordOS-curated list signed
 like our other catalogs; download only from the vendor's own HTTPS host named in the entry, no redirect to another
 host, LordOS never hosts the APK; each entry pins package name and signer certificate SHA-256; install only after
 `lord-fdroid --apk` (or a sibling check) confirms package, signer pin and the APK's SHA-256 recorded at fetch; the
@@ -65,3 +66,45 @@ doesn't link the APKs), Proton Pass (no APK), Mattermost (unsigned APK), Organic
 only), Threema and ExpressVPN (no APK link on the static page), NordVPN (403), Opera, Viber, Zoom, Windscribe, IVPN (no
 APK link), MEGA (404), Tor VPN (no APK link), Microsoft (not checked), the F-Droid client (an app store, left out on
 purpose).
+
+## Re-verification, 2026-12-08 (second pass)
+
+Every APK downloaded again from the vendor's own URL into a fresh directory, no redirect followed automatically (each
+hop recorded), then read by the bridge's `lordos-bridge-fdroid --apk` and by our own parser
+(`commercial-tools/apkinfo.py`: v2/v3/v3.1 signatures and content digests verified, proof-of-rotation links verified,
+binary manifest, ABIs); APKs deleted after. Every latest-version rule run with `commercial-tools/rule.sh` (closed regex
+dialect). Evidence per app: `commercial-evidence/<id>.{hops,bridge,json}`.
+
+**Included for amd64 (28):** Signal, WhatsApp, Tor Browser, Proton VPN, Proton Drive, Proton Calendar, Proton Mail,
+Tailscale, TeamViewer, TeamViewer QuickSupport, Wikipedia, Briar, Mullvad VPN, Vivaldi, WireGuard, Surfshark,
+Thunderbird, Session, RustDesk, NewPipe, Joplin, Kiwix, Wire, Jellyfin, and by decision (f)'s proof Firefox, Brave,
+Bitwarden, Element X. All have x86_64 code (or none) and minSdk ≤ 29.
+
+**Pending (1):** AnyDesk: `download.anydesk.com/anydesk.apk` checks out (v3.1 `c4f5781d…`, lineage from `74dc8452…`
+verified) but anydesk.com answers 403 to automated fetches, so the page link can't be confirmed here.
+
+**Excluded:** Telegram (c): `telegram.org/dl/android/apk` still answers 302 to `cdn4.telesco.pe` with a one-time
+token, no stable direct URL. Orbot: the vendor's `orbot-latest.apk` is a release candidate (17.9.5-RC-4). OsmAnd: signer
+proven (`osmand.net` assetlinks `d192f4ff…`) but the folder isn't linked and has no usable latest rule (an unsorted
+index). Firefox Focus and VLC (f): no vendor-published fingerprint found. Zulip: link filled by JavaScript, not checked.
+Psiphon, WeChat, Ente Photos, SimpleX: ARM-only (d), not re-downloaded. The first pass's "Rejected" list stands.
+
+**Changes from the first pass:**
+- Mullvad: the page now links its GitHub release; `mullvad.net/en/download/app/apk/latest` → 302 →
+  `cdn.mullvad.net/app/android/releases/<v>/MullvadVPN-<v>.apk` (same bytes) is used: the Location gives the version.
+- Proton VPN: `protonvpn.com/download/ProtonVPN.apk` is byte-identical to the linked GitHub asset; used instead.
+- Jellyfin: `repo.jellyfin.org` redirects to a geographic mirror (not allowed); the official GitHub release (linked
+  from jellyfin.org, same bytes) is used. Joplin: `objects.joplinusercontent.com` redirects to its GitHub release.
+- Wire: now found, `wireapp/wire-android` releases (the repo wire.com links); rotated inside v3 (Zeta RSA-2048 →
+  Wire Swiss RSA-4096, link verified).
+- Element X: the release's `fdroid` APKs are signed `6a2fdc31…` (not published); the universal Play-signed asset
+  (`<versionCode>.apk`) is signed `c6db9b9c…`, which element.io's assetlinks.json publishes: included.
+- Firefox `a78b62a5…` = `accounts.firefox.com` assetlinks; Brave `9c2db705…` = `brave.com`; Bitwarden `24e06c04…` =
+  `bitwarden.com` (decision (f) proofs).
+- WhatsApp's download page shows an older version (2.26.32.84) than `/android/current/WhatsApp.apk` (2.26.48.75): no page
+  rule, a "fixed" entry.
+
+**Finding for the bridge's reader:** Signal, WhatsApp and AnyDesk sign with a v3.1 block for SDK 33+; Android 16 binds
+that (rotated) certificate, but `store/fdroid/apk.c` reads only v3/v2 and prints the original one. Details and the
+proposed `--apk-verify` mode: store-commercial-design.md §4. WhatsApp's lineage link is DSA-SHA256 (original key
+DSA-1024); every SDK-36 signer of the list uses RSA PKCS#1 v1.5 SHA-256/512.
