@@ -9,14 +9,25 @@
 #     --multiwin  start with --multiwin (each Android app is its own LordOS window, as the product runs)
 #     --route-fixup  start without --native-route (the supervisor adds its route), to tell a routing failure
 #             apart from the rest of the checks
+#     --microg  start with --microg (the person's microG choice on: ro.lordos.microg=1; docs/proto/microg-eval.md)
+#     --microg-check yes|no  the M1 checks (microg_check below): ro.lordos.microg as started, that no app can set it,
+#             and, with microG's APKs and sigprobe.dex next to the images, whether PackageManager reports microG's
+#             two packages with Google's certificate (yes: spoofing expected; no: refused) and never GsfProxy
 #
 # The VM is shared: Waydroid's images and the person's Android /data are moved aside and restored on exit,
 # whatever happens, and a line goes to ~/COORD-droid.txt of the VM's person. It refuses to run while
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 NATIVE=--native-route MW=
-for a; do case $a in --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; *) echo "unknown $a" >&2; exit 2 ;; esac; done
+KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
+        --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
+        *) echo "unknown $1" >&2; exit 2 ;;
+    esac
+    shift
+done
 HERE=$(pwd)
 LD=${LORD_DROID:-/usr/local/sbin/lord-droid-image}     # lord-droid built from the image branch (--native-route)
 A=/var/lib/lordos/android
@@ -176,8 +187,8 @@ live_logcat() {
 }
 
 T0=$(date +%s.%N)
-"$LD" start $NATIVE $MW "$U"
-log "started: $LD start $NATIVE $MW $U"
+"$LD" start $NATIVE $MW $MICROG "$U"
+log "started: $LD start $NATIVE $MW $MICROG $U"
 BOOT=""
 i=0
 while [ $i -lt 300 ]; do
@@ -290,6 +301,73 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
         grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
     else log "FAIL F-Droid: pm install"; fi
 fi
+
+# microG (M1, docs/proto/microg-eval.md): the gate property as lord-droid wrote it, that nothing inside Android can
+# change it, and what PackageManager reports to apps for microG's packages
+MG_REAL=9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165
+MG_FAKE=f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83
+microg_check() {
+    local want got lbl f p line b
+    want=0; [ -n "$MICROG" ] && want=1
+    got=$(sh_ getprop ro.lordos.microg | tr -d '\r')
+    lbl=$(sh_ getprop -Z ro.lordos.microg | tr -d '\r')
+    if [ "$got" = "$want" ]; then log "PASS microG gate: ro.lordos.microg=$got (label ${lbl:-none})"
+    else log "FAIL microG gate: ro.lordos.microg='$got', expected $want (label ${lbl:-none})"; fi
+    grep -h "ro.lordos.microg" "$RES/lord-droid.log" "$RES/logcat-live.txt" 2>/dev/null | grep -i "permission\|denied" | head -3 \
+        | sed 's/^/  init: /' | tee -a "$RES/summary.txt" || true
+    # root inside Android tries to change it (a ro. key is set once, by init), then an app's uid and the shell's, from
+    # the host with nsenter (the image has no su): they must not change it, nor set a ro. key nobody set
+    sh_ setprop ro.lordos.microg $((1 - want)) > /dev/null 2>&1 || true
+    got=$(sh_ getprop ro.lordos.microg | tr -d '\r')
+    if [ "$got" = "$want" ]; then log "PASS microG gate: root in Android cannot change it"
+    else log "FAIL microG gate: root in Android changed it to '$got'"; fi
+    IP=$(sed -n 's/^pid=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
+    if [ -n "$IP" ]; then
+        for p in 10999 2000; do
+            nsenter -t "$IP" -a -S "$p" -G "$p" /system/bin/setprop ro.lordos.microg $((1 - want)) > /dev/null 2>&1 || true
+            got=$(sh_ getprop ro.lordos.microg | tr -d '\r')
+            if [ "$got" = "$want" ]; then log "PASS microG gate: uid $p cannot change it"
+            else log "FAIL microG gate: uid $p changed it to '$got'"; fi
+        done
+        nsenter -t "$IP" -a -S 10999 -G 10999 /system/bin/setprop ro.lordos.forgetest 1 > /dev/null 2>&1 || true
+        got=$(sh_ getprop ro.lordos.forgetest | tr -d '\r')
+        if [ -z "$got" ]; then log "PASS microG gate: an app uid cannot set an unset ro. key either"
+        else log "  info: an app uid set an unset ro. key ('$got'): lord-droid writing the gate on every start is what protects it"; fi
+    else log "FAIL microG gate: no container pid for the uid checks"; fi
+    [ -n "$MGCHECK" ] || return 0
+    for f in com.google.android.gsf-8.apk com.android.vending-84022636.apk com.google.android.gms-252432036.apk sigprobe.dex; do
+        as_person test -f "$HERE/microg/$f" || { log "FAIL microG: $HERE/microg/$f missing"; return 0; }
+    done
+    for f in com.google.android.gsf-8.apk com.android.vending-84022636.apk com.google.android.gms-252432036.apk; do
+        as_person cat "$HERE/microg/$f" | "$LD" shell "$U" "cat > /data/local/tmp/$f"
+        # GsfProxy targets an old SDK that Android 14+ refuses: allowed here only (a test of the allowlist, rule 2)
+        b=; case $f in com.google.android.gsf-*) b=--bypass-low-target-sdk-block ;; esac
+        if sh_ pm install -r $b "/data/local/tmp/$f" | grep -q Success; then log "PASS microG: installed $f"
+        else log "FAIL microG: pm install $f"; fi
+        sh_ rm -f "/data/local/tmp/$f"
+    done
+    as_person cat "$HERE/microg/sigprobe.dex" | "$LD" shell "$U" 'cat > /data/local/tmp/sigprobe.dex && chmod 0644 /data/local/tmp/sigprobe.dex'
+    # PackageManager's answer is the same for every caller (the spoofing doesn't look at who asks): asked as root here,
+    # with app_process (lord-droid shell joins its arguments into one sh -c); its errors are kept in the file too
+    # (nsenter gives the host's environment: Android's own, BOOTCLASSPATH and the rest, comes from system_server's)
+    "$LD" shell "$U" "for v in \$(tr '\\0' '\\n' < /proc/\$(pidof system_server)/environ); do export \"\$v\"; done; CLASSPATH=/data/local/tmp/sigprobe.dex app_process /system/bin SigProbe com.google.android.gms com.android.vending com.google.android.gsf" \
+        < /dev/null 2>&1 | tr -d '\r' > "$RES/microg-sigprobe.txt" || true
+    sed 's/^/  sigprobe: /' "$RES/microg-sigprobe.txt" | tee -a "$RES/summary.txt"
+    for p in com.google.android.gms com.android.vending; do
+        line=$(grep "^$p " "$RES/microg-sigprobe.txt" || true)
+        case "$MGCHECK:$line" in
+            "yes:$p $MG_FAKE $MG_FAKE") log "PASS microG spoof: $p reported with Google's certificate" ;;
+            "no:$p $MG_REAL $MG_REAL") log "PASS microG refused: $p reported with its own certificate" ;;
+            *) log "FAIL microG $p: expected spoof=$MGCHECK, got '$line'" ;;
+        esac
+    done
+    line=$(grep "^com.google.android.gsf " "$RES/microg-sigprobe.txt" || true)
+    case "$line" in
+        "com.google.android.gsf $MG_REAL $MG_REAL") log "PASS microG refused: com.google.android.gsf (microG's key, not on the allowlist) keeps its own certificate" ;;
+        *) log "FAIL microG gsf: '$line'" ;;
+    esac
+}
+if [ -n "$MICROG$MGCHECK" ]; then microg_check; fi
 
 # RAM idle: container cgroup after 60 s of quiet
 sleep 60

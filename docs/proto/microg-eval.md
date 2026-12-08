@@ -1,6 +1,14 @@
 # microG as an optional add-on for `lordos-android` (evaluation, stage A7)
 
-Status 2026-12-08: **research only.** Nothing here is built, installed or approved. Every hook in §5 is a proposal
+Status 2026-12-08 (later the same day): **approved** by the maintainer as an opt-in, off by default, exactly as §5
+proposes (X10+, X11+, X3+/X6+, M1–M7); being built on `feat/microg` (docs/PHASES.md A7). One refinement of P2 (§2.4):
+when `ro.lordos.microg` is present it decides on every build type (so TEST userdebug images behave like release ones and
+the off case is testable); without it upstream's debuggable rule stays. lord-droid writes the key on every start (0 or
+1). The hosts of §1/M6, read from GmsCore v0.3.18.252432: `mtalk.google.com` (push, 5228/443),
+`android.clients.google.com` (check-in, registration), `android.googleapis.com` and `accounts.google.com` (account);
+check-in and push are off in microG until the person turns them on in microG's settings.
+
+Original status: **research only.** Nothing here is built, installed or approved. Every hook in §5 is a proposal
 for the maintainer's review. Base: our own image (LineageOS 23.2 / Android 16, x86_64, docs/ANDROID-IMAGE.md) in the
 `lord-droid` container (docs/ANDROID.md). Sources are primary (LineageOS source and Gerrit, microG's GitHub and
 F-Droid repository, Google's Play Integrity documentation) and are listed in §8. What was measured here is marked
