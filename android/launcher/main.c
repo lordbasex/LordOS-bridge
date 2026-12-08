@@ -16,6 +16,8 @@
  *   lord-droid camera <uid> lend|return     put LordOS's "LordOS Android" loopback camera in Android's /dev, or
  *                                           take it away (A3; future admin.c android-camera)
  *   lord-droid app <uid> launch <package>   open an app as its own LordOS window
+ *   lord-droid app <uid> info <package>     open Android's App info screen for that app (permissions, storage,
+ *                                           notifications, open by default) in a window of its own
  *   lord-droid app <uid> share <package> <drop-id>
  *                                           hand the files lord-server copied to ~/Android/From LordOS/<drop-id>/ to
  *                                           that app's "send" screen, through our image's LordOSShare
@@ -65,6 +67,7 @@ static int pkg_ok(const char *p) {
 static int usage(void) {
     fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera|mic-on|mic-off [--gpu renderD<n>]\n"
           "       lord-droid app <uid> launch <package>\n"
+          "       lord-droid app <uid> info <package>\n"
           "       lord-droid app <uid> share <package> <drop-id>\n"
           "       lord-droid app <uid> share-targets <mime>...\n"
           "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--sensors]\n"
@@ -365,6 +368,21 @@ int main(int argc, char **argv) {
         }
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return SHARE_EXIT_OFF; }
         return app_share((pid_t)pid, arg, n);
+    }
+    if (!strcmp(cmd, "app") && i + 1 < argc && !strcmp(argv[i + 1], "info")) {
+        /* app <uid> info <package>: Android's App info screen (APPLICATION_DETAILS_SETTINGS) for that package, as
+         * Android's root, freeform like `launch`; fixed argv, no shell; the package by the grammar */
+        if (i + 3 != argc || !pkg_ok(argv[i + 2]) || strlen(argv[i + 2]) > SHARE_PKG_MAX) return usage();
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return SHARE_EXIT_OFF; }
+        char t[16], data[16 + SHARE_PKG_MAX], out[4096];
+        snprintf(t, sizeof t, "%d", pid);
+        snprintf(data, sizeof data, "package:%s", argv[i + 2]);
+        char *sp[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "waydroid.active_apps", "com.android.settings", NULL };
+        run_capture(sp, out, sizeof out, 5);
+        char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/am", "start", "-W", "--windowingMode", "5",
+                       "-a", "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", data, NULL };
+        execv(av[0], av);
+        return 127;
     }
     if (!strcmp(cmd, "app")) {
         /* app <uid> launch <package>: open an app as its own LordOS window. In multi-window mode Waydroid's

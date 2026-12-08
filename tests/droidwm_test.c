@@ -59,15 +59,15 @@ static void t_list(void) {
     CHECK(!strcmp(a[0].pkg, "org.fdroid.fdroid") && !strcmp(a[0].label, "F-Droid") && a[0].launcher);
     CHECK(!strcmp(a[2].pkg, "org.example.svc") && !a[2].launcher);
     CHECK(!strcmp(a[3].pkg, "org.example.slash"));
-    CHECK(dw_pkg_hidden(a[1].pkg) && !dw_pkg_hidden(a[0].pkg));
+    CHECK(!dw_pkg_hidden(a[1].pkg) && !dw_pkg_hidden(a[0].pkg));
     n = dw_applist_parse(LIST, sizeof LIST - 1, a, 1, &bad);
     CHECK(n == 1);
 
     char out[4096];
-    int l = dw_desktop_render(&a[3], "/usr/bin/waydroid", "/home/p/.local/share/lordos/android/icons/x.png", 0, out, sizeof out);
+    int l = dw_desktop_render(&a[3], "/usr/lib/lordos/bin/lord-droid-wm", "/home/p/.local/share/lordos/android/icons/x.png", 0, out, sizeof out);
     CHECK(l > 0 && (size_t)l == strlen(out));
     CHECK(strstr(out, "Name=Line\\\\break\n"));
-    CHECK(strstr(out, "Exec=/usr/bin/waydroid app launch org.example.slash\n"));
+    CHECK(strstr(out, "Exec=/usr/lib/lordos/bin/lord-droid-wm launch org.example.slash\n"));
     CHECK(strstr(out, "StartupWMClass=waydroid.org.example.slash\n"));
     CHECK(!strstr(out, "NoDisplay"));
     CHECK(dw_desktop_render(&a[3], "/usr/bin/waydroid", "rel/icon.png", 0, out, sizeof out) < 0);
@@ -76,7 +76,13 @@ static void t_list(void) {
     CHECK(dw_desktop_render(&a[3], "/usr/bin/waydroid", "", 1, out, 80) < 0);
     l = dw_desktop_render(&a[3], "/usr/bin/waydroid", "", 1, out, sizeof out);
     CHECK(l > 0 && strstr(out, "NoDisplay=true\n") && !strstr(out, "Icon="));
-    CHECK(dw_desktop_render_main("/usr/bin/waydroid", "", out, sizeof out) > 0 && strstr(out, "show-full-ui"));
+    CHECK(!strstr(out, "waydroid app") && !strstr(out, "Actions="));
+    /* Android's Settings: visible, named "Android settings" (+ es, pt) */
+    l = dw_desktop_render(&a[1], "/usr/lib/lordos/bin/lord-droid-wm", "", dw_pkg_hidden(a[1].pkg), out, sizeof out);
+    CHECK(l > 0 && strstr(out, "Name=Android settings\nName[es]=Ajustes de Android\nName[pt]=Configurações do Android\n") &&
+          !strstr(out, "NoDisplay") && strstr(out, "Exec=/usr/lib/lordos/bin/lord-droid-wm launch com.android.settings\n"));
+    /* private space ("Add" on the maintainer's PC) and the IME stay out of the launcher */
+    CHECK(dw_pkg_hidden("com.android.privatespace") && dw_pkg_hidden("com.android.inputmethod.latin"));
 }
 
 static size_t mkpng(unsigned char *b, uint32_t w, uint32_t h, int type, int depth) {
@@ -175,7 +181,7 @@ static void fuzz(void) {
                 /* exactly the expected number of lines: no injected keys */
                 int lines = 0;
                 for (int j = 0; j < l; j++) lines += out[j] == '\n';
-                if (lines != 15) { fprintf(stderr, "FAIL fuzz lines %d\n", lines); fails++; }
+                if (lines != (strcmp(a[i].pkg, "com.android.settings") ? 9 : 11)) { fprintf(stderr, "FAIL fuzz lines %d\n", lines); fails++; }
             }
         }
         uint32_t w, h;

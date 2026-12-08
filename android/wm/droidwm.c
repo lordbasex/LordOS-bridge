@@ -168,31 +168,29 @@ static int path_ok(const char *p) {
     return 1;
 }
 
+/* Labels LordOS gives instead of Android's own: Android's Settings app is "Settings" in Android, next to LordOS's own
+ * Settings in the launcher, so it is named "Android settings" (with its translations in the languages LordOS ships
+ * first; other languages read the English name). */
+static const struct { const char *pkg, *name, *es, *pt; } named[] = {
+    { "com.android.settings", "Android settings", "Ajustes de Android", "Configurações do Android" },
+};
+
 int dw_desktop_render(const DwApp *a, const char *prog, const char *icon, int hidden, char *out, size_t n) {
     if (!a || !dw_pkg_ok(a->pkg) || !path_ok(prog) || (icon && icon[0] && !path_ok(icon)) || n < 64) return -1;
     char label[DW_LABEL_MAX + 1];
     dw_label_clean(a->label, a->pkg, label, sizeof label);
+    const char *es = NULL, *pt = NULL;
+    for (size_t i = 0; i < sizeof named / sizeof named[0]; i++)
+        if (!strcmp(a->pkg, named[i].pkg)) { snprintf(label, sizeof label, "%s", named[i].name); es = named[i].es; pt = named[i].pt; }
     size_t o = 0;
     if (put(out, n, &o, "[Desktop Entry]\nType=Application\nVersion=1.5\nName=") ||
         put_value(out, n, &o, label) ||
+        (es && put(out, n, &o, "\nName[es]=%s\nName[pt]=%s", es, pt)) ||
         put(out, n, &o, "\nComment=Android app (%s)\n", a->pkg) ||
-        put(out, n, &o, "Exec=%s app launch %s\n", prog, a->pkg) ||
+        put(out, n, &o, "Exec=%s launch %s\n", prog, a->pkg) ||
         (icon && icon[0] && put(out, n, &o, "Icon=%s\n", icon)) ||
         put(out, n, &o, "Categories=X-LordOS-Android;\nStartupWMClass=waydroid.%s\nX-LordOS-Android=%s\n", a->pkg, a->pkg) ||
-        (hidden && put(out, n, &o, "NoDisplay=true\n")) ||
-        put(out, n, &o, "Actions=app-info;\n\n[Desktop Action app-info]\nName=App info\n") ||
-        put(out, n, &o, "Exec=%s app intent android.settings.APPLICATION_DETAILS_SETTINGS package:%s\n", prog, a->pkg))
-        return -1;
-    return (int)o;
-}
-
-int dw_desktop_render_main(const char *prog, const char *icon, char *out, size_t n) {
-    if (!path_ok(prog) || (icon && icon[0] && !path_ok(icon))) return -1;
-    size_t o = 0;
-    if (put(out, n, &o, "[Desktop Entry]\nType=Application\nVersion=1.5\nName=Android\nComment=Android apps on LordOS\n"
-                        "Exec=%s show-full-ui\n", prog) ||
-        (icon && icon[0] && put(out, n, &o, "Icon=%s\n", icon)) ||
-        put(out, n, &o, "Categories=X-LordOS-Android;System;\nStartupWMClass=Waydroid\nX-LordOS-Android=main\n"))
+        (hidden && put(out, n, &o, "NoDisplay=true\n")))
         return -1;
     return (int)o;
 }
@@ -250,8 +248,11 @@ int dw_pkg_hidden(const char *pkg) {
     static const char *const sys[] = {
         "com.android.calculator2", "com.android.camera2", "com.android.contacts", "com.android.deskclock",
         "com.android.documentsui", "com.android.email", "com.android.gallery3d", "com.android.inputmethod.latin",
-        "com.android.settings", "com.google.android.gms", "org.lineageos.aperture", "org.lineageos.eleven",
-        "org.lineageos.etar", "org.lineageos.jelly", "org.lineageos.recorder", NULL };
+        "com.google.android.gms", "org.lineageos.aperture", "org.lineageos.eleven",
+        "org.lineageos.etar", "org.lineageos.jelly", "org.lineageos.recorder",
+        /* Android 15+'s private space ("Add" in the export on the maintainer's PC, ws233): a profile set-up screen,
+         * not an app */
+        "com.android.privatespace", NULL };
     for (int i = 0; sys[i]; i++) if (pkg && !strcmp(pkg, sys[i])) return 1;
     return 0;
 }

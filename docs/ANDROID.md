@@ -92,9 +92,13 @@ Dock entry).
   `# lordos-icon-export 1`, with `activity:`, `iconShape:`, `versionCode:` and `iconCrc:` per app). Package changes and
   locale changes rewrite them (debounced 1 s; unchanged files are left alone). The person's session cannot open
   `/var/lib/lordos/android/<uid>` (0700): on test VMs `waydroid-shim` copies the list and icons with `sudo cat`; in the
-  product the hand-over (lord-droidd or lord-server) is not decided yet. `lord-droid-wm sync|watch --list FILE` reads
-  a copy; icons from that list must pass `dw_png_check_export` (exact size, 8-bit
-  RGBA, not interlaced) on top of `dw_png_check`. **Still open:** the re-encode in a sandbox (item N4 in
+  product the hand-over (lord-droidd or lord-server) is not decided yet. `lord-droid-wm sync|watch` reads the export
+  itself from `/var/lib/lordos/android/<uid>/data/lordos/icons` (2026-12-08: every component `O_NOFOLLOW`, only the
+  exporter's format; no Waydroid command anywhere), so it works as root or once that folder can be read by the person;
+  `--list FILE` reads a copy. Icons must pass `dw_png_check_export` (exact size, 8-bit
+  RGBA, not interlaced) on top of `dw_png_check`. Entries run `lord-droid-wm launch <pkg>`, which runs
+  `lord-droid app <uid> launch <pkg>` (`info <pkg>` opens Android's App info); the step from the person to root for
+  those verbs is not decided yet (packaging/README.md, "Known gap"). **Still open:** the re-encode in a sandbox (item N4 in
   docs/proto/wm-lordos-needs.md): `lord-media` is driven only by lord-server, so it lands with lord-server writing the
   entries; the bridge has no approved way to call it.
   **Needs the maintainer's approval** if the icon must instead come from the APK on the host (a new parsing capability:

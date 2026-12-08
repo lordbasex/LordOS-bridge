@@ -41,13 +41,11 @@ char *dw_label_clean(const char *in, const char *pkg, char *out, size_t n);
  * lines). Entries with a bad package name are skipped and counted in *bad. Returns the number of apps (≤ max). */
 int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *bad);
 
-/* Desktop entry text for one app. launch_prog is the fixed program that launches a package (prototype:
- * "/usr/bin/waydroid"; product: lord-server's lord.android.launch, see docs/proto/wm-lordos-needs.md).
+/* Desktop entry text for one app. launch_prog is the fixed program LordOS runs for it, as the person:
+ * /usr/lib/lordos/bin/lord-droid-wm, so Exec= is "<prog> launch <package>" (LordOS starts or thaws Android first,
+ * sdk/apps.js ensureAndroid, then runs the entry). No desktop actions. Android's Settings is named "Android settings".
  * icon is an absolute path or "". hidden: NoDisplay=true. Returns the length, or -1 if it does not fit / bad input. */
 int dw_desktop_render(const DwApp *a, const char *launch_prog, const char *icon, int hidden, char *out, size_t n);
-
-/* The "Android apps" entry: opens Android's own full screen UI (prototype: waydroid show-full-ui). */
-int dw_desktop_render_main(const char *launch_prog, const char *icon, char *out, size_t n);
 
 /* A PNG we accept as an app icon: signature, IHDR first, 1..DW_ICON_DIM square-ish (ratio ≤ 4), bit depth and
  * colour type valid, total size ≤ DW_ICON_MAX, IEND present. Returns 0 if fine, else a short reason. Not a decoder:
@@ -64,7 +62,8 @@ const char *dw_png_check_export(const unsigned char *b, size_t n);
  * per-app lines ("activity:", "iconShape:", "versionCode:", "iconCrc:") that the parser skips. */
 int dw_applist_is_export(const char *text, size_t len);
 
-/* System packages that Waydroid hides from launchers (settings, IME…): they get NoDisplay=true. */
+/* System packages kept out of the launcher (IME, private space, the stock apps Waydroid hides…): NoDisplay=true.
+ * Android's Settings stays visible, as "Android settings". */
 int dw_pkg_hidden(const char *pkg);
 
 #endif
