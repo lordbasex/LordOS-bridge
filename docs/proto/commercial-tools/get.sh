@@ -2,11 +2,12 @@
 # get.sh <id> <url>: download into a fresh empty dir, recording each hop (no automatic redirects), then run the bridge's
 # --apk reader and apkinfo.py, store results in commtools/results/<id>.*, delete the APK.
 set -u
-T=<scratch>
+T=${COMM_SCRATCH:?set COMM_SCRATCH to an empty scratch directory}
+HERE=$(cd "$(dirname "$0")" && pwd)
 id=$1; url=$2
 d=$T/comm/$id
-rm -rf "$d"; mkdir -p "$d" "$T/commtools/results"
-R=$T/commtools/results/$id
+rm -rf "$d"; mkdir -p "$d" "$T/results"
+R=$T/results/$id
 : > "$R.hops"
 i=0
 while [ $i -lt 6 ]; do
@@ -23,8 +24,8 @@ while [ $i -lt 6 ]; do
 done
 grep -i '^content-type:' "$d/h" | tail -1 >> "$R.hops"
 ls -l "$d/app.apk" | awk '{print "bytes " $5}' >> "$R.hops"
-/srv/github/LordOS-bridge-wt-sinstall/build/lordos-bridge-fdroid --apk < "$d/app.apk" > "$R.bridge" 2>&1; echo "exit $?" >> "$R.bridge"
-cd /tmp && python3 -I "$T/commtools/apkinfo.py" "$d/app.apk" > "$R.json" 2> "$R.err"
+"$HERE/../../../build/lordos-bridge-fdroid" --apk < "$d/app.apk" > "$R.bridge" 2>&1; echo "exit $?" >> "$R.bridge"
+cd /tmp && python3 -I "$HERE/apkinfo.py" "$d/app.apk" > "$R.json" 2> "$R.err"
 rm -rf "$d"
 cat "$R.hops"; cat "$R.bridge"
 python3 -I -c '
@@ -39,8 +40,8 @@ for k,v in j["signing"].items():
   for x in v: print(" ",k,x["cert"]["sha256"],x.get("sdk"),x["cert"]["key"],x["cert"]["subject"][:60],"lin" if "lineage" in x else "")
 print("gms", j["gms_strings"])
 ' "$R.json" "$R.err"
-E=/srv/github/LordOS-bridge-wt-sinstall/docs/proto/commercial-evidence
+E=$HERE/../commercial-evidence
 mkdir -p "$E"
 { echo "date $(date -u +%Y-%m-%dT%H:%MZ)"; sed 's/?.*//' "$R.hops"; } > "$E/$id.hops"
-cp "$R.bridge" "$E/$id.bridge"; [ -s "$R.json" ] && cp "$R.json" "$E/$id.json"; [ -s "$R.err" ] && cp "$R.err" "$E/$id.err"
+cp "$R.bridge" "$E/$id.bridge"; [ -s "$R.json" ] && cp "$R.json" "$E/$id.json"
 true

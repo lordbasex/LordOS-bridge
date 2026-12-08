@@ -38,47 +38,56 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 | `signer.original` | the first certificate of the lineage (equal to `current[0]` when the app never rotated) |
 | `signer.lineage` | null, or the full verified chain `[original, …, current]` as seen at list-build time (Signal, WhatsApp, Wire; AnyDesk pending) |
 | `download.host` | one exact host name, https, port 443 |
-| `download.path` | one exact path; may contain `{1}` and `{2}`, replaced by the rule's captures (§2.1) |
+| `download.path` | one exact path; may contain the placeholders `{{1}}` and `{{2}}`, replaced by the rule's captures (§2.1) |
 | `download.redirect` | null (no 3xx followed: the URL must answer 200 directly, decision (c)), or `"github"` (b): only when `host` is `github.com` and the path is `/<org>/<repo>/releases/download/…` of the pinned repo; exactly one 302 to `https://release-assets.githubusercontent.com/…` or `https://objects.githubusercontent.com/…` (printable path, query allowed: GitHub signs it), checked by lord-server (`tf_redirect_ok`, reused from FQ_THEMES) |
 | `latest` | `{"kind":"fixed"}` or `{"kind":"rule","steps":[…]}` (§2.1) |
 | `version_code_floor` | the lowest versionCode accepted (today's verified value) |
 | `max_size` | the APK cap for this entry (≤ 2 GiB); the draft uses 2× today's size rounded up to a power of two |
-| `gms` | `"none"`, `"push"` (works; notifications need Google services), `"required"` |
+| `gms`, `gms_reason` | `"none"`, `"push"` (works; notifications need Google services), `"required"` (the task's `needs_gms`, made three-valued); the reason names what the manifest declares and our judgement |
 
 ### 2.1 The latest-version rule (decision (e))
 
 A closed rule, data only: 1 or 2 steps; each step is `{host, path, source, regex, max}`:
 
-- `host`/`path`: exact; step 2's path may contain `{1}` (step 1's capture, percent-encoded outside RFC 3986 `pchar`).
-  A page host is the vendor's own, or `github.com` for a `redirect: "github"` entry (`/<org>/<repo>/releases/latest`,
-  `/releases/expanded_assets/{1}`, `/releases.atom` of the pinned repo only).
+- `host`/`path`: exact, a pinned query allowed (Wikipedia's `?C=M;O=D`, the folder index sorted newest first); step 2's
+  path may contain `{{1}}` (step 1's capture, percent-encoded outside RFC 3986 `pchar`). A page host is the vendor's
+  own, or `github.com` for a `redirect: "github"` entry (`/<org>/<repo>/releases/latest`,
+  `/releases/expanded_assets/{{1}}`, `/releases.atom` of the pinned repo only). `expanded_assets` is the fragment
+  GitHub's release page loads, **not a documented API**: if GitHub changes it, those entries show "no update
+  information" (fail closed), nothing worse. `api.github.com` is not used (unauthenticated rate limits).
 - `source`: `"body"` (status 200, body ≤ `max`, ≤ 1 MiB) or `"location"` (status 301/302/303/307/308, the `Location`
   header; no body read).
 - `regex`: a closed dialect, the subset the C side implements (a bounded backtracking matcher, no library): literals;
-  `\` + one of `.()[]{}?^$/-`; `[…]` classes of literals and ranges; `{m,n}` with n ≤ 64; `?`; exactly one capture
-  group `(…)`; `(?:…)`; `\1`; `^` and `$`. No unescaped `.`, `*`, `+`, `|`, no lookaround, no other escape; pattern ≤ 400
-  bytes; step 2's regex may contain `{1}`, inserted escaped. The **first** match wins.
+  `\` + one of `.()[]{}?^$/-`; `[…]` classes of literals and ranges; `{n}` or `{m,n}` with n ≤ 64; `?`; exactly one
+  capture group `(…)`; `(?:…)`; `\1`; `^` and `$`. No unescaped `.`, `*`, `+`, `|`, no lookaround, no other escape;
+  pattern ≤ 400 bytes; step 2's regex may contain the placeholder `{{1}}` (not a valid repeat, so it can't be confused
+  with one), replaced by step 1's capture with every metacharacter escaped. The **first** match wins.
+  `commercial-tools/rulecheck.py` is the reference checker.
 - The capture must match `[A-Za-z0-9._()+-]{1,80}`; anything else is "no update information".
 
 Applied **inside lord-fetch** (sandboxed): lord-fetch returns only the capture, never the page. lord-server checks the
 capture again, builds the download URL from `download.path`, and checks host and path again before asking for it.
 
-`fixed` (WhatsApp, the three Proton files, TeamViewer ×2, Briar, Surfshark): the URL never changes. "Is there an
-update?" is one request for the headers only (lord-fetch closes after them): `Content-Length` + `Last-Modified`
-(+ `ETag` when present) compared with what was recorded at the last install; a change shows "Update available", and the
-version is known only after the download (from the APK). All nine answered both headers on 2026-12-08.
+`fixed` (WhatsApp, the three Proton files, TeamViewer ×2, Briar, Surfshark; AnyDesk pending): the URL never changes.
+"Is there an update?" is one request for the headers only (lord-fetch closes after them): `Content-Length` +
+`Last-Modified` (+ `ETag` when present) compared with what was recorded at the last install; a change shows "Update
+available", and the version is known only after the download (from the APK). The eight fixed entries and AnyDesk all
+answered both headers on 2026-12-08.
 
-Every rule in the draft was run on 2026-12-08 with `commercial-tools/rule.sh` (which refuses a regex outside the
-dialect) and gave today's version. Why two steps: Proton Mail, Thunderbird, Wire and Element X name the asset with
+Every rule **exactly as stored in the draft** was run on 2026-12-08 by `commercial-tools/verify-draft.py`: the dialect
+check, the steps in order with `{{1}}` substituted, the download URL built from `download.path`, its headers asked (one
+GitHub hop checked by hand): 28/28 answered 200 with the Content-Length of the APK verified that day. Why two steps: Proton Mail, Thunderbird, Wire and Element X name the asset with
 something the tag doesn't contain (`7.12.4(19338)` → `ProtonMail-7.12.4_19338.apk`, `THUNDERBIRD_26_0` →
 `thunderbird-26.0.apk`, build number, versionCode). Decision (e) said "fixed page + fixed regex"; **the second step is
 an extension to approve** (question 2), otherwise those four leave the list.
 
-## 3. Fetching: a new lord-fetch job `FQ_ACOMM` (the one new exception)
+## 3. Fetching: a new lord-fetch job `FQ_ACOMM`
 
 FQ_FDROID can't take it: its hosts are two compiled-in repositories and its paths come from a verified index. FQ_THEMES
 can't either (lordos.org and two GitHub repos, compiled in). Minimal design: **one new job on the existing Android store
-connector**, no new connector, no new firewall row.
+connector** (`NC_ANDROID_STORE`, `lordos-net-android-store.scope`, firewall app `lordos:android-store`, "Android
+store", as `sec/netconn.h` names it; AGENTS.md's text says `lordos-net-android`, to align), no new connector, no new
+firewall row.
 
 ```
 FQ_ACOMM {"what":"list"}                         GET https://lordos.org/android/commercial-<arch>.json   ≤ 256 KiB
@@ -86,16 +95,17 @@ FQ_ACOMM {"what":"list"}                         GET https://lordos.org/android/
          {"what":"page","host","path","source","regex","max"}   one rule step → {"capture":"…"} (or "nomatch")
          {"what":"head","host","path"}           a fixed entry's headers → {"length","modified","etag"}
          {"what":"apk","host","path","max"}      the body streamed into the fd given (O_EXCL 0600 file in store/apk/)
-         + fds: a TCP socket lord-server connected through NC_ANDROID_STORE (lordos-net-android, firewall
-           "Android store") to that host:443; for "apk" also the output file
+         + fds: a TCP socket lord-server connected through NC_ANDROID_STORE to that host:443; for "apk" also the
+           output file
 FR_ACOMM / FR_REDIRECT {"location"} (only "apk" on github.com; lord-server checks it and asks again, once) / FR_ERR
 ```
 
 - lord-fetch checks the shape again (https host grammar, printable path ≤ 1024, no `..`, caps, the dialect, `what`);
   lord-server checks every request against the **verified list** (exact host and path from the entry, the rule's
   steps in order). Neither JS nor a page ever supplies a host, path or URL.
-- No cookie, no query string of ours, fixed User-Agent, no identifier; TLS with the system's WebPKI roots, as FQ_FDROID.
-- **The exception:** for the first time lord-fetch talks to hosts that are not compiled into LordOS but come from a
+- No cookie, no query string of ours (only a pinned one from the list), fixed User-Agent, no identifier; TLS by
+  `conn_tls(c, NULL, …)` against the CA bundle `net_init` loads, no pin, as FQ_FDROID does (`fetch/fetch.c`).
+- **The main new exception:** for the first time lord-fetch talks to hosts that are not compiled into LordOS but come from a
   data file — one signed with the release key and pinned per entry. Today's list needs 21 vendor hosts plus GitHub: updates.signal.org,
   www.whatsapp.com, download.torproject.org, dist.torproject.org, protonvpn.com, proton.me, protonmail.com,
   pkgs.tailscale.com, dl.teamviewer.com, releases.wikimedia.org, briarproject.org, mullvad.net, cdn.mullvad.net,
@@ -103,6 +113,24 @@ FR_ACOMM / FR_REDIRECT {"location"} (only "apk" on github.com; lord-server check
   master.download.kiwix.org, product-details.mozilla.org, archive.mozilla.org, github.com (+ its two asset hosts).
   The alternative (hosts compiled into C, a LordOS release per new vendor) is safer against a stolen release key but
   slower; the release key already decides which code runs, so the list adds no new trust root. Question 1.
+
+**Every new exception, numbered (all need the maintainer's approval):**
+
+| # | What | Widens |
+|---|---|---|
+| C1 | lord-fetch connects to hosts taken from a release-signed list, not compiled in (§3) | X11 store |
+| C2 | the list's own fixed address `lordos.org/android/commercial-<arch>.json(.sig)` (as FQ_THEMES' catalog) | X11 store |
+| C3 | a regex matcher of the closed dialect inside lord-fetch, applied to vendor pages; only the capture comes back (§2.1) | decision (e) |
+| C4 | the second rule step (Proton Mail, Thunderbird, Wire, Element X) | decision (e) ("fixed page + fixed regex") |
+| C5 | GitHub HTML (`releases/latest` Location, `expanded_assets`, `releases.atom`) as rule sources for pinned repos, not only the download redirect | decision (b) |
+| C6 | a headers-only request for fixed-URL update checks | X11 store |
+| C7 | `lord-fdroid --apk-verify`: full v2/v3/v3.1 verification, lineage, ABIs (§4.2) | X10 |
+| C8 | the origin `commercial` in `lord.android.store.*` (`repos`, `setRepo`, `catalog`) and `install('commercial', pkg, 0)` (0 = the latest) | X7 store |
+
+Not changed: `android-app-install` / `android-app-remove` and their root checks, lord-droid, X12's folder, the
+person-only rule. AGENTS.md's existing **"Never: another repository or source (WhatsApp and other proprietary apps are
+not on F-Droid; any other source is a separate decision)"** must be amended (it is that separate decision), not only
+appended to.
 
 ## 4. Trust and verification
 
@@ -113,7 +141,7 @@ certificate, and a v3 block (SDK 24–32) plus v2 with the original. Android 16 
 **The bridge's `store/fdroid/apk.c` (`--apk`) reads only v3 and v2, so it prints the original certificate for these
 three** (checked: `commercial-evidence/{signal,whatsapp,anydesk}.bridge` vs `.json`). Wire rotated inside v3 (SDK 28+)
 and is read correctly. This also matters for the F-Droid path (an index whose signer is the rotated certificate would
-never match): passed to the F-Droid/Izzy agent.
+never match); **to pass to whoever owns `apk.c` on the F-Droid/Izzy side** (not done by this work).
 
 ### 4.2 `lord-fdroid --apk-verify` (X10 extended, same helper, same sandbox, libc + `pkg/crypto.c`)
 
@@ -184,7 +212,8 @@ verifies the signature, refuses another signer over an installed app, refuses a 
   {owner}. LordOS is not affiliated with {owner}."), shown only when `trademark_owner` is set.
 - Badges: `gms: "push"` → "Notifications need Google services"; `"required"` → "Needs Google services" (with microG
   installed: "microG may provide them", not promised). Judged from each manifest's push components and the apps'
-  known behaviour; **not tested on our image** (no app in the draft is `"required"`; 6 are `"push"`).
+  known behaviour (`gms_reason`); **not tested on our image** (no app in the draft is `"required"`; 4 are `"push"`:
+  Proton Mail, Session, Wire, Element X).
 - Version: a rule entry shows "Latest: {capture}" (display only; the real version comes from the APK); a fixed entry
   "Version known after download". Installed / Updates: as F-Droid (Update when the rule's version differs, or a fixed
   entry's headers changed).
@@ -197,15 +226,19 @@ verifies the signature, refuses another signer over an installed app, refuses a 
 >   (`lordos.org/android/commercial-<arch>.json` + `.sig`, `kind` `lordos-android-commercial`, sequence + expiry,
 >   verified in C before use) names per app the package, the pinned signer (current certificates and lineage), one
 >   exact download host and path, and a closed latest-version rule (≤ 2 steps of fixed host/path + a regex of the closed
->   dialect, applied inside lord-fetch, one capture of `[A-Za-z0-9._()+-]`). **X11c (store) `FQ_ACOMM`** on the Android
+>   dialect, applied inside lord-fetch, one capture of `[A-Za-z0-9._()+-]`). **C1–C6 `FQ_ACOMM`** on the Android
 >   store connector: only hosts and paths of the verified list; no redirect, except one from `github.com` release
 >   downloads of the entry's pinned repo to `release-assets.githubusercontent.com` / `objects.githubusercontent.com`;
->   APK ≤ the entry's `max_size` ≤ 2 GiB, pages ≤ 1 MiB. **X10c `lord-fdroid --apk-verify`:** full v2/v3/v3.1
+>   APK ≤ the entry's `max_size` ≤ 2 GiB, pages ≤ 1 MiB. **C7 `lord-fdroid --apk-verify`:** full v2/v3/v3.1
 >   verification (RSA PKCS#1 v1.5 SHA-256/512), the SDK-36 signer, proof-of-rotation links verified, ABIs. lord-server
 >   installs only when package, signer (pinned, or a verified lineage from the pinned original), versionCode ≥ floor and
 >   ≥ installed, minSdk and ABI pass; then the unchanged `android-app-install`. **Never:** a mirror (APKMirror, APKPure,
 >   Aptoide, Uptodown, Google Play, Aurora), a URL/host/regex from JS or from a page, LordOS hosting an APK, a tokened
 >   CDN redirect, code in a rule.
+>
+> and the existing line becomes: "**Never:** another repository or source than F-Droid, IzzyOnDroid, (with M-approval)
+> microG's repository and the signed Comerciales list; an F-Droid client or a re-skin of it; an APK path or URL from JS;
+> …" (the rest unchanged).
 
 ## 7. Security review checklist
 
@@ -255,3 +288,8 @@ verifies the signature, refuses another signer over an installed app, refuses a 
 9. Icons: none (generic Android icon), or a small icon extracted from the APK into the signed list (trademark use)?
 10. Trademark owners in the draft are our reading of each vendor's site (RustDesk's company in particular): confirm
     before signing.
+11. Kiwix from `master.download.kiwix.org` (the origin behind kiwix's mirror redirector, answers directly), and Wikipedia
+    from the folder index (not a product page): OK?
+12. Orbot is left out because the vendor's `orbot-latest.apk` is a release candidate today; add it when it is stable,
+    or accept the vendor's "latest" as is?
+13. Exceptions C1–C8 (§3): approve each.

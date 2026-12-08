@@ -27,7 +27,7 @@
    "download": {
     "redirect": null,
     "host": "updates.signal.org",
-    "path": "/android/Signal-Android-website-prod-universal-release-{1}.apk"
+    "path": "/android/Signal-Android-website-prod-universal-release-{{1}}.apk"
    },
    "latest": {
     "kind": "rule",
@@ -44,6 +44,7 @@
    "version_code_floor": 178601,
    "max_size": 268435456,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google sign-in, Google Maps, Google Pay, Play Core; falls back to its own WebSocket for messages and notifications",
    "observed": {
     "date": "2026-12-08",
     "version_name": "8.37.3",
@@ -92,6 +93,7 @@
    "version_code_floor": 264807549,
    "max_size": 536870912,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google sign-in, Play Core; keeps its own connection for messages; Google Drive backup and SMS auto-fill need Google services",
    "observed": {
     "date": "2026-12-08",
     "version_name": "2.26.48.75",
@@ -129,7 +131,7 @@
    "download": {
     "redirect": null,
     "host": "dist.torproject.org",
-    "path": "/torbrowser/{1}/tor-browser-android-x86_64-{1}.apk"
+    "path": "/torbrowser/{{1}}/tor-browser-android-x86_64-{{1}}.apk"
    },
    "latest": {
     "kind": "rule",
@@ -146,6 +148,7 @@
    "version_code_floor": 2016197966,
    "max_size": 268435456,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; the Firefox base declares FCM, Tor Browser does not use it",
    "observed": {
     "date": "2026-12-08",
     "version_name": "16.0.3 (153.8.0esr)",
@@ -188,6 +191,7 @@
    "version_code_floor": 605220300,
    "max_size": 134217728,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
    "observed": {
     "date": "2026-12-08",
     "version_name": "5.22.3.0",
@@ -236,6 +240,7 @@
    "version_code_floor": 48931,
    "max_size": 536870912,
    "gms": "none",
+   "gms_reason": "manifest declares: Play Core; no push declared; uses Google services only for optional features",
    "observed": {
     "date": "2026-12-08",
     "version_name": "3.4.0",
@@ -279,7 +284,8 @@
    },
    "version_code_floor": 361,
    "max_size": 268435456,
-   "gms": "push",
+   "gms": "none",
+   "gms_reason": "manifest declares: Google sign-in, Play Core; no FCM declared (reminders are local); Google sign-in is optional",
    "observed": {
     "date": "2026-12-08",
     "version_name": "2.34.2",
@@ -317,7 +323,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/ProtonMail/android-mail/releases/download/{1}/{2}"
+    "path": "/ProtonMail/android-mail/releases/download/{{1}}/{{2}}"
    },
    "latest": {
     "kind": "rule",
@@ -331,9 +337,9 @@
      },
      {
       "host": "github.com",
-      "path": "/ProtonMail/android-mail/releases/expanded_assets/{1}",
+      "path": "/ProtonMail/android-mail/releases/expanded_assets/{{1}}",
       "source": "body",
-      "regex": "href=\"/ProtonMail/android-mail/releases/download/{1}/(ProtonMail-[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}_[0-9]{1,8}\\.apk)\"",
+      "regex": "href=\"/ProtonMail/android-mail/releases/download/{{1}}/(ProtonMail-[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}_[0-9]{1,8}\\.apk)\"",
       "max": 262144
      }
     ]
@@ -341,6 +347,7 @@
    "version_code_floor": 19338,
    "max_size": 536870912,
    "gms": "push",
+   "gms_reason": "manifest declares: FCM push, Play Core; new-mail notifications come by Google push (FCM); reading and sending work without it",
    "observed": {
     "date": "2026-12-08",
     "version_name": "7.12.4",
@@ -382,7 +389,7 @@
    "download": {
     "redirect": null,
     "host": "pkgs.tailscale.com",
-    "path": "/stable/tailscale-android-universal-{1}.apk"
+    "path": "/stable/tailscale-android-universal-{{1}}.apk"
    },
    "latest": {
     "kind": "rule",
@@ -399,6 +406,7 @@
    "version_code_floor": 299393140,
    "max_size": 268435456,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no push declared",
    "observed": {
     "date": "2026-12-08",
     "version_name": "1.106.4-t88274021a-g4c5748e93",
@@ -444,6 +452,7 @@
    "version_code_floor": 1584335,
    "max_size": 536870912,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; remote control works without Google services; FCM only for optional notifications",
    "observed": {
     "date": "2026-12-08",
     "version_name": "15.84.335",
@@ -490,6 +499,7 @@
    "version_code_floor": 1584325,
    "max_size": 134217728,
    "gms": "none",
+   "gms_reason": "manifest declares: Play Core; no push declared",
    "observed": {
     "date": "2026-12-08",
     "version_name": "15.84.325",
@@ -528,7 +538,7 @@
    "download": {
     "redirect": null,
     "host": "releases.wikimedia.org",
-    "path": "/mobile/android/wikipedia/stable/{1}"
+    "path": "/mobile/android/wikipedia/stable/{{1}}"
    },
    "latest": {
     "kind": "rule",
@@ -545,6 +555,7 @@
    "version_code_floor": 50622,
    "max_size": 268435456,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google Pay; notifications are optional; nothing else depends on Google services",
    "observed": {
     "date": "2026-12-08",
     "version_name": "50622-r-2026-12-02",
@@ -590,6 +601,7 @@
    "version_code_floor": 10524,
    "max_size": 134217728,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; peer-to-peer over Tor, no Google components",
    "observed": {
     "date": "2026-12-08",
     "version_name": "1.5.24",
@@ -627,7 +639,7 @@
    "download": {
     "redirect": null,
     "host": "cdn.mullvad.net",
-    "path": "/app/android/releases/{1}/MullvadVPN-{1}.apk"
+    "path": "/app/android/releases/{{1}}/MullvadVPN-{{1}}.apk"
    },
    "latest": {
     "kind": "rule",
@@ -644,6 +656,7 @@
    "version_code_floor": 26129000,
    "max_size": 134217728,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
    "observed": {
     "date": "2026-12-08",
     "version_name": "2026.12",
@@ -681,7 +694,7 @@
    "download": {
     "redirect": null,
     "host": "downloads.vivaldi.com",
-    "path": "/stable/Vivaldi.{1}_x86-64.apk"
+    "path": "/stable/Vivaldi.{{1}}_x86-64.apk"
    },
    "latest": {
     "kind": "rule",
@@ -698,6 +711,7 @@
    "version_code_floor": 741920119,
    "max_size": 1073741824,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; Chromium-based; sync and browsing work without Google services",
    "observed": {
     "date": "2026-12-08",
     "version_name": "8.3.4192.119",
@@ -732,7 +746,7 @@
    "download": {
     "redirect": null,
     "host": "download.wireguard.com",
-    "path": "/android-client/{1}"
+    "path": "/android-client/{{1}}"
    },
    "latest": {
     "kind": "rule",
@@ -749,6 +763,7 @@
    "version_code_floor": 519,
    "max_size": 67108864,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
    "observed": {
     "date": "2026-12-08",
     "version_name": "1.0.20260315",
@@ -794,6 +809,7 @@
    "version_code_floor": 310051258,
    "max_size": 536870912,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google sign-in, Play Core; no push needed for the VPN",
    "observed": {
     "date": "2026-12-08",
     "version_name": "3.39.0",
@@ -831,7 +847,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/thunderbird/thunderbird-android/releases/download/{1}/{2}"
+    "path": "/thunderbird/thunderbird-android/releases/download/{{1}}/{{2}}"
    },
    "latest": {
     "kind": "rule",
@@ -845,9 +861,9 @@
      },
      {
       "host": "github.com",
-      "path": "/thunderbird/thunderbird-android/releases/expanded_assets/{1}",
+      "path": "/thunderbird/thunderbird-android/releases/expanded_assets/{{1}}",
       "source": "body",
-      "regex": "href=\"/thunderbird/thunderbird-android/releases/download/{1}/(thunderbird-[0-9]{1,3}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?\\.apk)\"",
+      "regex": "href=\"/thunderbird/thunderbird-android/releases/download/{{1}}/(thunderbird-[0-9]{1,3}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?\\.apk)\"",
       "max": 262144
      }
     ]
@@ -855,6 +871,7 @@
    "version_code_floor": 35,
    "max_size": 33554432,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; polls/IMAP IDLE itself",
    "observed": {
     "date": "2026-12-08",
     "version_name": "26.0",
@@ -893,7 +910,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/session-foundation/session-android/releases/download/{1}/session-{1}-x86_64-play-release.apk"
+    "path": "/session-foundation/session-android/releases/download/{{1}}/session-{{1}}-x86_64-play-release.apk"
    },
    "latest": {
     "kind": "rule",
@@ -910,6 +927,7 @@
    "version_code_floor": 4574,
    "max_size": 134217728,
    "gms": "push",
+   "gms_reason": "manifest declares: FCM push, Play Core; the \"play\" flavour uses FCM; without it Session falls back to slow background polling",
    "observed": {
     "date": "2026-12-08",
     "version_name": "1.33.9",
@@ -945,7 +963,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/rustdesk/rustdesk/releases/download/{1}/rustdesk-{1}-x86_64-signed.apk"
+    "path": "/rustdesk/rustdesk/releases/download/{{1}}/rustdesk-{{1}}-x86_64-signed.apk"
    },
    "latest": {
     "kind": "rule",
@@ -962,6 +980,7 @@
    "version_code_floor": 4072,
    "max_size": 67108864,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
    "observed": {
     "date": "2026-12-08",
     "version_name": "1.5.4",
@@ -997,7 +1016,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/TeamNewPipe/NewPipe/releases/download/v{1}/NewPipe_v{1}.apk"
+    "path": "/TeamNewPipe/NewPipe/releases/download/v{{1}}/NewPipe_v{{1}}.apk"
    },
    "latest": {
     "kind": "rule",
@@ -1014,6 +1033,7 @@
    "version_code_floor": 1017,
    "max_size": 67108864,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
    "observed": {
     "date": "2026-12-08",
     "version_name": "0.29.3",
@@ -1052,7 +1072,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/laurent22/joplin-android/releases/download/android-v{1}/joplin-v{1}.apk"
+    "path": "/laurent22/joplin-android/releases/download/android-v{{1}}/joplin-v{{1}}.apk"
    },
    "latest": {
     "kind": "rule",
@@ -1069,6 +1089,7 @@
    "version_code_floor": 2097821,
    "max_size": 536870912,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; sync is its own; no push",
    "observed": {
     "date": "2026-12-08",
     "version_name": "3.7.12",
@@ -1107,7 +1128,7 @@
    "download": {
     "redirect": null,
     "host": "master.download.kiwix.org",
-    "path": "/release/kiwix-android/org.kiwix.kiwixmobile.standalone-{1}.apk"
+    "path": "/release/kiwix-android/org.kiwix.kiwixmobile.standalone-{{1}}.apk"
    },
    "latest": {
     "kind": "rule",
@@ -1124,6 +1145,7 @@
    "version_code_floor": 7231955,
    "max_size": 268435456,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; offline reader, no Google components",
    "observed": {
     "date": "2026-12-08",
     "version_name": "4.0.1",
@@ -1165,7 +1187,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/wireapp/wire-android/releases/download/{1}/{2}"
+    "path": "/wireapp/wire-android/releases/download/{{1}}/{{2}}"
    },
    "latest": {
     "kind": "rule",
@@ -1179,9 +1201,9 @@
      },
      {
       "host": "github.com",
-      "path": "/wireapp/wire-android/releases/expanded_assets/{1}",
+      "path": "/wireapp/wire-android/releases/expanded_assets/{{1}}",
       "source": "body",
-      "regex": "href=\"/wireapp/wire-android/releases/download/{1}/(com\\.wire\\.android-v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}-[0-9]{1,8}-prod-compatrelease\\.apk)\"",
+      "regex": "href=\"/wireapp/wire-android/releases/download/{{1}}/(com\\.wire\\.android-v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}-[0-9]{1,8}-prod-compatrelease\\.apk)\"",
       "max": 262144
      }
     ]
@@ -1189,6 +1211,7 @@
    "version_code_floor": 100256291,
    "max_size": 268435456,
    "gms": "push",
+   "gms_reason": "manifest declares: FCM push; notifications by FCM; its \"keep connection to websocket\" setting works without Google services",
    "observed": {
     "date": "2026-12-08",
     "version_name": "4.39.0-56291-prod",
@@ -1226,7 +1249,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/jellyfin/jellyfin-android/releases/download/v{1}/jellyfin-android-v{1}-libre-release.apk"
+    "path": "/jellyfin/jellyfin-android/releases/download/v{{1}}/jellyfin-android-v{{1}}-libre-release.apk"
    },
    "latest": {
     "kind": "rule",
@@ -1243,6 +1266,7 @@
    "version_code_floor": 2070399,
    "max_size": 33554432,
    "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; the libre flavour has no Google components",
    "observed": {
     "date": "2026-12-08",
     "version_name": "2.7.3",
@@ -1281,7 +1305,7 @@
    "download": {
     "redirect": null,
     "host": "archive.mozilla.org",
-    "path": "/pub/fenix/releases/{1}/android/fenix-{1}-android-x86_64/fenix-{1}.multi.android-x86_64.apk"
+    "path": "/pub/fenix/releases/{{1}}/android/fenix-{{1}}-android-x86_64/fenix-{{1}}.multi.android-x86_64.apk"
    },
    "latest": {
     "kind": "rule",
@@ -1298,6 +1322,7 @@
    "version_code_floor": 2016199486,
    "max_size": 536870912,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; declares FCM for Mozilla push (web push, Send Tab); browsing does not depend on it",
    "observed": {
     "date": "2026-12-08",
     "version_name": "161.0.1",
@@ -1332,7 +1357,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/brave/brave-browser/releases/download/v{1}/BraveMonox64.apk"
+    "path": "/brave/brave-browser/releases/download/v{{1}}/BraveMonox64.apk"
    },
    "latest": {
     "kind": "rule",
@@ -1349,6 +1374,7 @@
    "version_code_floor": 430006208,
    "max_size": 1073741824,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; Chromium-based; browsing does not depend on Google services",
    "observed": {
     "date": "2026-12-08",
     "version_name": "1.100.62",
@@ -1384,7 +1410,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/bitwarden/android/releases/download/v{1}-bwpm/com.x8bit.bitwarden.apk"
+    "path": "/bitwarden/android/releases/download/v{{1}}-bwpm/com.x8bit.bitwarden.apk"
    },
    "latest": {
     "kind": "rule",
@@ -1401,6 +1427,7 @@
    "version_code_floor": 22056,
    "max_size": 536870912,
    "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; vault sync is its own; push only speeds up sync",
    "observed": {
     "date": "2026-12-08",
     "version_name": "2026.11.1",
@@ -1442,7 +1469,7 @@
    "download": {
     "redirect": "github",
     "host": "github.com",
-    "path": "/element-hq/element-x-android/releases/download/{1}/{2}"
+    "path": "/element-hq/element-x-android/releases/download/{{1}}/{{2}}"
    },
    "latest": {
     "kind": "rule",
@@ -1456,9 +1483,9 @@
      },
      {
       "host": "github.com",
-      "path": "/element-hq/element-x-android/releases/expanded_assets/{1}",
+      "path": "/element-hq/element-x-android/releases/expanded_assets/{{1}}",
       "source": "body",
-      "regex": "href=\"/element-hq/element-x-android/releases/download/{1}/([0-9]{9}\\.apk)\"",
+      "regex": "href=\"/element-hq/element-x-android/releases/download/{{1}}/([0-9]{9}\\.apk)\"",
       "max": 262144
      }
     ]
@@ -1466,6 +1493,7 @@
    "version_code_floor": 202611010,
    "max_size": 1073741824,
    "gms": "push",
+   "gms_reason": "manifest declares: FCM push; the Play build gets notifications by FCM; the app works without it, notifications only while open",
    "observed": {
     "date": "2026-12-08",
     "version_name": "26.11.1",
@@ -1492,8 +1520,51 @@
  "pending": [
   {
    "id": "anydesk",
+   "name": "AnyDesk",
+   "vendor": "AnyDesk Software GmbH",
+   "trademark_owner": "AnyDesk Software GmbH",
    "package": "com.anydesk.anydeskandroid",
-   "reason": "APK verified from download.anydesk.com/anydesk.apk (v3.1 c4f5781d…, lineage from 74dc8452… verified), but anydesk.com answers 403 to automated fetches, so the vendor page link could not be confirmed; a person can confirm it in a browser"
+   "signer": {
+    "current": [
+     "c4f5781df5c7f28e8167d7e69bede8aea687da8e8d0ba4bc5fb7b238cc0f8ff5"
+    ],
+    "original": "74dc8452007ccdfefc366b65ad5361a255745d1f962a3565e6cf0f78762db316",
+    "lineage": [
+     "74dc8452007ccdfefc366b65ad5361a255745d1f962a3565e6cf0f78762db316",
+     "c4f5781df5c7f28e8167d7e69bede8aea687da8e8d0ba4bc5fb7b238cc0f8ff5"
+    ]
+   },
+   "download": {
+    "host": "download.anydesk.com",
+    "path": "/anydesk.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 90100,
+   "max_size": 134217728,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; remote control works without Google services",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "9.1.0",
+    "version_code": 90100,
+    "min_sdk": 21,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 48241627,
+    "sha256": "0d667fe5d929563e1c8b26a9c5082f2e8921817a818337c20268c11d16016d67",
+    "scheme": "v3.1",
+    "hops": [
+     "download.anydesk.com"
+    ]
+   },
+   "reason": "the APK checks out (v3.1 signer, lineage link RSA PKCS#1 SHA-512 verified) but anydesk.com answers 403 to automated fetches, so the vendor page link could not be confirmed; a person can confirm it in a browser"
   }
  ]
 }

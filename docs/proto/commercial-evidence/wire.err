@@ -1,2 +1,0 @@
-<scratch> UserWarning: Attribute's length must be >= 2 and <= 2, but it was 7
-  return {'sha256': hashlib.sha256(der).hexdigest(), 'subject': c.subject.rfc4514_string(), 'key': keydesc(c.public_key()),
