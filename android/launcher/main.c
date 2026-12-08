@@ -170,6 +170,8 @@ static int app_share(pid_t pid, char **arg, int n) {
         /* as `launch` does: the hwcomposer shows Android's task windows only once waydroid.active_apps is set */
         char *sp[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "waydroid.active_apps", arg[1], NULL };
         run_capture(sp, out, sizeof out, 5);
+        char *wk[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "power", "wakeup", NULL };   /* see launch */
+        run_capture(wk, out, sizeof out, 5);
     }
     char types[SHARE_TYPES_MAX * (SHARE_MIME_MAX + 1)] = "";
     for (int j = 1; targets && j < n; j++) {           /* --esa splits on ','; the MIME grammar has none */
@@ -700,6 +702,8 @@ int main(int argc, char **argv) {
         snprintf(data, sizeof data, "package:%s", argv[i + 2]);
         char *sp[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "waydroid.active_apps", "com.android.settings", NULL };
         run_capture(sp, out, sizeof out, 5);
+        char *wk[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "power", "wakeup", NULL };   /* see launch */
+        run_capture(wk, out, sizeof out, 5);
         char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/am", "start", "-W", "--windowingMode", "5",
                        "-a", "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", data, NULL };
         execv(av[0], av);
@@ -713,14 +717,18 @@ int main(int argc, char **argv) {
          * LordOS window (a plain start lands fullscreen until a desk is active). The package is
          * checked (letters, digits, '_' and dots) before it goes into the shell command. Right after
          * sys.boot_completed the package manager can still answer "No activity found" for an app in /data, so the
-         * lookup is retried for at most 10 s (20 tries, 0.5 s apart) before giving up. */
+         * lookup is retried for at most 10 s (20 tries, 0.5 s apart) before giving up.
+         * Android is woken first (`cmd power wakeup`, what WayDroidService's own launches do in wakeUpDevice): asleep,
+         * SurfaceFlinger composes nothing, so an activity started then never gets a LordOS window. ws237's NewPipe:
+         * started while Android slept (TaskInfo isSleeping=true, am start's LaunchState UNKNOWN), its first-run
+         * permission dialog on top, and no window ever mapped; a second launch only delivered the intent to it. */
         if (i + 3 != argc || strcmp(argv[i + 1], "launch") || !pkg_ok(argv[i + 2])) return usage();
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
         char t[16], sh[1024];
         const char *p = argv[i + 2];
         snprintf(t, sizeof t, "%d", pid);
         snprintf(sh, sizeof sh,
-                 "setprop waydroid.active_apps %s || exit 1; n=0; "
+                 "setprop waydroid.active_apps %s || exit 1; cmd power wakeup >/dev/null 2>&1; n=0; "
                  "while :; do a=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
                  "-c android.intent.category.LAUNCHER %s | tail -1); "
                  "case $a in */*) exec am start -W --windowingMode 5 -n \"$a\" ;; esac; "
