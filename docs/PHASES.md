@@ -91,7 +91,7 @@ proposals, each for review:
 
 | # | Hook | Kind | Source |
 |---|---|---|---|
-| — | `pkg-install` of `lordos-bridge-android` through the Store's existing admin.c job | none new | manager |
+| — | `pkg-install` of `lordos-bridge-android` through the Store's existing admin.c job (the package: `packaging/lordos-bridge-android/`, 2026-12-08; no maintainer scripts) | none new | manager |
 | X2 slots | `system-vanilla`, `system-gapps`, `vendor`, `translator-general`, `translator-games`, `translator-none` | (X2) | manager |
 | X5 | `android-remove data\|all`: data to the Trash first, then delete; images too for `all` | (X5) | manager |
 | X8+ | `lord-droidd gsf-id`: a closed query for the Google Services Framework id (the Play flow) | (X8) | manager |
