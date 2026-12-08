@@ -107,12 +107,15 @@ versionCode must be equal as before.
 
 More than one v2 signer, a malformed signing block, two AndroidManifest.xml entries, an attribute whose resource id
 and name disagree, or a value twice: refused. The APK's own signatures are not verified (Android does at install);
-only the proof-of-rotation links are. Checked on 87 real APKs from F-Droid and IzzyOnDroid (2026-12-08; v1-only, v2,
-v2+v3, 37 KB to 114 MB): package, versionCode and signer all equal the index's V line (`signer.sha256`); and on
-Signal 8.37.3 and AnyDesk 9.1.0 (v3.1, 2026-12-08): field 3 and field 6 equal docs/proto/commercial-tools/apkinfo.py's
-`sdk36_signer`. WhatsApp 2.26.48.75 too: its v1, v2 and v3 (SDK 24-32) signer is its original DSA certificate, in
-the v3.1 signer's proof-of-rotation but behind a DSA link not verified here, so it passes the every-signer check and
-stays out of field 6 (empty).
+only the proof-of-rotation links are (so a signer can still name any certificate as its own; Android 16 refuses that
+at install when it checks the signer's signature). Before every signer was checked: on 87 real APKs from F-Droid and
+IzzyOnDroid (2026-12-08; v1-only, v2, v2+v3, 37 KB to 114 MB): package, versionCode and signer all equal the index's V
+line (`signer.sha256`); and on Signal 8.37.3 and AnyDesk 9.1.0 (v3.1, 2026-12-08): field 3 and field 6 equal
+docs/proto/commercial-tools/apkinfo.py's `sdk36_signer`. WhatsApp 2.26.48.75 too: its v1, v2 and v3 (SDK 24-32) signer
+is its original DSA certificate, in the v3.1 signer's proof-of-rotation but behind a DSA link not verified here, so it
+passes the every-signer check and stays out of field 6 (empty). With every signer checked (2026-12-08): the same P
+lines on Signal, AnyDesk, WhatsApp and 16 F-Droid APKs (all v1+v2+v3 by one key); no v1-only, v2/v3-only, IzzyOnDroid
+or multi-v1-file real APK tried since, only fixtures.
 
 ### Trust chain
 
