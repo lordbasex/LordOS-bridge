@@ -13,6 +13,8 @@
 import os, re, struct, subprocess, sys
 
 UID = os.environ.get("LORD_DROID_UID", str(os.getuid()))
+# which lord-droid sudo runs (a TEST build installed beside the others, e.g. /usr/local/sbin/lord-droid-share)
+LD = os.environ.get("LORD_DROID_BIN", "lord-droid")
 PKG = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 DROP = re.compile(r"^[0-9a-f]{32}$")
 MIME = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$")
@@ -23,7 +25,7 @@ LIST_MAX = 1 << 20
 
 
 def call(code, *s16):
-    argv = ["sudo", "-n", "lord-droid", "shell", UID, "service", "call", "waydroidplatform", str(code)]
+    argv = ["sudo", "-n", LD, "shell", UID, "service", "call", "waydroidplatform", str(code)]
     for s in s16:
         argv += ["s16", s]
     out = subprocess.run(argv, capture_output=True, text=True, timeout=30).stdout
@@ -119,12 +121,12 @@ def main(a):
         # docs/proto/android-share-dnd.md §9: lord-droid checks again and answers 0/2/3/4/other; passed through
         if len(a) != 4 or len(a[2]) > 200 or not PKG.match(a[2]) or not DROP.match(a[3]):
             sys.exit(2)
-        sys.exit(subprocess.run(["sudo", "-n", "lord-droid", "app", UID, "share", a[2], a[3]], stdin=subprocess.DEVNULL,
+        sys.exit(subprocess.run(["sudo", "-n", LD, "app", UID, "share", a[2], a[3]], stdin=subprocess.DEVNULL,
                                 timeout=30).returncode)
     elif a[:2] == ["app", "share-targets"]:
         if not 3 <= len(a) <= 10 or not all(MIME.match(m) for m in a[2:]):
             sys.exit(2)
-        sys.exit(subprocess.run(["sudo", "-n", "lord-droid", "app", UID, "share-targets", *a[2:]],
+        sys.exit(subprocess.run(["sudo", "-n", LD, "app", UID, "share-targets", *a[2:]],
                                 stdin=subprocess.DEVNULL, timeout=30).returncode)
     elif a[:1] == ["show-full-ui"]:
         call(2, "waydroid.active_apps", "Waydroid")
