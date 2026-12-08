@@ -214,6 +214,46 @@ Result: the image is not yet smaller or faster than VANILLA: about 3 s slower to
 on a newer Android (16 against 13). With F-Droid and DocumentsUI open the cgroup reads 3.2–3.3 GB after a first boot and
 2.4 GB after a warm one (boot-check).
 
+### 4.1 Round 14: lighter and faster (each change with what it saves)
+
+Profile (2026-12-08, local test VM, warm boot, 60 s idle; `dumpsys meminfo`, boot events, SystemServerTiming):
+our image ran 95 processes (1611 MiB PSS) against VANILLA's 87 (1389 MiB). Boot lost 7.2 s in system_server's
+`WaitForDisplay`, waiting for SurfaceFlinger to precompile its shader cache.
+
+| Change | Where | Saving (measured) |
+|---|---|---|
+| `service.sf.prime_shader_cache=0`: SurfaceFlinger no longer compiles 140 shaders at boot (10 s with SwiftShader) | product properties | WaitForDisplay 7229 ms -> 16 ms |
+| 64-bit only: `ro.zygote=zygote64`, `ro.product.product.cpu.abilist64=x86_64` (no 32-bit zygote; ABI list `x86_64`) | product properties | 32-bit zygote 137 MB PSS with no children, SecondaryZygotePreload 979 ms; cgroup 60 s after boot 1988 -> about 1700 MiB |
+| No Bluetooth: `android.hardware.bluetooth` and `bluetooth_le` declared unavailable (`lordos-no-bluetooth.xml`), the simulated Bluetooth HAL left out (Waydroid device patch 0003: device.mk and VINTF manifest) | product permissions, device patch | Bluetooth app 31 MB and HAL 16 MB PSS; cgroup 1700 -> 1654 MiB |
+| Mainline apps inside APEXes disabled once by LordOSHome (`TRIM_PACKAGES`, keyed on `lordos_trim_applied`): Health Connect controller, RKP app, AdServices, OnDevicePersonalization, FederatedCompute | LordOSHome (CHANGE_COMPONENT_ENABLED_STATE, privapp allowlist, `<queries>` for package visibility) | with the next row, cgroup 1654 -> 1552–1610 MiB (3 boots) |
+| Left out of the image: DeviceDiagnostics (15 MB PSS, 15 MB apk), SimpleSettingsConfig and SimpleDeviceConfig (9.5 + 9.4 MB PSS) | LordOSSlim | see the previous row |
+| SystemUI compiled `speed-profile` instead of `speed` (tried at run time) | — | none: with no profile it falls back to `verify`, idle memory unchanged; not done |
+
+Without the ABI list, `ro.zygote=zygote64` alone made system_server retry the secondary zygote's socket for
+60 s and restart (tried and rejected). 32-bit-only x86 apps no longer install; ARM apps never could. An init rc running
+`cmd package disable` after boot was tried first: its shell exited with status 6 within 2 ms, so LordOSHome does it.
+Hot-swap note: with a warm `/data`, Android keeps its parse of a swapped APK in `/data/system/package_cache`; clear
+it before the boot that should see the new APK.
+
+Result (2026-12-08, full build of image/build-23.2 with these changes plus the share apps and the vold
+pass-through patch; same VM and method as §4: warm boots, time to `sys.boot_completed`, the service cgroup's
+`memory.current` 60 s after boot, IO pressure under 0.2 % during the runs):
+
+| | Warm boot | RAM 60 s after boot |
+|---|---|---|
+| lordos-android, round 14 | 8.3 / 8.3 / 7.3 s | 1641 / 1688 / 1695 MiB |
+| Waydroid VANILLA | 12.9 / 13.0 / 13.1 s | 1803 / 1790 / 1792 MiB |
+| lordos-android, round 13 (§4) | 14.9 / 24.2 / 15.5 s | 1987 / 1904 / 1973 MiB |
+
+Both goals are met: boot is about 37 % faster than VANILLA and idle memory about 110–150 MiB lower. The round 13
+24.2 s boot was not seen again in a quiet window; each boot's event timeline is now kept, so a slow one can be
+explained. System image 2562 MB (round 13: 2578).
+
+Still open, disk only: every pre-installed APEX is shipped twice (`.apex` 437 MB, unpacked payload 431 MB; apexd
+still checks the `.apex`, so dropping it is a verification-design change that needs approval), WebView carries a
+32-bit library (144 MB), `/system/lib` (127 MB) is only for 32-bit code (a 64-bit-only build drops it: Waydroid's
+board sets `TARGET_2ND_ARCH`, so this is a full rebuild), ringtones and alarms take 35 MB.
+
 ## 5. Build host
 
 **Decided 2026-12-07: the build host is the maintainer's PC** (20 threads), running the TEST builds under hard

@@ -1,0 +1,56 @@
+vold: the pass-through bind of the emulated lower path is recursive (lordos-android)
+
+lord-droid shares the person's ~/Android with Android as a mount of its own at /data/media/0/LordOS (an idmapped
+bind; docs/proto/android-share-dnd.md §10). MediaProvider's FUSE daemon serves /storage/emulated from
+/mnt/pass_through/<user>/emulated, which MountUserFuse binds from /data/media with a plain MS_BIND, and a plain bind
+does not carry submounts: on the test VM apps got ENOENT under /sdcard/LordOS, their writes went to the empty folder
+hidden beneath the mount, and LordOSShare refused every drop. Only that one bind becomes MS_BIND | MS_REC (BindMount
+takes a recursive flag, false for every other caller); the sdcardfs branch and the rest of vold are unchanged.
+
+diff --git a/Utils.cpp b/Utils.cpp
+index 94bff7f..755a77f 100644
+--- a/Utils.cpp
++++ b/Utils.cpp
+@@ -555,11 +555,12 @@ status_t KillProcessesUsingPath(const std::string& path) {
+     return -EBUSY;
+ }
+ 
+-status_t BindMount(const std::string& source, const std::string& target) {
++status_t BindMount(const std::string& source, const std::string& target, bool recursive) {
+     if (UnmountTree(target) < 0) {
+         return -errno;
+     }
+-    if (TEMP_FAILURE_RETRY(mount(source.c_str(), target.c_str(), nullptr, MS_BIND, nullptr)) < 0) {
++    if (TEMP_FAILURE_RETRY(mount(source.c_str(), target.c_str(), nullptr,
++                                 recursive ? MS_BIND | MS_REC : MS_BIND, nullptr)) < 0) {
+         PLOG(ERROR) << "Failed to bind mount " << source << " to " << target;
+         return -errno;
+     }
+@@ -1697,7 +1698,12 @@ status_t MountUserFuse(userid_t user_id, const std::string& absolute_lower_path,
+         return BindMount(sdcardfs_path, pass_through_path);
+     } else {
+         LOG(INFO) << "Bind mounting " << absolute_lower_path << " to " << pass_through_path;
+-        return BindMount(absolute_lower_path, pass_through_path);
++        // lordos-android: lord-droid shares the person's ~/Android as a mount at
++        // /data/media/0/LordOS. MediaProvider's FUSE daemon serves /storage/emulated from this
++        // pass-through copy of the lower path, and a plain bind leaves that submount out (apps
++        // saw ENOENT under /sdcard/LordOS, and their writes went to the folder hidden beneath
++        // it), so this one bind is recursive.
++        return BindMount(absolute_lower_path, pass_through_path, true);
+     }
+ }
+ 
+diff --git a/Utils.h b/Utils.h
+index 8296ef8..a6a4857 100644
+--- a/Utils.h
++++ b/Utils.h
+@@ -86,7 +86,8 @@ status_t KillProcessesUsingPath(const std::string& path);
+ status_t KillProcessesWithTmpfsMountPrefix(const std::string& path);
+ 
+ /* Creates bind mount from source to target */
+-status_t BindMount(const std::string& source, const std::string& target);
++// lordos-android: recursive keeps the submounts under source (MountUserFuse's lower-path bind)
++status_t BindMount(const std::string& source, const std::string& target, bool recursive = false);
+ 
+ /** Creates a symbolic link to target */
+ status_t Symlink(const std::string& target, const std::string& linkpath);
