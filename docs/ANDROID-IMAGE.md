@@ -475,3 +475,121 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | Tests: the hwcomposer's lines are missing from logcat a minute after boot | logd's 256 KiB buffer; logd ignores `ro.logd.size` on a debuggable build unless `ro.hardware.type` is automotive or desktop | TEST (userdebug) images run `logcat -G 8M` once logd is up (`lordos-test-logd.rc`, PRODUCT_PACKAGES_DEBUG); user builds keep the default |
 | LordOS's accent not used by Android's dialogs | SystemUI writes its own `theme_customization_overlay_packages` (colours from the wallpaper) before HOME runs | LordOSHome applies LordOS's look once, keyed on its own `lordos_look_applied` flag |
 | boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |
+
+## 11. lineage-24.0 (Android 17) port
+
+Approved 2026-12-07: port lordos-android from LineageOS 23.2 (Android 16) to LineageOS 24.0 (Android 17), in
+parallel. 23.2 stays the main image until 24.0 passes the same tests (§9, `tests/boot-check.sh`). Status: patches
+ported, sources synced, **not built yet**.
+
+### 11.1 Where Waydroid stands on 24
+
+Checked 2026-12-07. LineageOS's `lineage-24.2` branch is still the same commit as `lineage-24.0`, so the base is
+`lineage-24.0`, with the 2026-12-01 security string.
+
+- **Waydroid** (`waydroid/*`) has no 24 branch. Its newest line is `dev/lineage-23.2`, with `manifests-36` and
+  `base-patches-36`, and it is still active (task streams, the task HAL and the multi-window hwcomposer that our
+  hwcomposer 0001–0008 build on).
+- **WayDroid-ATV** (`WayDroid-ATV/*`) has a `lineage-24.0` port (`android_vendor_waydroid@ea47f8f3`,
+  `manifests-37`, `base-patches-37`, 2026-10-10). It is a different line:
+  - It replaces seven LineageOS projects with its own forks (frameworks/base, av and native,
+    hardware/interfaces, system/core, system/vold and Settings) instead of patching them. On 2026-12-07 those forks
+    were behind `lineage-24.0` by 87 (frameworks/base), 22 (Settings), 12 (av), 5 (native), 4 (vold), 3
+    (hardware/interfaces) and 1 (system/core) commits, so they lack the November and December security merges.
+  - Its hardware/waydroid is a slimmer `lineage-23.0` tree without Waydroid's task scene, which our hwcomposer
+    patches need.
+  - Its WayDroidService is in frameworks/waydroid, while ours is in lineage-sdk.
+
+**Decision (maintainer, 2026-12-07):** we port Waydroid's own `dev/lineage-23.2` line onto stock LineageOS 24.0,
+which is current on security. We borrow WayDroid-ATV's Android 17 fixes, credited in each patch and here. One fork
+holds the port: `github.com/lordbasex/android_vendor_waydroid`, branch `lordos/lineage-24.0` (Waydroid's vendor
+repository, which is GPL-3.0 with the Navotpala GPL exception, see its `LICENSES/`. The fork is public and carries
+every change, so the source stays available as the licence asks; each patch keeps its author). Device and hardware
+changes stay as our patches (`patches/lineage-24.0/`), as on 23.2.
+
+### 11.2 The fork: `base-patches-37` and `manifests-37`
+
+`base-patches-37` is Waydroid's `base-patches-36` re-made against LineageOS 24.0. Each project is rebuilt
+twice: once at its lineage-23.2 pin with every 36 patch applied as a commit, and once at 24.0. Then each commit
+is cherry-picked onto 24.0 in order. Git's 3-way merge places each hunk by its ancestry, not by nearby text. The
+first of these that works is used:
+
+1. a clean cherry-pick, exported with its author, date and message;
+2. Waydroid's own patch applied with fuzz, but only when the function around each hunk is the same as in the
+   original (or a hand check shows it is);
+3. WayDroid-ATV's version of the same patch: its `base-patches-37` file, or the commit with the same subject in
+   its 24.0 fork;
+4. a hand port, noted in the patch message (`[lordos: rebased onto LineageOS 24.0: …]`).
+
+Fuzz alone is not trusted. On the first pass it put hunks into the wrong place several times:
+- `#if 0` around the wrong lines of ashmem;
+- Waydroid's pixel formats into Codec2Mapper's APV level table;
+- a release-fence merge into the middle of a call's argument list;
+- the status bar's callback removal into the privacy-indicator code.
+
+The 3-way pass caught each of them.
+
+Left out:
+
+| Patch | Why |
+|---|---|
+| system/core 0020 (ashmem EPERM fallback) | replaced by our `system/core/0002`, as on 23.2 |
+| system/core 0019 (do not check for ashmem-on-memfd kernel support) | Android 17 no longer has that check; memfd is chosen by `sys.use_memfd`, which lord-droid sets to true |
+| system/memory/libdmabufheap 0001 (export the BufferAllocator destructor) | LineageOS 24.0 already defines it out of line |
+
+Kept although unused here: frameworks/native 0014, 0018 and 0024 (host AIDL services through
+`/dev/host_binder`). They serve Halium hosts, which have an Android servicemanager of their own. lord-droid creates
+no `/dev/host_binder`, so they stay inert, as they are in the 23.2 image. 0014 is WayDroid-ATV's A17 port, which ATV
+itself later reverted only because the changed signatures break Magisk modules.
+
+`manifests-37` is Waydroid's `manifests-36` with:
+
+- `vendor/extra` from our fork;
+- the Android 17 branches WayDroid-ATV uses for minigbm and libdrm (`lineage-24.0`), android-crates-io
+  (`android17-release`), ndk_translation (`17arm64`) and gapps (`cinnamonbun`). The last two are not built into our
+  image;
+- LineageOS's own TvSettings (Waydroid's `lineage-23.2` copy has no 24 branch, and we are not a TV product).
+
+WayDroid-ATV's `houdini` project is not added. `apply-patches.sh` selects `base-patches-37`.
+
+Pinned in `manifests/waydroid.lock` (sixth column: the repository) at `933c1ae1` of
+`lordbasex/android_vendor_waydroid`, branch `lordos/lineage-24.0` (created 2026-12-08, public). 214 of Waydroid's
+217 patches are carried: 178 picked cleanly, 13 with verified fuzz, 11 from WayDroid-ATV, 4 by hand, 8 unchanged
+external pins.
+
+### 11.3 Our patches on 24.0
+
+Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on top of 24.0 plus `base-patches-37`:
+
+| Patch | On 24.0 |
+|---|---|
+| system/core 0001 ueventd, 0002 ashmem, 0003 rlimit; netd 0001; Connectivity 0001; lineage-sdk 0001 | apply as is |
+| device/waydroid 0001–0002, hardware/waydroid 0001–0008, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
+| system/core 0004 metadata tmpfs | context moved; placement checked (first `on early-init` in init.rc) |
+| system/bpf 0001 | rewritten: `bpfloader.rs` builds its program list at run time (`get_file_vec`); same rule (no bpffs: no panic) |
+| DnsResolver 0001 | rewritten: Android 17 calls `ADnsHelper_init()` in the `DnsProxyListener` constructor and aborts on any error. On ENOENT (no BPF maps) it now logs once and `isUidNetworkingBlocked` answers "not blocked", as on 23.2. Fuzz had put the 23.2 hunk into the wrong function |
+| system/apex 0001 flattened payloads | `apex_database.cpp` now resolves mounts from a `MountInfo`; the flattened check stays after the temp-mount check (fuzz had moved it before) |
+
+Device: `BoardConfig.mk` adds `prebuilts/mesa-tools` to `BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST`. Android 17's
+read-only source tree otherwise stops Mesa's meson build (WayDroid-ATV, "Suppress EROFS error when building Mesa on
+A17"). WayDroid-ATV's other device change, the A17 GApps fingerprint, does not apply: our product clears
+`BUILD_FINGERPRINT`.
+
+Image packaging is unchanged: build/make 24.0 still builds `system.img` from make's `file_list.txt` for
+non-`aosp_*` products, so `flatten-apex.py` works as on 23.2.
+
+### 11.4 Host kernel (Debian 13, 6.12)
+
+No static blocker. `kernel/configs` at `android-17.0.0_r1` adds requirements only for `android-6.18`, and its base
+config has no line that the 6.12 one (Android 16) lacks. `android16-6.12` stays supported until 2029-07. Runtime
+use of newer kernel features is proven only by the first boot.
+
+One change is known: Connectivity's `nativeSynchronizeKernelRCU` opens an `AF_KEY` socket. Waydroid's
+base-patches-36 already stubs it out, and it is kept in 37.
+
+### 11.5 Build and test
+
+`BASE=lineage-24.0 build-host.sh bootstrap|sync|patch|build|test-boot`, tree `src-lineage-24.0`, under the same
+limits as §5.1. Scope units now carry the base (`lordos-android-lineage-24.0-<step>-<pid>`), so `status`, `stop`
+and `retune` of one base never touch the other base's build. Test VM: a new VM of ours on the Proxmox host,
+`lordos-android-l24`, a full clone of the lord-droid test VM setup, stopped when idle (`TEST_VM=<its ssh name>`).

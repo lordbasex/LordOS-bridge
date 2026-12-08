@@ -15,6 +15,10 @@ TARGET_NATIVE_BRIDGE_CPU_VARIANT :=
 # cbindgen on the build host; Waydroid's x86_64 board adds it. Left out of the TEST image (no Rust toolchain on the
 # shared host); the GL drivers, Intel/AMD Vulkan, lavapipe (swrast) and virtio stay.
 BOARD_MESA3D_VULKAN_DRIVERS := $(filter-out nouveau,$(BOARD_MESA3D_VULKAN_DRIVERS))
+# Android 17 (lineage-24.0): Mesa's meson build writes into prebuilts/mesa-tools, which the build's read-only
+# source tree refuses. Same allowlist as WayDroid-ATV's lineage-24.0 board ("Suppress EROFS error when building
+# Mesa on A17", SupeChicken666); a no-op on lineage-23.2.
+BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST += $(abspath prebuilts/mesa-tools)
 # Flattened APEX payloads (flatten-apex.py, docs/ANDROID-IMAGE.md §3.5): their executables need 0755.
 TARGET_FS_CONFIG_GEN += device/lordos/lordos_android_x86_64/config.fs
 
