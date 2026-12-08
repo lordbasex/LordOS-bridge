@@ -2,7 +2,7 @@
 # droid_app_cli_test.sh — `lord-droid app <uid> install|remove` end to end without root or Android: the test re-runs
 # itself in a user + mount namespace (unshare -rm), mounts a tmpfs on /run for the state file, and bind-mounts a fake
 # over /usr/bin/nsenter that answers like Android's `cmd package` (and records its argv and the state file it saw).
-# Covers every exit code (0..6), the busy=install line while a step runs and its removal after, the state file's
+# Covers every exit code (0..7), the TOCTOU case (the source rewritten while pm runs), the busy=install line while a step runs and its removal after, the state file's
 # mode, the per-person lock, and SIGTERM stopping the whole step. Run from the repository root after `make`.
 set -u
 if [ "${DROID_APP_IN_NS:-}" != 1 ]; then
@@ -31,7 +31,9 @@ shift 5
 cp "/run/lordos-android/$FAKE_UID/state" "$FAKE/state-during" 2>/dev/null
 case "$1 $2" in
 "install -S")
-    n=$(wc -c | tr -d ' ')
+    if [ -n "${FAKE_SLOWREAD:-}" ]; then touch "$FAKE/reading"; i=0; while [ ! -e "$FAKE/go" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+        cat > "$FAKE/got.apk"; sha256sum < "$FAKE/got.apk" > "$FAKE/got.sha"; n=$(wc -c < "$FAKE/got.apk" | tr -d ' ')
+    else n=$(wc -c | tr -d ' '); fi
     [ "$n" = "$3" ] || { echo "Failure [INSTALL_FAILED_INVALID_APK: stdin $n bytes]"; exit 1; }
     [ "$4 $5" = "-i org.lordos.store" ] || { echo "Error: no installer"; exit 1; }
     case $FAKE_MODE in
@@ -59,13 +61,16 @@ exit 0
 EOF
 chmod 755 "$W/nsenter"
 mount --bind "$W/nsenter" /usr/bin/nsenter || { echo "droid-app-cli-test: skipped: can't bind over /usr/bin/nsenter"; exit 0; }
-export FAKE="$W" FAKE_UID="$U" FAKE_VC=7 FAKE_MODE=ok
+export FAKE="$W" FAKE_UID="$U" FAKE_VC=7 FAKE_MODE=ok FAKE_SLOWREAD=
 sleep 300 & ALIVE=$!
 state() { printf 'pid=%s\nstarted=1.000\nlauncher_s=%s\ncgroup=/x/android\nrender=\nshared=on\n' "$ALIVE" "$1" > "$R/state"; chmod 640 "$R/state"; }
 head -c 5000 /dev/urandom > "$W/a.apk"
-inst() { "$LD" app "$U" install "$@" < "$W/a.apk" 2>"$W/err"; echo $?; }
+SHA=$(sha256sum "$W/a.apk" | cut -c1-64)
+# install with a.apk's own SHA-256 as the 5th argument (the cases that test a 5th argument use inst5)
+inst() { "$LD" app "$U" install "$@" "$SHA" < "$W/a.apk" 2>"$W/err"; echo $?; }
+inst5() { "$LD" app "$U" install "$@" < "$W/a.apk" 2>"$W/err"; echo $?; }
 rem() { "$LD" app "$U" remove "$@" 2>"$W/err"; echo $?; }
-clean() { rm -f "$W"/argv.* "$W/state-during" "$W/installed"; }
+clean() { rm -f "$W"/argv.* "$W/state-during" "$W/installed" "$W/reading" "$W/go" "$W/got.apk" "$W/got.sha"; }
 
 # arguments (2) come first, then Android running (5), then the lock (6)
 check "bad package" "$(inst hello 7 5000)" 2
@@ -74,8 +79,10 @@ check "versionCode 0" "$(inst org.a.b 0 5000)" 2
 check "versionCode past 2^63-1" "$(inst org.a.b 9223372036854775808 5000)" 2
 check "size past 2 GiB" "$(inst org.a.b 7 2147483649)" 2
 check "size not stdin's" "$(inst org.a.b 7 4999)" 2
-check "stdin a pipe" "$(cat "$W/a.apk" | "$LD" app "$U" install org.a.b 7 5000 2>/dev/null; echo $?)" 2
+check "stdin a pipe" "$(cat "$W/a.apk" | "$LD" app "$U" install org.a.b 7 5000 "$SHA" 2>/dev/null; echo $?)" 2
 check "extra argument" "$(inst org.a.b 7 5000 x)" 2
+check "no sha256" "$(inst5 org.a.b 7 5000)" 2
+check "sha256 in uppercase" "$(inst5 org.a.b 7 5000 "$(echo "$SHA" | tr a-f A-F)")" 2
 check "not running (no state)" "$(inst org.a.b 7 5000)" 5
 state -1.00
 check "not running (launcher not up)" "$(inst org.a.b 7 5000)" 5
@@ -93,6 +100,22 @@ check "no busy marker left" "$(ls "$R/busy" 2>/dev/null | wc -l)" 0
 check "install argv" "$(cat "$(ls "$W"/argv.* | head -1)" | tr '\n' ' ')" "-t $ALIVE -a /system/bin/cmd package install -S 5000 -i org.lordos.store "
 check "versionCode 2^32+5 accepted as an argument" "$(FAKE_VC=4294967301 inst org.a.b 4294967301 5000)" 0
 
+clean; FAKE_MODE=ok
+check "another file's sha256" "$(inst5 org.a.b 7 5000 "$(printf x | sha256sum | cut -c1-64)")" 7
+check "nothing installed on a hash mismatch" "$(ls "$W/installed" 2>/dev/null | wc -l)" 0
+check "pm never ran on a hash mismatch" "$(ls "$W"/argv.* 2>/dev/null | wc -l)" 0
+
+# TOCTOU (2026-12-08): the source file rewritten (same size) while pm runs can't change what Android gets: pm reads
+# only lord-droid's sealed copy, hashed before
+clean; FAKE_MODE=ok; FAKE_SLOWREAD=1
+cp "$W/a.apk" "$W/b.apk"
+"$LD" app "$U" install org.a.b 7 5000 "$SHA" < "$W/b.apk" 2>"$W/err" & P=$!
+i=0; while [ ! -e "$W/reading" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+head -c 5000 /dev/urandom > "$W/c.apk"; dd if="$W/c.apk" of="$W/b.apk" conv=notrunc status=none
+touch "$W/go"; wait $P; rc=$?
+check "install while the source is rewritten" "$rc" 0
+check "pm got the checked bytes" "$(cut -c1-64 "$W/got.sha")" "$SHA"
+FAKE_SLOWREAD=
 clean; FAKE_MODE=fail
 check "Android refuses" "$(inst org.a.b 7 5000)" 3
 clean; FAKE_MODE=wrongvc
@@ -107,7 +130,7 @@ wait $HOLD
 
 # SIGTERM: the step's whole process group goes, busy is cleared, exit 1
 clean; FAKE_MODE=slow
-"$LD" app "$U" install org.a.b 7 5000 < "$W/a.apk" 2>/dev/null & P=$!
+"$LD" app "$U" install org.a.b 7 5000 "$SHA" < "$W/a.apk" 2>/dev/null & P=$!
 i=0; while [ ! -s "$W/child" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 kill -TERM $P; wait $P; rc=$?
 check "SIGTERM" "$rc" 1

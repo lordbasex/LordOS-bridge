@@ -18,7 +18,7 @@ STORESRC := store/src/store.c store/src/droid.c store/fdroid/fdindex.c store/fdr
 
 DROID := android/launcher/main.c android/launcher/container.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/wlctx.c \
 	android/launcher/devices.c android/launcher/pulsefilter.c android/launcher/pulseproxy.c \
-	android/launcher/share.c android/launcher/received.c android/launcher/appinst.c
+	android/launcher/share.c android/launcher/received.c android/launcher/appinst.c store/fdroid/crypto.c
 
 all: build/lordos-bridge build/lordos-bridge-fdroid build/lordos-bridge-store build/lord-droid build/lord-droid-wm build/droidhal
 build/lordos-bridge: $(SRC) $(wildcard src/*.h)
@@ -60,9 +60,9 @@ build/droidhal: android/hal/droidhal.c
 build/droidhal-test: tests/droidhal_test.c android/hal/droidhal.c
 	@mkdir -p build
 	$(TESTCC) -pthread -o $@ tests/droidhal_test.c -lm
-build/droid-test: tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/appinst.c android/launcher/droid.h
+build/droid-test: tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/appinst.c store/fdroid/crypto.c android/launcher/droid.h
 	@mkdir -p build
-	$(TESTCC) -o $@ tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/appinst.c
+	$(TESTCC) -o $@ tests/droid_test.c android/launcher/plan.c android/launcher/seccomp.c android/launcher/appinst.c store/fdroid/crypto.c
 SHARE := android/launcher/share.c android/launcher/received.c android/launcher/plan.c
 build/share-test: tests/share_test.c $(SHARE) android/launcher/share.h android/launcher/droid.h
 	@mkdir -p build

@@ -1,10 +1,12 @@
 /* droid_test.c — lord-droid's pure logic: uid ranges, idmap lines, names, paths, properties. */
 #include "../android/launcher/droid.h"
+#include "../store/fdroid/crypto.h"
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/sysmacros.h>
@@ -16,7 +18,61 @@
 static int fails;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); fails++; } } while (0)
 
+/* droid_app_seal (the TOCTOU fix of 2026-12-08): pm only ever reads an immutable copy whose SHA-256 was checked */
+static int seal_tests(void) {
+    static const char data[] = "PK\3\4 not really an apk, only bytes to hash";
+    const unsigned long long n = sizeof data - 1;
+    char hex[65];
+    { /* a plain memfd with a hash that isn't its own */
+        int t = memfd_create("t", MFD_CLOEXEC);
+        if (t < 0 || write(t, data, n) != (ssize_t)n) return 1;
+        int why;
+        int fd = droid_app_seal(t, n, "0000000000000000000000000000000000000000000000000000000000000000", &why);
+        CHECK(fd < 0 && why == DROID_APP_MISMATCH);
+        close(t);
+    }
+    {
+        char path[] = "/tmp/droid-seal-XXXXXX";
+        int f = mkstemp(path);
+        if (f < 0 || write(f, data, n) != (ssize_t)n) return 1;
+        unlink(path);
+        uint8_t d[32];
+        sha256(data, n, d);
+        hex_encode(d, 32, hex);
+        int why = 0;
+        int fd = droid_app_seal(f, n, hex, &why);
+        CHECK(fd >= 0 && fd != f);
+        CHECK(fd >= 0 && droid_app_sealed(fd));
+        CHECK(fd >= 0 && (fcntl(fd, F_GET_SEALS) & F_SEAL_SEAL));
+        /* the source rewritten afterwards: the copy keeps the checked bytes */
+        CHECK(pwrite(f, "XXXX", 4, 0) == 4);
+        char back[sizeof data];
+        CHECK(fd >= 0 && pread(fd, back, n, 0) == (ssize_t)n && !memcmp(back, data, n));
+        CHECK(fd >= 0 && write(fd, "y", 1) < 0);                 /* sealed against writes */
+        CHECK(fd >= 0 && ftruncate(fd, 1) < 0);                  /* and shrinking */
+        /* wrong size, uppercase hash, a size changed under us */
+        CHECK(droid_app_seal(f, n - 1, hex, &why) < 0 && why == DROID_APP_ARGS);
+        char up[65];
+        for (int i = 0; i < 65; i++) up[i] = (char)(hex[i] >= 'a' && hex[i] <= 'f' ? hex[i] - 32 : hex[i]);
+        CHECK(droid_app_seal(f, n, up, &why) < 0 && why == DROID_APP_ARGS);
+        /* a memfd already sealed (admin.c's) is used as it is, after its hash is checked */
+        int m = fd >= 0 ? fd : -1;
+        int fd2 = m >= 0 ? droid_app_seal(m, n, hex, &why) : -1;
+        CHECK(fd2 == m);
+        /* a sealed memfd with other bytes than the hash: refused */
+        CHECK(m >= 0 && droid_app_seal(m, n, "0000000000000000000000000000000000000000000000000000000000000000", &why) < 0 && why == DROID_APP_MISMATCH);
+        /* a pipe isn't a regular file */
+        int pp[2];
+        CHECK(!pipe(pp) && droid_app_seal(pp[0], n, hex, &why) < 0 && why == DROID_APP_ARGS);
+        close(pp[0]); close(pp[1]);
+        if (fd >= 0) close(fd);
+        close(f);
+    }
+    return 0;
+}
+
 int main(void) {
+    if (seal_tests()) fails++;
     CHECK(!droid_uid_ok(0));
     CHECK(!droid_uid_ok(999));
     CHECK(droid_uid_ok(1000));

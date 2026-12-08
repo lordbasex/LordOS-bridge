@@ -145,9 +145,11 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
 
 - Two new closed admin.c actions, `android-app-install <package> <versionCode> <size> <sha256>` and
   `android-app-remove <package>` (uid from the session, one at a time per person), run
-  `lord-droid app <uid> install <package> <versionCode> <size>` (stdin: a root-owned staging copy of the APK) and
+  `lord-droid app <uid> install <package> <versionCode> <size> <sha256>` (stdin: admin.c's sealed memfd copy of the
+  APK, the one `lord-fdroid --apk` checked; lord-droid hashes it again and gives pm only that immutable fd) and
   `lord-droid app <uid> remove <package>`. Exit codes: 0 done, 1 failed, 2 arguments refused, 3 Android refused it
-  (install) or a system app (remove), 4 not confirmed, 5 Android not running, 6 another install/remove running.
+  (install) or a system app (remove), 4 not confirmed, 5 Android not running, 6 another install/remove running,
+  7 the APK's SHA-256 isn't the one asked for.
   `lord-droid` runs `cmd package install -S <size> -i org.lordos.store` / `cmd package uninstall` inside the
   container with a fixed argv and no shell, and an install counts only when Android then lists exactly the
   requested versionCode. While either runs, the state file carries `busy=install`, so the lifecycle never freezes or

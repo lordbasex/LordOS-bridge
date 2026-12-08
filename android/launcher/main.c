@@ -24,8 +24,10 @@
  *   lord-droid app <uid> share-targets <mime>...
  *                                           the apps that accept those types (`lordos-share-targets 1`, then one
  *                                           package a line); exit 3 when Android is not running
- *   lord-droid app <uid> install <package> <versionCode> <size>
- *                                           stdin: the APK (a regular file of exactly <size> bytes); `cmd package
+ *   lord-droid app <uid> install <package> <versionCode> <size> <sha256>
+ *                                           stdin: the APK (a regular file of exactly <size> bytes), copied once into
+ *                                           a sealed memfd (or used as it is when it already is one) whose SHA-256
+ *                                           must be <sha256>; only that copy is given to `cmd package
  *                                           install -S <size> -i org.lordos.store` inside the container (no shell),
  *                                           then Android must list exactly that versionCode (LordOS admin.c
  *                                           android-app-install, docs/proto/store-install-design.md §3.3)
@@ -33,7 +35,8 @@
  *                                           namespaces; Android must no longer list it (android-app-remove)
  *                                           Both: exit 0 done, 1 failed, 2 arguments refused, 3 Android refused it
  *                                           (install) / a system app (remove), 4 not confirmed, 5 Android not
- *                                           running, 6 another install or remove runs (droid.h DROID_APP_*);
+ *                                           running, 6 another install or remove runs, 7 (install) the SHA-256
+ *                                           isn't <sha256> (droid.h DROID_APP_*);
  *                                           `busy=install` in the state file while they run
  *
  * Everything except `props` needs root. In LordOS this becomes admin.c's `android-start` / `android-stop`
@@ -79,7 +82,7 @@ static int usage(void) {
           "       lord-droid app <uid> launch <package>\n"
           "       lord-droid app <uid> share <package> <drop-id>\n"
           "       lord-droid app <uid> share-targets <mime>...\n"
-          "       lord-droid app <uid> install <package> <versionCode> <size> <apk\n"
+          "       lord-droid app <uid> install <package> <versionCode> <size> <sha256> <apk\n"
           "       lord-droid app <uid> remove <package>\n"
           "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--sensors]\n"
           "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
@@ -321,12 +324,13 @@ static void app_busy(const DroidCfg *c, int on) {
 static int app_store(const DroidCfg *c, char **arg, int n) {
     int install = !strcmp(arg[0], "install");
     unsigned long long vc = 0, size = 0;
-    if (install ? n != 4 : n != 2) return usage();
+    if (install ? n != 5 : n != 2) return usage();
     if (!droid_app_pkg_ok(arg[1])) { fprintf(stderr, "lord-droid: %s: bad package name\n", arg[0]); return DROID_APP_ARGS; }
     if (install) {
         struct stat st;
-        if (droid_app_num(arg[2], 9223372036854775807ull, &vc) || droid_app_num(arg[3], DROID_APP_SIZE_MAX, &size)) {
-            fprintf(stderr, "lord-droid: install: versionCode 1..2^63-1, size 1..2 GiB\n");
+        if (droid_app_num(arg[2], 9223372036854775807ull, &vc) || droid_app_num(arg[3], DROID_APP_SIZE_MAX, &size) ||
+            !droid_app_sha_ok(arg[4])) {
+            fprintf(stderr, "lord-droid: install: versionCode 1..2^63-1, size 1..2 GiB, sha256 64 lowercase hex\n");
             return DROID_APP_ARGS;
         }
         if (fstat(0, &st) || !S_ISREG(st.st_mode) || (unsigned long long)st.st_size != size) {
@@ -363,10 +367,21 @@ static int app_store(const DroidCfg *c, char **arg, int n) {
     app_busy(c, 1);                    /* also replaces a stale busy= left by a killed run */
     static char out[256 * 1024];
     const char *av[24];
-    int rc = DROID_APP_FAILED, r;
+    int rc = DROID_APP_FAILED, r, apk = -1;
     if (install) {
-        if (lseek(0, 0, SEEK_SET) != 0 || droid_app_argv(DROID_APP_STEP_INSTALL, pidb, arg[3], av, 24) < 0) goto done;
-        r = app_run(av, 0, out, sizeof out, DROID_APP_INSTALL_S);
+        /* Never stdin's bytes as they may be later: pm reads only an immutable copy whose SHA-256 was just checked
+         * (admin.c's own sealed memfd, on which it ran lord-fdroid --apk, used as it is; anything else copied into a
+         * private memfd and sealed first). A writer of stdin's file can't change what Android installs. */
+        int why = DROID_APP_FAILED;
+        apk = droid_app_seal(0, size, arg[4], &why);
+        if (apk < 0) {
+            fprintf(stderr, "lord-droid: install: %s\n", why == DROID_APP_MISMATCH ? "the APK's SHA-256 isn't the one asked for"
+                    : why == DROID_APP_ARGS ? "stdin changed size or isn't a regular file of that size" : "could not copy the APK");
+            rc = why;
+            goto done;
+        }
+        if (droid_app_argv(DROID_APP_STEP_INSTALL, pidb, arg[3], av, 24) < 0) goto done;
+        r = app_run(av, apk, out, sizeof out, DROID_APP_INSTALL_S);
         int pm = droid_pm_status(out);
         if (r == -1 || r == 127) { fprintf(stderr, "lord-droid: install: could not enter Android\n"); goto done; }
         if (pm == 1) {
@@ -404,6 +419,7 @@ static int app_store(const DroidCfg *c, char **arg, int n) {
         else { fprintf(stderr, "lord-droid: remove: Android still lists %s\n", arg[1]); rc = DROID_APP_UNCONFIRMED; }
     }
 done:
+    if (apk > 0) close(apk);
     if (app_stop && rc != DROID_APP_OK) rc = DROID_APP_FAILED;
     app_busy(c, 0);
     close(lk);

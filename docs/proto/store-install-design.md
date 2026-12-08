@@ -78,16 +78,20 @@ Recommended for the MVP; B replaces it later without changing the Store or the J
     1..2 GiB, sha256 64 lowercase hex;
   - opens `~/.local/share/lordos/android/store/apk/<package>_<versionCode>.apk` **as the person** (`setfsuid`, every
     component `O_NOFOLLOW`, `O_NONBLOCK`, regular file, owned by the person, size equal to `<size>`), exactly as
-    `android-image-install` (X2) does; copies it once into a root-owned 0600 staging file under
-    `/var/lib/lordos/android/<uid>/` while hashing (no 2 GiB memfd in the root helper); refuses on a hash mismatch
-    (this catches a swap between lord-server's check and root's open; root trusts the hash no more than the person,
-    see §3.4);
+    `android-image-install` (X2) does; copies it once into a private memfd while hashing and seals it
+    (`F_SEAL_WRITE|F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL`); refuses on a hash mismatch (this catches a swap between
+    lord-server's check and root's open; root trusts the hash no more than the person, see §3.4). **TOCTOU fix
+    (2026-12-08, automated security review):** the person's fd is read exactly once; the hash, the `--apk` check
+    and pm all use that same sealed memfd, so nobody holding the person's file can change the bytes between check
+    and install;
   - Android must be running (`android.notRunning` otherwise; the Store starts it on demand first through
     `android-start`, as launch does);
-  - hardening (i): runs `lord-fdroid --apk` on the staging file, sandboxed and dropped to the person's uid; its
+  - hardening (i): runs `lord-fdroid --apk` on the sealed memfd, sandboxed and dropped to the person's uid; its
     package and versionCode must equal the arguments (`android.apkMismatch` otherwise);
-  - runs `/usr/lib/lordos/bin/lord-droid app <uid> install <package> <versionCode> <size>` with argv built in C, the
-    staging file as stdin (removed afterwards), clean environment, 5 minutes.
+  - runs `/usr/lib/lordos/bin/lord-droid app <uid> install <package> <versionCode> <size> <sha256>` with argv built
+    in C, the same sealed memfd as stdin, clean environment, 5 minutes. lord-droid uses a memfd sealed against
+    write/shrink/grow as it is (anything else it copies into its own sealed memfd first), hashes those immutable
+    bytes again, refuses a mismatch (exit 7, `android.apkMismatch`) and gives pm only that fd.
 - **`android-app-remove <package>`**: same uid/lock/grammar; runs `lord-droid app <uid> remove <package>`.
 - Answers: `OK android.installed` / `android.removed`, or a closed code: `android.installRefused` (Android refused:
   an older version, another signer, not enough space), `android.installUnconfirmed`, `android.notRunning`,

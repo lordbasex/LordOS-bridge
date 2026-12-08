@@ -174,6 +174,7 @@ enum {
     DROID_APP_UNCONFIRMED = 4,     /* Android doesn't show the result (versionCode, or the package still there) */
     DROID_APP_OFF = 5,             /* Android isn't running (or its launcher isn't up yet) */
     DROID_APP_BUSY = 6,            /* another install or remove of this person's Android runs */
+    DROID_APP_MISMATCH = 7,        /* android.apkMismatch: the sealed copy's SHA-256 isn't <sha256> */
 };
 #define DROID_APP_PKG_MAX     200                  /* the same grammar as LordOS droidicon_pkg_ok */
 #define DROID_APP_SIZE_MAX    2147483648ull        /* 2 GiB */
@@ -189,6 +190,17 @@ int droid_app_num(const char *s, unsigned long long max, unsigned long long *v);
 int droid_app_removable(const char *pkg);
 /* pm's answer to install / uninstall: 0 a "Success" line, 1 a "Failure [...]" (or "Error:") line, -1 neither */
 int droid_pm_status(const char *out);
+/* 64 lowercase hex digits → 1, else 0 */
+int droid_app_sha_ok(const char *s);
+/* F_GET_SEALS of an fd: 1 when it is a memfd sealed against every change (write, shrink, grow), else 0 */
+int droid_app_sealed(int fd);
+/* The APK as root hands it to Android (store-install-design §3.2–3.3, the TOCTOU fix of 2026-12-08): from in, a
+ * regular file of exactly size bytes. A memfd already sealed against write/shrink/grow (admin.c's, on which it ran
+ * lord-fdroid --apk) is used as it is; anything else is copied once into a private memfd, which is then sealed
+ * (F_SEAL_WRITE|SHRINK|GROW|SEAL). Either way the SHA-256 is taken of those immutable bytes and must equal sha256
+ * (64 lowercase hex). → the fd to give pm (lseek'd to 0; the caller closes it if it isn't in), or -1 with *why:
+ * DROID_APP_ARGS (not a regular file of size bytes, short, longer) or DROID_APP_MISMATCH (hash), DROID_APP_FAILED. */
+int droid_app_seal(int in, unsigned long long size, const char *sha256, int *why);
 /* `list packages --show-versioncode <pkg>`: 1 with *vc when exactly one line "package:<pkg> versionCode:<n>", 0 when
  * no line names pkg, -1 malformed output or pkg twice */
 int droid_pkg_version(const char *out, const char *pkg, unsigned long long *vc);

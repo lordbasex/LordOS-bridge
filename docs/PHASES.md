@@ -201,7 +201,7 @@ with hardenings (i) and (ii); docs/ANDROID.md §4.2):
 
 | # | Hook | Kind |
 |---|---|---|
-| X31 | admin.c `android-app-install <package> <versionCode> <size> <sha256>` and `android-app-remove <package>`: uid from the session, one at a time per person, the APK opened as the person from the protected store folder and copied to a root-owned staging file while hashed; run `lord-droid app <uid> install\|remove` with argv built in C | root action (2 verbs) |
+| X31 | admin.c `android-app-install <package> <versionCode> <size> <sha256>` and `android-app-remove <package>`: uid from the session, one at a time per person, the APK opened as the person from the protected store folder and copied once into a sealed memfd while hashed (the `--apk` check and pm use that same immutable copy); run `lord-droid app <uid> install <pkg> <versionCode> <size> <sha256>\|remove <pkg>` with argv built in C | root action (2 verbs) |
 | X31 (i) | root re-verifies the staged APK in a sandbox before installing: size, SHA-256, then `lord-fdroid --apk` dropped to the person's uid (package and versionCode must equal the arguments) | root action |
 | X31 (ii) | install / update / remove only from a real person's click: person-only, Hands `'never'` (JS and C), refused outside the dispatch of a real person's input event | JS→program |
 | X10+ | `lord-fdroid --apk` (bridge `lordos-bridge-fdroid --apk`, `store/fdroid/apk.c`): the APK's package, versionCode and signer certificate SHA-256, mandatory in lord-server before any install; must equal the index's V line | parser |

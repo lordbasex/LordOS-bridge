@@ -1,12 +1,17 @@
 /* appinst.c — the pure parts of `lord-droid app <uid> install|remove` (droid.h; the verbs run in main.c): argument
- * grammar, pm's answers, the state file's busy= line, the fixed argv of each step. */
+ * grammar, pm's answers, the state file's busy= line, the fixed argv of each step, and the sealed copy of the APK
+ * (droid_app_seal) that is the only thing pm ever reads. */
 #include "droid.h"
+#include "../../store/fdroid/crypto.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
 #include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 int droid_app_pkg_ok(const char *p) {
@@ -191,3 +196,66 @@ int droid_busy_marker(const char *run) {
     v[r] = 0;
     return !strcmp(v, "install\n") || !strcmp(v, "install");
 }
+
+int droid_app_sha_ok(const char *s) {
+    if (!s || strlen(s) != 64) return 0;
+    for (; *s; s++) if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f'))) return 0;
+    return 1;
+}
+
+#define DROID_SEALS_NEEDED (F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW)
+
+int droid_app_sealed(int fd) {
+    int s = fcntl(fd, F_GET_SEALS);
+    return s >= 0 && (s & DROID_SEALS_NEEDED) == DROID_SEALS_NEEDED;
+}
+
+static int full_write(int fd, const uint8_t *b, size_t n) {
+    while (n) {
+        ssize_t w = write(fd, b, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return -1;
+        b += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+int droid_app_seal(int in, unsigned long long size, const char *sha256, int *why) {
+    struct stat st;
+    *why = DROID_APP_ARGS;
+    if (!droid_app_sha_ok(sha256) || !size || size > DROID_APP_SIZE_MAX) return -1;
+    if (fstat(in, &st) || !S_ISREG(st.st_mode) || (unsigned long long)st.st_size != size) return -1;
+    int sealed = droid_app_sealed(in);
+    int fd = in;
+    *why = DROID_APP_FAILED;
+    if (!sealed) {
+        fd = memfd_create("lord-droid-apk", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+        if (fd < 0) return -1;
+    }
+    if (lseek(in, 0, SEEK_SET) != 0) { if (fd != in) close(fd); return -1; }
+    static uint8_t buf[1 << 16];
+    Sha256 h;
+    sha256_init(&h);
+    unsigned long long got = 0;
+    for (;;) {
+        ssize_t r = read(in, buf, sizeof buf);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) { if (fd != in) close(fd); return -1; }
+        if (r == 0) break;
+        got += (unsigned long long)r;
+        if (got > size) { *why = DROID_APP_ARGS; if (fd != in) close(fd); return -1; }   /* grew meanwhile */
+        sha256_update(&h, buf, (size_t)r);
+        if (fd != in && full_write(fd, buf, (size_t)r)) { if (fd != in) close(fd); return -1; }
+    }
+    if (got != size) { *why = DROID_APP_ARGS; if (fd != in) close(fd); return -1; }
+    if (fd != in && fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) { close(fd); return -1; }
+    uint8_t d[32];
+    char hex[65];
+    sha256_final(&h, d);
+    hex_encode(d, 32, hex);
+    if (strcmp(hex, sha256)) { *why = DROID_APP_MISMATCH; if (fd != in) close(fd); return -1; }
+    if (lseek(fd, 0, SEEK_SET) != 0) { if (fd != in) close(fd); return -1; }
+    return fd;
+}
+
