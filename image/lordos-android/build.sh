@@ -114,6 +114,22 @@ copy_device() {
     fi
 }
 
+# prebuilts/mesa-tools keeps libLLVM in chunks (GitHub's file size limit); its wrappers join and check them
+# (sha256) on first use. Android 17 runs the build with a read-only source tree, where that write fails
+# ("mktemp: Read-only file system" from mesa_clc), so the library is joined here, before the build, by the
+# wrapper itself; the build then only reads it.
+mesa_tools() {
+    local dir=$TOP/prebuilts/mesa-tools sum lib
+    [ -x "$dir/mesa_clc" ] || return 0
+    "$dir/mesa_clc" --version >/dev/null 2>&1 || true
+    for sum in "$dir"/root/lib64/*.sha256; do
+        [ -e "$sum" ] || continue
+        lib=${sum%.sha256}
+        [ "$(sha256sum "$lib" 2>/dev/null | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$sum")" ] \
+            || die "prebuilts/mesa-tools: ${lib##*/} could not be joined and checked"
+    done
+}
+
 patch() {
     cd "$TOP"
     set +u; source build/envsetup.sh >/dev/null; set -u
@@ -192,6 +208,7 @@ apply_stack() {
 build() {
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
     copy_device
+    mesa_tools
     cd "$TOP"
     set +u; source build/envsetup.sh >/dev/null; set -u
     # Signing happens only in sign.sh; BoardConfig.mk refuses a user build that does not say so.
@@ -221,6 +238,7 @@ case ${1:-} in
     sync) preflight; sync ;;
     patch) patch ;;
     copy-device) copy_device ;;
+    mesa-tools) mesa_tools ;;
     build) preflight; build ;;
     *) echo "usage: $0 bootstrap|sync|patch|build" >&2; exit 2 ;;
 esac
