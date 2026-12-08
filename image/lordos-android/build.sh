@@ -142,14 +142,50 @@ patch() {
     apply_ours
 }
 
+# Our patches of one project form a stack (later ones may change lines earlier ones added), so they are
+# checked as a stack, not one by one: the project's working tree is compared with HEAD plus its first k
+# patches, in a scratch index (nothing is written to the project to compare). All applied: nothing to do.
+# The first k applied: the rest are applied. Anything else (other local changes, a patch that no longer
+# applies to HEAD) stops with a message instead of guessing.
 apply_ours() {
-    local dir=$HERE/patches/$BASE p proj
+    local dir=$HERE/patches/$BASE proj
     cd "$TOP"
     [ -d "$dir" ] || { echo "no patches for $BASE yet" >&2; return 0; }
-    for p in $(cd "$dir" && find . -name '*.patch' | sort); do
-        proj=$(dirname "${p#./}")
-        if git -C "$proj" apply --check --reverse "$dir/$p" 2>/dev/null; then echo "already: $p"; continue; fi
-        git -C "$proj" apply "$dir/$p" && echo "applied: $p"
+    for proj in $(cd "$dir" && find . -name '*.patch' -printf '%h\n' | sed 's|^\./||' | sort -u); do
+        apply_stack "$proj" "$dir/$proj"
+    done
+}
+
+apply_stack() {
+    local proj=$1 pdir=$2 idx patches=() paths=() trees=() cur k n f
+    mapfile -t patches < <(find "$pdir" -maxdepth 1 -name '*.patch' | sort)
+    n=${#patches[@]}
+    idx=$(mktemp "${TMPDIR:-/tmp}/lordos-index.XXXXXX")
+    # trees[k] = HEAD + the first k patches; paths = every file the patches touch (also files they create)
+    GIT_INDEX_FILE=$idx git -C "$proj" read-tree HEAD
+    trees[0]=$(GIT_INDEX_FILE=$idx git -C "$proj" write-tree)
+    for ((k = 1; k <= n; k++)); do
+        f=${patches[k-1]}
+        GIT_INDEX_FILE=$idx git -C "$proj" apply --cached "$f" 2>/dev/null \
+            || { rm -f "$idx"; die "$proj: ${f##*/} does not apply on top of HEAD and the patches before it"; }
+        trees[k]=$(GIT_INDEX_FILE=$idx git -C "$proj" write-tree)
+        mapfile -t -O "${#paths[@]}" paths < <(git -C "$proj" apply --numstat "$f" | cut -f3-)
+    done
+    # The working tree as a tree: tracked changes, plus the files the patches touch (untracked new files)
+    GIT_INDEX_FILE=$idx git -C "$proj" read-tree HEAD
+    GIT_INDEX_FILE=$idx git -C "$proj" add -u
+    # (only paths that exist: one a patch deletes is a tracked file, which add -u already records, and a
+    # pathspec that matches nothing would make git add refuse all of them)
+    local present=()
+    for f in "${paths[@]}"; do [ -e "$proj/$f" ] && present+=("$f"); done
+    [ ${#present[@]} -eq 0 ] || GIT_INDEX_FILE=$idx git -C "$proj" add -A -- "${present[@]}"
+    cur=$(GIT_INDEX_FILE=$idx git -C "$proj" write-tree)
+    rm -f "$idx"
+    for ((k = n; k >= 0; k--)); do [ "$cur" = "${trees[k]}" ] && break; done
+    [ "$k" -ge 0 ] || die "$proj: local changes that are not our patches (or a partly applied one); clean it first"
+    [ "$k" -eq "$n" ] && { echo "already: $proj ($n)"; return 0; }
+    for ((; k < n; k++)); do
+        git -C "$proj" apply "${patches[k]}" && echo "applied: $proj/${patches[k]##*/}"
     done
 }
 
