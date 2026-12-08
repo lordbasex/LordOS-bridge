@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
+import android.os.ProxyFileDescriptorCallback;
+import android.os.storage.StorageManager;
 import android.provider.OpenableColumns;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -29,8 +31,9 @@ import java.io.IOException;
  * path, same inode as the one opened). Nothing is ever served by a path the caller made up.
  *
  * Once the receiving app has read a copy to its end and closed it, the copy is removed, so lord-server sees the drop
- * emptied and removes the folder (§9 "Clean-up"). "Read to its end" is the shared file offset at close: an app that
- * only peeks, or reads with pread/mmap, leaves the copy for lord-server's 24 h clean-up.
+ * emptied and removes the folder (§9 "Clean-up"). The app gets a seekable proxy fd (StorageManager
+ * .openProxyFileDescriptor) so every read is seen (Copy); an app that only peeks (a preview, then a later full read)
+ * keeps it, and where no proxy fd can be made the plain file is served and lord-server's 24 h clean-up removes it.
  */
 public final class ShareProvider extends ContentProvider {
     private static final String[] COLUMNS = { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE };
@@ -57,7 +60,7 @@ public final class ShareProvider extends ContentProvider {
         String[] p = ShareRules.parseUriPath(uri.getPathSegments());
         if (p == null) throw new FileNotFoundException("bad path");
         try {
-            Drops.Drop d = Drops.open(p[0]);
+            Drops.Drop d = Drops.openManifest(p[0]);
             ShareRules.Entry e = ShareRules.find(d.entries, p[1]);
             if (e == null) throw new FileNotFoundException("not in the drop");
             return new String[] { p[0], p[1], e.mime };
@@ -106,58 +109,89 @@ public final class ShareProvider extends ContentProvider {
             StructStat listed = Drops.checkFile(r[0], f.getParentFile(), r[1]);
             fd = Os.open(f.getPath(), OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW | OsConstants.O_CLOEXEC
                     | OsConstants.O_NONBLOCK, 0);
-            final StructStat st = Os.fstat(fd);
+            StructStat st = Os.fstat(fd);
             if (!OsConstants.S_ISREG(st.st_mode) || st.st_dev != listed.st_dev || st.st_ino != listed.st_ino)
                 throw new FileNotFoundException("changed while opened");
-            /* a second open of the same inode through /proc/self/fd (not a lookup by name), so a close listener can
-             * be attached; a dup of it keeps the shared offset readable after the app closes its copy */
-            final ParcelFileDescriptor[] keep = new ParcelFileDescriptor[1];
-            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(new File("/proc/self/fd/" + fdInt(fd)),
-                    ParcelFileDescriptor.MODE_READ_ONLY, handler(), e -> onClosed(f, st, keep[0]));
-            StructStat again = Os.fstat(pfd.getFileDescriptor());
-            if (again.st_dev != st.st_dev || again.st_ino != st.st_ino) {
-                pfd.close();
-                throw new FileNotFoundException("changed while opened");
+            try {
+                /* a seekable proxy fd whose reads come through Copy: it sees what was read and when it is closed */
+                StorageManager sm = getContext().getSystemService(StorageManager.class);
+                ParcelFileDescriptor pfd = sm.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY,
+                        new Copy(f, fd, st), handler());
+                fd = null;                              /* Copy owns it now */
+                return pfd;
+            } catch (IOException | RuntimeException e) {
+                /* no proxy (appfuse) here: the plain file, and lord-server's 24 h clean-up removes the copy */
+                Log.w(ShareReceiver.TAG, "no proxy fd: " + e.getMessage());
+                return ParcelFileDescriptor.dup(fd);
             }
-            keep[0] = pfd.dup();
-            return pfd;
         } catch (ErrnoException | IOException e) {
             throw new FileNotFoundException(e.getMessage());
         } finally {
-            if (fd != null) {
+            closeQuietly(fd);
+        }
+    }
+
+    private static void closeQuietly(FileDescriptor fd) {
+        if (fd == null) return;
+        try {
+            Os.close(fd);
+        } catch (ErrnoException ignored) {
+        }
+    }
+
+    /**
+     * Serves one opened copy and removes it once the app read it to its end and closed it: every byte counted, the
+     * last one read at least once. Apps read through pread (Android's own InputStream does), so the file offset says
+     * nothing; the proxy sees each read.
+     */
+    private static final class Copy extends ProxyFileDescriptorCallback {
+        private final File mFile;
+        private final FileDescriptor mFd;
+        private final StructStat mSt;
+        private long mServed;
+        private boolean mEnd;
+
+        Copy(File f, FileDescriptor fd, StructStat st) {
+            mFile = f;
+            mFd = fd;
+            mSt = st;
+        }
+
+        @Override
+        public long onGetSize() {
+            return mSt.st_size;
+        }
+
+        @Override
+        public int onRead(long offset, int size, byte[] data) throws ErrnoException {
+            int n = 0;
+            while (n < size) {
+                int r;
                 try {
-                    Os.close(fd);
-                } catch (ErrnoException ignored) {
+                    r = Os.pread(mFd, data, n, size - n, offset + n);
+                } catch (java.io.InterruptedIOException e) {
+                    throw new ErrnoException("pread", OsConstants.EINTR);
                 }
+                if (r <= 0) break;
+                n += r;
             }
+            mServed += n;
+            if (offset + n >= mSt.st_size) mEnd = true;
+            return n;
         }
-    }
 
-    private static int fdInt(FileDescriptor fd) throws IOException {
-        try {
-            return (int) FileDescriptor.class.getMethod("getInt$").invoke(fd);
-        } catch (ReflectiveOperationException e) {
-            throw new IOException("fd");
-        }
-    }
-
-    /** The app closed its copy: if it was read to the end, remove the file (if it is still that same file). */
-    private static void onClosed(File f, StructStat opened, ParcelFileDescriptor keep) {
-        if (keep == null) return;
-        try {
-            long off = Os.lseek(keep.getFileDescriptor(), 0, OsConstants.SEEK_CUR);
-            if (off < opened.st_size) return;
-            StructStat now = Os.lstat(f.getPath());
-            if (OsConstants.S_ISREG(now.st_mode) && now.st_dev == opened.st_dev && now.st_ino == opened.st_ino) {
-                Os.remove(f.getPath());
-                Log.i(ShareReceiver.TAG, "a shared copy was read and removed");
-            }
-        } catch (ErrnoException e) {
-            Log.w(ShareReceiver.TAG, "clean-up: " + e.getMessage());
-        } finally {
+        @Override
+        public void onRelease() {
+            closeQuietly(mFd);
+            if (!ShareRules.readToEnd(mSt.st_size, mServed, mEnd)) return;
             try {
-                keep.close();
-            } catch (IOException ignored) {
+                StructStat now = Os.lstat(mFile.getPath());
+                if (OsConstants.S_ISREG(now.st_mode) && now.st_dev == mSt.st_dev && now.st_ino == mSt.st_ino) {
+                    Os.remove(mFile.getPath());
+                    Log.i(ShareReceiver.TAG, "a shared copy was read and removed");
+                }
+            } catch (ErrnoException e) {
+                Log.w(ShareReceiver.TAG, "clean-up: " + e.getMessage());
             }
         }
     }

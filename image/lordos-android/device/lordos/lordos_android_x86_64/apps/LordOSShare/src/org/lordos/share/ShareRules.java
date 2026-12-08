@@ -276,6 +276,11 @@ public final class ShareRules {
         return b.toString();
     }
 
+    /** The provider removes a copy on close only when the app read at least size bytes and reached the last one. */
+    public static boolean readToEnd(long size, long served, boolean reachedEnd) {
+        return size >= 0 && served >= size && (reachedEnd || size == 0);
+    }
+
     /** A stream "Share → LordOS" accepts: content:// only (never file://), never our own provider. */
     public static boolean streamOk(String scheme, String authority) {
         return "content".equals(scheme) && authority != null && !authority.isEmpty() && !AUTHORITY.equals(authority);

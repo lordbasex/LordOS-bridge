@@ -240,6 +240,16 @@ public class ShareRulesTest {
     }
 
     @Test
+    public void removeAfterRead() {
+        assertTrue(ShareRules.readToEnd(100, 100, true));
+        assertTrue(ShareRules.readToEnd(100, 140, true));     /* some bytes twice */
+        assertFalse(ShareRules.readToEnd(100, 40, true));     /* a peek at the end only */
+        assertFalse(ShareRules.readToEnd(100, 100, false));   /* never reached the last byte */
+        assertFalse(ShareRules.readToEnd(100, 0, false));     /* opened and closed (a preview's size check) */
+        assertTrue(ShareRules.readToEnd(0, 0, false));
+    }
+
+    @Test
     public void streams() {
         assertTrue(ShareRules.streamOk("content", "com.whatsapp.provider.media"));
         assertFalse(ShareRules.streamOk("file", ""));

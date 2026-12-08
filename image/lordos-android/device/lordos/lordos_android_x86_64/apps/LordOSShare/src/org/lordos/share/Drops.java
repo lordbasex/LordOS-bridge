@@ -36,8 +36,18 @@ final class Drops {
         return new File(ShareRules.DROPS).getCanonicalPath();
     }
 
-    /** Opens and checks a drop; IOException for anything wrong (refuses the share). */
+    /** Opens and checks a drop and every file it lists; IOException for anything wrong (refuses the share). */
     static Drop open(String id) throws IOException {
+        Drop d = openManifest(id);
+        for (ShareRules.Entry e : d.entries) checkFile(id, d.dir, e.name);
+        return d;
+    }
+
+    /**
+     * The folder and its manifest only (the provider: copies already read and removed must not make the drop's other
+     * files unreadable); the caller checks the one file it serves with checkFile.
+     */
+    static Drop openManifest(String id) throws IOException {
         String d = ShareRules.dropDir(id);
         if (d == null) throw new IOException("bad drop id");
         File dir = new File(d);
@@ -55,7 +65,6 @@ final class Drops {
         } catch (IllegalArgumentException e) {
             throw new IOException("bad manifest: " + e.getMessage());
         }
-        for (ShareRules.Entry e : entries) checkFile(id, dir, e.name);
         return new Drop(id, dir, entries);
     }
 
