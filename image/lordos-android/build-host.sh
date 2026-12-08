@@ -306,6 +306,7 @@ build_() {
     [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host never uses signing keys"
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
     bsh "$JOBS" copy-device       # after the art: the overlay's wallpaper is generated into device/
+    bsh "$JOBS" mesa-tools        # join prebuilts/mesa-tools' libLLVM before the read-only build (build.sh)
     # 1. everything, plus the host tools that unpack APEX payloads
     lunch_and build "m -j$JOBS systemimage vendorimage simg2img deapexer debugfs_static fsck.erofs"
     # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree,
