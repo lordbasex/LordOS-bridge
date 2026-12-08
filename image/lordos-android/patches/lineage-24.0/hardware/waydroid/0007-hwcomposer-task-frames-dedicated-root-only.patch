@@ -1,0 +1,27 @@
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 5e74000..6588d85 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1076,6 +1076,10 @@ window::~window() {
+     if (idle_inhibitor)
+         zwp_idle_inhibitor_v1_destroy(idle_inhibitor);
+ 
++    /* The root surface's input offset (apply_task_frame) goes with it. */
++    if (applied_w > 0 && surface)
++        conn->layers.erase(surface);
++
+     /* Children go before the surfaces they are attached to. */
+     scene.clear();
+     layers.clear();
+@@ -1369,7 +1373,10 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+ 
+ void apply_task_frame(struct display *display, struct window *window)
+ {
+-    if (!kTaskFrames || window->frame_w <= 0 || window->frame_h <= 0)
++    /* Only with a dedicated root surface (subsurfaces and a viewport): it is
++     * what takes the task's size, under the layers. */
++    if (!kTaskFrames || !window->dedicated_background_surface
++            || window->frame_w <= 0 || window->frame_h <= 0)
+         return;
+     if (window->frame_x == window->applied_x && window->frame_y == window->applied_y
+             && window->frame_w == window->applied_w && window->frame_h == window->applied_h)

@@ -13,7 +13,8 @@
 #   BASE=lineage-23.2 ./build.sh build       m target-files-package -> $DIST/<base>-<date>/unsigned-target_files.zip
 #
 # The otatools.zip in the dist dir is for reference only; sign.sh never runs it (it uses the signing side's own).
-# BASE: lineage-20 (patch-validation only), lineage-23.2, lineage-24.x (our port; needs its lock entries).
+# BASE: lineage-20 (patch-validation only), lineage-23.2, lineage-24.0 (our port of Waydroid's 23.2 line, fragments from
+# lordbasex/android_vendor_waydroid; see docs/ANDROID-IMAGE.md §11).
 # Environment: TOP (default /srv/lordos-android/src-$BASE), DIST (default /srv/lordos-android/dist),
 # LORDOS (LordOS checkout for branding), JOBS (default nproc).
 set -euo pipefail
@@ -54,9 +55,14 @@ preflight() {
 fetch_fragments() {
     local dest=$1 n=0
     mkdir -p "$dest"
-    while read -r base commit sdk file sum; do
+    while read -r base commit sdk file sum repo; do
         [ "$base" = "$BASE" ] || continue
-        curl -fsSL "https://raw.githubusercontent.com/waydroid/android_vendor_waydroid/$commit/manifest_scripts/manifests-$sdk/$file" \
+        # Sixth column: the GitHub repository holding the fragments (default Waydroid's; lineage-24.0 uses our
+        # port, lordbasex/android_vendor_waydroid). Only owner/name characters are accepted.
+        repo=${repo:-waydroid/android_vendor_waydroid}
+        [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "bad repository in $LOCK: $repo"
+        [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "not a commit SHA in $LOCK: $commit"
+        curl -fsSL "https://raw.githubusercontent.com/$repo/$commit/manifest_scripts/manifests-$sdk/$file" \
             -o "$dest/$file.tmp"
         echo "$sum  $dest/$file.tmp" | sha256sum -c --quiet - || { rm -f "$dest/$file.tmp"; die "sha256 mismatch: $file"; }
         mv "$dest/$file.tmp" "$dest/$file"

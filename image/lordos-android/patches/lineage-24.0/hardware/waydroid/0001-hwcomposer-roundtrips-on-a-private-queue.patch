@@ -1,0 +1,66 @@
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 3be79c3..64f7a4b 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1064,6 +1064,29 @@ static const struct wl_surface_listener surface_listener = {
+     .leave = surface_handle_leave,
+ };
+ 
++/* A roundtrip that only this thread dispatches. wl_conn_thread runs
++ * wl_display_dispatch on the default queue for the whole life of the
++ * connection, so a wl_display_roundtrip on that queue from another thread
++ * races it: when wl_conn_thread flushes our wl_display.sync, reads the reply
++ * and dispatches the done event before this thread gets into
++ * wl_display_prepare_read, the roundtrip finds an empty queue and blocks in
++ * poll() until the compositor happens to send something else. hwc_open hit
++ * that on some boots: a 1x1 calibration buffer committed, the main thread in
++ * poll(), IComposer never registered and the boot never completing.
++ * The callback lives on a private queue instead; the events the roundtrip is
++ * waiting for (configure, scale) still go to the default queue, so callers
++ * loop on the state they need rather than assume it is set on return. */
++static int
++roundtrip_private(struct wl_display *display)
++{
++    struct wl_event_queue *queue = wl_display_create_queue(display);
++    if (!queue)
++        return -1;
++    int ret = wl_display_roundtrip_queue(display, queue);
++    wl_event_queue_destroy(queue);
++    return ret;
++}
++
+ std::unique_ptr<window>
+ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, std::string taskID, hwc_color_t color, bool sync_configure)
+ {
+@@ -1151,10 +1174,14 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+ 
+     wl_surface_commit(window->surface);
+     if (sync_configure) {
+-        // Wait for first configure event
+-        do {
+-            wl_display_roundtrip(conn->display);
+-        } while (!window->configured);
++        // Wait for first configure event. wl_conn_thread dispatches it; see
++        // roundtrip_private for why this thread must not use the default queue.
++        while (!window->configured) {
++            if (roundtrip_private(conn->display) < 0) {
++                ALOGE("window::create: connection lost waiting for the initial configure");
++                break;
++            }
++        }
+     } else {
+         wl_display_flush(conn->display);
+     }
+@@ -1169,7 +1196,11 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+         if (window->viewport && display->req_width && display->req_height)
+             wp_viewport_set_destination(window->viewport, display->req_width, display->req_height);
+         wl_surface_commit(window->surface);
+-        wl_display_roundtrip(conn->display);
++        /* The compositor has handled the commit when this returns; a sized
++         * configure it sent in answer is read, but wl_conn_thread may still be
++         * dispatching it. A late one lands in xdg_toplevel_handle_configure
++         * and resizes the display from there, as a later configure always did. */
++        roundtrip_private(conn->display);
+ 
+         if (fs) {
+             wp_fractional_scale_v1_destroy(fs);
