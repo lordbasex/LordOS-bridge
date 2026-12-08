@@ -88,10 +88,18 @@ Empty when there is no lineage.
 **Every signer agrees**: an APK can carry other signers than the one Android 16 verifies (each v3.1 and v3 signer of
 any SDK range, the v2 signer, the v1 signer). Every one of them is read (every v3.1 / v3 / v2 entry present, and the
 v1 signature even beside a signing block, exactly one file) and its certificate must be the chosen signer's (field 3)
-or one of its verified lineage certificates (field 6); otherwise the APK is refused (exit 5, "a signer certificate
-(…) that is neither the signer's nor in its verified lineage"). So an APK can't name one key for Android 16 and an
-unrelated one for other SDK ranges or schemes. Only the chosen signer's lineage counts: another signer's own lineage,
-or a key newer than the chosen signer (a v3.1 range starting after 36), doesn't make it acceptable.
+or one of the older certificates in the chosen signer's proof-of-rotation; otherwise the APK is refused (exit 5, "a
+signer certificate (…) that is neither the signer's nor in its lineage"). So an APK can't name one key for Android
+16 and an unrelated one for other SDK ranges or schemes. Only the chosen signer's lineage counts: another signer's
+own lineage, or a key newer than the chosen signer (a v3.1 range starting after 36), doesn't make it acceptable.
+
+For this check only, the proof-of-rotation's older certificates count whether or not their link was verified here
+(field 6 keeps only the verified ones, and only field 6 is matched against the index). Why: Android verifies every
+link, DSA, ECDSA and RSA-PSS included, when it installs the APK (ApkSigningBlockUtils.verifyProofOfRotationStruct)
+and refuses the APK if one fails; and apksig compares the v1/v2 signer with the lineage's certificates by their bytes
+(V3_SIG_PAST_SIGNERS_MISMATCH). An older signer reached through a link not checked here is one Android itself checks
+before installing. A link whose algorithm ID Android doesn't define, or whose algorithm the parent's key can't make
+(RSA, EC, DSA), is refused, as Android refuses it.
 
 **Matching rule for callers**: the index's signer (V line, F-Droid's `signer.sha256`, which for a rotated app may be
 the original or the current certificate) matches when it equals field 3 or one of field 6's certificates. Package and
@@ -102,8 +110,9 @@ and name disagree, or a value twice: refused. The APK's own signatures are not v
 only the proof-of-rotation links are. Checked on 87 real APKs from F-Droid and IzzyOnDroid (2026-12-08; v1-only, v2,
 v2+v3, 37 KB to 114 MB): package, versionCode and signer all equal the index's V line (`signer.sha256`); and on
 Signal 8.37.3 and AnyDesk 9.1.0 (v3.1, 2026-12-08): field 3 and field 6 equal docs/proto/commercial-tools/apkinfo.py's
-`sdk36_signer`. WhatsApp 2.26.48.75 is refused: its v1, v2 and v3 (SDK 24-32) signer is its original DSA certificate,
-whose link to the v3.1 key isn't verified here, so it is outside field 6.
+`sdk36_signer`. WhatsApp 2.26.48.75 too: its v1, v2 and v3 (SDK 24-32) signer is its original DSA certificate, in
+the v3.1 signer's proof-of-rotation but behind a DSA link not verified here, so it passes the every-signer check and
+stays out of field 6 (empty).
 
 ### Trust chain
 
