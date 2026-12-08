@@ -204,6 +204,28 @@ Result: the image is not yet smaller or faster than VANILLA: about 3 s slower to
 on a newer Android (16 against 13). With F-Droid and DocumentsUI open the cgroup reads 3.2–3.3 GB after a first boot and
 2.4 GB after a warm one (boot-check).
 
+### 4.1 Round 14: lighter and faster (each change with what it saves)
+
+Profile (2026-12-08, local test VM, warm boot, 60 s idle; `dumpsys meminfo`, boot events, SystemServerTiming):
+our image ran 95 processes (1611 MiB PSS) against VANILLA's 87 (1389 MiB). Boot lost 7.2 s in system_server's
+`WaitForDisplay`, waiting for SurfaceFlinger to precompile its shader cache.
+
+| Change | Where | Saving (measured) |
+|---|---|---|
+| `service.sf.prime_shader_cache=0`: SurfaceFlinger no longer compiles 140 shaders at boot (10 s with SwiftShader) | product properties | WaitForDisplay 7229 ms -> 16 ms |
+| 64-bit only: `ro.zygote=zygote64`, `ro.product.product.cpu.abilist64=x86_64` (no 32-bit zygote; ABI list `x86_64`) | product properties | 32-bit zygote 137 MB PSS with no children, SecondaryZygotePreload 979 ms; cgroup 60 s after boot 1988 -> about 1700 MiB |
+
+Without the ABI list, `ro.zygote=zygote64` alone made system_server retry the secondary zygote's socket for
+60 s and restart (tried and rejected). 32-bit-only x86 apps no longer install; ARM apps never could.
+
+Next, from the same profile (processes our image runs and VANILLA does not, PSS 60 s after boot): Bluetooth app and
+its simulated HAL (31 + 16 MB; no Bluetooth in the container), Health Connect controller (15), DeviceDiagnostics (15),
+RKP app (14), AdServices (13), OnDevicePersonalization and FederatedCompute (11 + 11), Lineage settings-config and
+the device-config app (9.5 + 9.4); SystemUI is 55 MB larger than VANILLA's (compiled with the `speed` filter).
+Disk: every pre-installed APEX is shipped twice (`.apex` 437 MB, unpacked payload 431 MB; apexd still checks the
+`.apex`, so dropping it is a verification-design change), WebView carries a 32-bit library (144 MB) and `/system/lib`
+(127 MB) is only for 32-bit code, ringtones and alarms take 35 MB.
+
 ## 5. Build host
 
 AOSP/LineageOS needs, per base: **~300–400 GB** of disk (sources ~120–180 GB with `--depth=1`, output ~100–150 GB,
