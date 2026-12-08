@@ -1,0 +1,233 @@
+Android 17 (lineage-24.0): remove the HIDL lights stub.
+
+android.hardware.light@2.0 no longer exists in Android 17, and Soong parses every Android.bp, so the
+stub's service stops the build even when no product installs it. The device uses AOSP's
+android.hardware.lights-service.example instead (device/waydroid/waydroid 0003).
+
+As in WayDroid-ATV's "Remove all HAL stubs" (f7e616f, SupeChicken666), for lights only.
+
+diff --git a/lights/Android.bp b/lights/Android.bp
+deleted file mode 100644
+index e3bbaa9..0000000
+--- a/lights/Android.bp
++++ /dev/null
+@@ -1,31 +0,0 @@
+-//
+-// Copyright (C) 2018 The LineageOS Project
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//      http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-cc_binary {
+-    relative_install_path: "hw",
+-    defaults: ["hidl_defaults"],
+-    name: "android.hardware.light@2.0-service.waydroid",
+-    init_rc: ["android.hardware.light@2.0-service.waydroid.rc"],
+-    srcs: ["service.cpp", "Light.cpp"],
+-    vendor: true,
+-    shared_libs: [
+-        "libbase",
+-        "libhardware",
+-        "libhidlbase",
+-        "liblog",
+-        "libutils",
+-        "android.hardware.light@2.0",
+-    ],
+-}
+diff --git a/lights/Light.cpp b/lights/Light.cpp
+deleted file mode 100644
+index d59ea8b..0000000
+--- a/lights/Light.cpp
++++ /dev/null
+@@ -1,48 +0,0 @@
+-/*
+- * Copyright (C) 2014, 2017-2018 The  Linux Foundation. All rights reserved.
+- * Not a contribution
+- * Copyright (C) 2008 The Android Open Source Project
+- * Copyright (C) 2018 The LineageOS Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-#include "Light.h"
+-
+-namespace android {
+-namespace hardware {
+-namespace light {
+-namespace V2_0 {
+-namespace implementation {
+-
+-Light::Light() {
+-    mLights.emplace(Type::BACKLIGHT, std::bind(&Light::handleBacklight, this, std::placeholders::_1));
+-}
+-
+-void Light::handleBacklight(const LightState&) {
+-}	
+-
+-Return<Status> Light::setLight(Type, const LightState&) {
+-	return Status::SUCCESS;
+-}
+-
+-Return<void> Light::getSupportedTypes(getSupportedTypes_cb _hidl_cb) {
+-    _hidl_cb(std::vector<Type>());
+-    return Void();
+-}
+-
+-}  // namespace implementation
+-}  // namespace V2_0
+-}  // namespace light
+-}  // namespace hardware
+-}  // namespace android
+diff --git a/lights/Light.h b/lights/Light.h
+deleted file mode 100644
+index d0f03a5..0000000
+--- a/lights/Light.h
++++ /dev/null
+@@ -1,59 +0,0 @@
+-/*
+- * Copyright (C) 2018 The LineageOS Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-#ifndef ANDROID_HARDWARE_LIGHT_V2_0_LIGHT_H
+-#define ANDROID_HARDWARE_LIGHT_V2_0_LIGHT_H
+-
+-#include <android/hardware/light/2.0/ILight.h>
+-#include <hardware/lights.h>
+-#include <hidl/Status.h>
+-#include <unordered_map>
+-#include <mutex>
+-
+-namespace android {
+-namespace hardware {
+-namespace light {
+-namespace V2_0 {
+-namespace implementation {
+-
+-using ::android::hardware::Return;
+-using ::android::hardware::Void;
+-using ::android::hardware::hidl_vec;
+-using ::android::hardware::light::V2_0::ILight;
+-using ::android::hardware::light::V2_0::LightState;
+-using ::android::hardware::light::V2_0::Status;
+-using ::android::hardware::light::V2_0::Type;
+-
+-class Light : public ILight {
+-  public:
+-    Light();
+-
+-    Return<Status> setLight(Type type, const LightState& state) override;
+-    Return<void> getSupportedTypes(getSupportedTypes_cb _hidl_cb) override;
+-
+-  private:
+-    void handleBacklight(const LightState& state);
+-
+-    std::mutex mLock;
+-    std::unordered_map<Type, std::function<void(const LightState&)>> mLights;
+-};
+-
+-}  // namespace implementation
+-}  // namespace V2_0
+-}  // namespace light
+-}  // namespace hardware
+-}  // namespace android
+-
+-#endif  // ANDROID_HARDWARE_LIGHT_V2_0_LIGHT_H
+diff --git a/lights/android.hardware.light@2.0-service.waydroid.rc b/lights/android.hardware.light@2.0-service.waydroid.rc
+deleted file mode 100644
+index b4365da..0000000
+--- a/lights/android.hardware.light@2.0-service.waydroid.rc
++++ /dev/null
+@@ -1,7 +0,0 @@
+-service vendor.light-hal-2-0 /vendor/bin/hw/android.hardware.light@2.0-service.waydroid
+-    interface android.hardware.light@2.0::ILight default
+-    class hal
+-    user system
+-    group system graphics
+-    # shutting off lights while powering-off
+-    shutdown critical
+diff --git a/lights/service.cpp b/lights/service.cpp
+deleted file mode 100644
+index fea3b36..0000000
+--- a/lights/service.cpp
++++ /dev/null
+@@ -1,50 +0,0 @@
+-/*
+- * Copyright 2018 The LineageOS Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-#define LOG_TAG "android.hardware.light@2.0-service.waydroid"
+-
+-#include <android-base/logging.h>
+-#include <hidl/HidlTransportSupport.h>
+-
+-#include "Light.h"
+-
+-using android::hardware::configureRpcThreadpool;
+-using android::hardware::joinRpcThreadpool;
+-
+-using android::hardware::light::V2_0::ILight;
+-using android::hardware::light::V2_0::implementation::Light;
+-
+-using android::OK;
+-using android::status_t;
+-
+-int main() {
+-    android::sp<ILight> service = new Light();
+-
+-    configureRpcThreadpool(1, true);
+-
+-    status_t status = service->registerAsService();
+-    if (status != OK) {
+-        LOG(ERROR) << "Cannot register Light HAL service.";
+-        return 1;
+-    }
+-
+-    LOG(INFO) << "Waydroid light HAL service ready.";
+-
+-    joinRpcThreadpool();
+-
+-    LOG(ERROR) << "Light HAL service failed to join thread pool.";
+-    return 1;
+-}

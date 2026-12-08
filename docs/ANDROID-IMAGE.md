@@ -572,6 +572,7 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 | system/bpf 0001 | rewritten: `bpfloader.rs` builds its program list at run time (`get_file_vec`); same rule (no bpffs: no panic) |
 | DnsResolver 0001 | rewritten: Android 17 calls `ADnsHelper_init()` in the `DnsProxyListener` constructor and aborts on any error. On ENOENT (no BPF maps) it now logs once and `isUidNetworkingBlocked` answers "not blocked", as on 23.2. Fuzz had put the 23.2 hunk into the wrong function |
 | system/apex 0001 flattened payloads | `apex_database.cpp` now resolves mounts from a `MountInfo`; the flattened check stays after the temp-mount check (fuzz had moved it before) |
+| device/waydroid 0003, hardware/waydroid 0009 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
 
 Device: `BoardConfig.mk` adds `prebuilts/mesa-tools` to `BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST`. Android 17's
 read-only source tree otherwise stops Mesa's meson build (WayDroid-ATV, "Suppress EROFS error when building Mesa on
