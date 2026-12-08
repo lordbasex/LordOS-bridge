@@ -1,0 +1,1499 @@
+{
+ "format": 1,
+ "kind": "lordos-android-commercial",
+ "arch": "amd64",
+ "sdk": 36,
+ "sequence": 0,
+ "updated": "2026-12-08T00:00:00Z",
+ "expires": "2027-03-08T00:00:00Z",
+ "status": "DRAFT, not signed: observed/proof/notes are review fields the list tool drops before signing",
+ "entries": [
+  {
+   "id": "signal",
+   "name": "Signal",
+   "vendor": "Signal Messenger, LLC",
+   "trademark_owner": "Signal Technology Foundation",
+   "package": "org.thoughtcrime.securesms",
+   "signer": {
+    "current": [
+     "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8"
+    ],
+    "original": "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+    "lineage": [
+     "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+     "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8"
+    ]
+   },
+   "download": {
+    "redirect": null,
+    "host": "updates.signal.org",
+    "path": "/android/Signal-Android-website-prod-universal-release-{1}.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "updates.signal.org",
+      "path": "/android/latest.json",
+      "source": "body",
+      "max": 4096,
+      "regex": "\"url\": \"https://updates\\.signal\\.org/android/Signal-Android-website-prod-universal-release-([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 178601,
+   "max_size": 268435456,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "8.37.3",
+    "version_code": 178601,
+    "min_sdk": 23,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 116400893,
+    "sha256": "20468c91c2ffa3ed18d84c675d10a999c207f69faecd7ffb06e6b2c1dcf0bc49",
+    "scheme": "v3.1",
+    "hops": [
+     "updates.signal.org"
+    ]
+   },
+   "proof": "signal.org/android/apk/ prints both certificate fingerprints (1024-bit original, 4096-bit current); signal.me assetlinks.json lists both",
+   "notes": "latest.json also carries the APK SHA-256; it matched (20468c91…). Push: own WebSocket without Google services."
+  },
+  {
+   "id": "whatsapp",
+   "name": "WhatsApp",
+   "vendor": "WhatsApp LLC",
+   "trademark_owner": "WhatsApp LLC",
+   "package": "com.whatsapp",
+   "signer": {
+    "current": [
+     "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2"
+    ],
+    "original": "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+    "lineage": [
+     "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+     "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2"
+    ]
+   },
+   "download": {
+    "redirect": null,
+    "host": "www.whatsapp.com",
+    "path": "/android/current/WhatsApp.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 264807549,
+   "max_size": 536870912,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "2.26.48.75",
+    "version_code": 264807549,
+    "min_sdk": 23,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 168748407,
+    "sha256": "8f3e9509a198e4a435a0ce8655a48bc8845cf870ff44254c1a829cef96aa260c",
+    "scheme": "v3.1",
+    "hops": [
+     "www.whatsapp.com"
+    ]
+   },
+   "proof": "www.whatsapp.com/.well-known/assetlinks.json lists both certificates for com.whatsapp",
+   "notes": "Stable URL, no version in it. The download page (www.whatsapp.com/download/android) links an expiring scontent.whatsapp.net URL and showed an older version (2.26.32.84) than this file (2.26.48.75), so no page rule. Original key DSA-1024: the lineage link is a DSA signature."
+  },
+  {
+   "id": "torbrowser",
+   "name": "Tor Browser",
+   "vendor": "The Tor Project, Inc.",
+   "trademark_owner": "The Tor Project, Inc.",
+   "package": "org.torproject.torbrowser",
+   "signer": {
+    "current": [
+     "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8"
+    ],
+    "original": "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "dist.torproject.org",
+    "path": "/torbrowser/{1}/tor-browser-android-x86_64-{1}.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "download.torproject.org",
+      "path": "/tor-browser-for-android/",
+      "source": "body",
+      "max": 262144,
+      "regex": "href=\"https://dist\\.torproject\\.org/torbrowser/([0-9]{1,3}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?)/tor-browser-android-x86_64-\\1\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 2016197966,
+   "max_size": 268435456,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "16.0.3 (153.8.0esr)",
+    "version_code": 2016197966,
+    "min_sdk": 26,
+    "abis": [
+     "x86_64"
+    ],
+    "size": 116058386,
+    "sha256": "392b0fe0a761ccec934e3a3e7311b0da7afad5f1375cb2b32e258d790c603a62",
+    "scheme": "v3",
+    "hops": [
+     "dist.torproject.org"
+    ]
+   },
+   "proof": "Tor publishes a PGP signature (.asc) only; signer is trust-on-first-use from the vendor host",
+   "notes": "The page also lists an alpha (17.0a1); the regex takes only versions without letters. Firebase strings present but unused without Google services."
+  },
+  {
+   "id": "protonvpn",
+   "name": "Proton VPN",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "package": "ch.protonvpn.android",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "protonvpn.com",
+    "path": "/download/ProtonVPN.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 605220300,
+   "max_size": 134217728,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "5.22.3.0",
+    "version_code": 605220300,
+    "min_sdk": 26,
+    "abis": [
+     "arm64-v8a",
+     "armeabi",
+     "armeabi-v7a",
+     "mips",
+     "mips64",
+     "x86",
+     "x86_64"
+    ],
+    "size": 59701792,
+    "sha256": "5b33cf9b0a68769980f65527d4bdbeb5edb2d6c74511ddf81411ef327dbcb46c",
+    "scheme": "v3",
+    "hops": [
+     "protonvpn.com"
+    ]
+   },
+   "proof": "proton.me and account.proton.me assetlinks.json: ch.protonvpn.android = dcc9439e…",
+   "notes": "Proton's support page links github.com/ProtonVPN/android-app/releases; protonvpn.com/download/ProtonVPN.apk served the same bytes (SHA-256 5b33cf9b…) and avoids exception (b). Open question 6."
+  },
+  {
+   "id": "protondrive",
+   "name": "Proton Drive",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "package": "me.proton.android.drive",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "proton.me",
+    "path": "/download/DriveAndroid/ProtonDrive-Android.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 48931,
+   "max_size": 536870912,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "3.4.0",
+    "version_code": 48931,
+    "min_sdk": 29,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86_64"
+    ],
+    "size": 224262567,
+    "sha256": "f54f5c20a42c819733df104dbc365fef4a1ad7ef1cb372093055d177184b5ca7",
+    "scheme": "v3",
+    "hops": [
+     "proton.me"
+    ]
+   },
+   "proof": "proton.me assetlinks.json: me.proton.android.drive = dcc9439e…",
+   "notes": "Linked from proton.me/drive/download."
+  },
+  {
+   "id": "protoncalendar",
+   "name": "Proton Calendar",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "package": "me.proton.android.calendar",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "protonmail.com",
+    "path": "/download/CalendarAndroid/ProtonCalendar-Android.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 361,
+   "max_size": 268435456,
+   "gms": "push",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "2.34.2",
+    "version_code": 361,
+    "min_sdk": 23,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 128862575,
+    "sha256": "bec773926aa6d328c4d31857ab017626b6299936ade5d9851f833545ab761b25",
+    "scheme": "v3",
+    "hops": [
+     "protonmail.com"
+    ]
+   },
+   "proof": "proton.me assetlinks.json: me.proton.android.calendar = dcc9439e…",
+   "notes": "Linked from proton.me/calendar/download (on the older protonmail.com host, answers 200 directly)."
+  },
+  {
+   "id": "protonmail",
+   "name": "Proton Mail",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "package": "ch.protonmail.android",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/ProtonMail/android-mail/releases/download/{1}/{2}"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/ProtonMail/android-mail/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/ProtonMail/android-mail/releases/tag/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}\\([0-9]{1,8}\\))$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/ProtonMail/android-mail/releases/expanded_assets/{1}",
+      "source": "body",
+      "regex": "href=\"/ProtonMail/android-mail/releases/download/{1}/(ProtonMail-[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}_[0-9]{1,8}\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 19338,
+   "max_size": 536870912,
+   "gms": "push",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "7.12.4",
+    "version_code": 19338,
+    "min_sdk": 29,
+    "abis": [
+     "arm64-v8a",
+     "armeabi",
+     "armeabi-v7a",
+     "mips",
+     "mips64",
+     "x86",
+     "x86_64"
+    ],
+    "size": 175441570,
+    "sha256": "77549e16b23eb6b4dff2aa9f37d02c452c2bccbed8344ab92852a0ed83c9e9d9",
+    "scheme": "v3",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "proton.me assetlinks.json: ch.protonmail.android = dcc9439e…",
+   "notes": "proton.me/mail/download links the GitHub releases. Needs the two-step rule (tag \"7.12.4(19338)\", asset \"ProtonMail-7.12.4_19338.apk\")."
+  },
+  {
+   "id": "tailscale",
+   "name": "Tailscale",
+   "vendor": "Tailscale Inc.",
+   "trademark_owner": "Tailscale Inc.",
+   "package": "com.tailscale.ipn",
+   "signer": {
+    "current": [
+     "5cdb295551bfe1a087fed6acda07141c6c929fa7c29bd273a7092813acc434bf"
+    ],
+    "original": "5cdb295551bfe1a087fed6acda07141c6c929fa7c29bd273a7092813acc434bf",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "pkgs.tailscale.com",
+    "path": "/stable/tailscale-android-universal-{1}.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "pkgs.tailscale.com",
+      "path": "/stable/",
+      "source": "body",
+      "max": 262144,
+      "regex": "href=\"tailscale-android-universal-([0-9]{1,3}\\.[0-9]{1,4}\\.[0-9]{1,4})\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 299393140,
+   "max_size": 268435456,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "1.106.4-t88274021a-g4c5748e93",
+    "version_code": 299393140,
+    "min_sdk": 26,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 107907665,
+    "sha256": "2e74591e1f7ddee4d1070ebe3b1cd7a5786dd882759d0d9a7ca25552147ca7e1",
+    "scheme": "v3",
+    "hops": [
+     "pkgs.tailscale.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use from the vendor host (the certificate is a Google-generated Play App Signing key)",
+   "notes": "pkgs.tailscale.com/stable/ is Tailscale's own package index; tailscale.com/download/android doesn't link the APK statically."
+  },
+  {
+   "id": "teamviewer",
+   "name": "TeamViewer Remote Control",
+   "vendor": "TeamViewer Germany GmbH",
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "package": "com.teamviewer.teamviewer.market.mobile",
+   "signer": {
+    "current": [
+     "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26"
+    ],
+    "original": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "dl.teamviewer.com",
+    "path": "/mobile/TeamViewer.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 1584335,
+   "max_size": 536870912,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "15.84.335",
+    "version_code": 1584335,
+    "min_sdk": 26,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 255269062,
+    "sha256": "5c4efa94b7acea18f69fa6e52856d122ea34caf4f47a0ad5ec0092dbbce4fdb5",
+    "scheme": "v2",
+    "hops": [
+     "download.teamviewer.com",
+     "dl.teamviewer.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use from the vendor host",
+   "notes": "The page links download.teamviewer.com, which answers 301 to this final URL (decision (c)). Package .market.mobile: not the Play build."
+  },
+  {
+   "id": "teamviewerqs",
+   "name": "TeamViewer QuickSupport",
+   "vendor": "TeamViewer Germany GmbH",
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "package": "com.teamviewer.quicksupport.market",
+   "signer": {
+    "current": [
+     "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26"
+    ],
+    "original": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "dl.teamviewer.com",
+    "path": "/mobile/TeamViewerQS.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 1584325,
+   "max_size": 134217728,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "15.84.325",
+    "version_code": 1584325,
+    "min_sdk": 24,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 51623554,
+    "sha256": "5b39d6ac9f39c486383554d1df8882e96fe7f29ea2a39751c28ff29085e2ebbb",
+    "scheme": "v2",
+    "hops": [
+     "download.teamviewer.com",
+     "dl.teamviewer.com"
+    ]
+   },
+   "proof": "none published; same certificate as TeamViewer",
+   "notes": "As TeamViewer; package .market."
+  },
+  {
+   "id": "wikipedia",
+   "name": "Wikipedia",
+   "vendor": "Wikimedia Foundation, Inc.",
+   "trademark_owner": "Wikimedia Foundation, Inc.",
+   "package": "org.wikipedia",
+   "signer": {
+    "current": [
+     "f540e937419a1fe308e33531359c23ce19dfd84a6601e2ef85c217c823a7087f"
+    ],
+    "original": "f540e937419a1fe308e33531359c23ce19dfd84a6601e2ef85c217c823a7087f",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "releases.wikimedia.org",
+    "path": "/mobile/android/wikipedia/stable/{1}"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "releases.wikimedia.org",
+      "path": "/mobile/android/wikipedia/stable/?C=M;O=D",
+      "source": "body",
+      "max": 1048576,
+      "regex": "href=\"(wikipedia-[0-9]{5,6}-r-20[0-9]{2}-[0-9]{2}-[0-9]{2}\\.apk)\""
+     }
+    ]
+   },
+   "version_code_floor": 50622,
+   "max_size": 268435456,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "50622-r-2026-12-02",
+    "version_code": 50622,
+    "min_sdk": 24,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 112065871,
+    "sha256": "173a7c44278b2d9ff706c501a450729b3a35631e12fd7702d109cdd8f07f1b4b",
+    "scheme": "v2",
+    "hops": [
+     "releases.wikimedia.org"
+    ]
+   },
+   "proof": "en.wikipedia.org assetlinks.json lists f540e937… for org.wikipedia",
+   "notes": "The folder index sorted newest first by its own ?C=M;O=D (Apache)."
+  },
+  {
+   "id": "briar",
+   "name": "Briar",
+   "vendor": "Briar Project",
+   "trademark_owner": null,
+   "package": "org.briarproject.briar.android",
+   "signer": {
+    "current": [
+     "501ddf14a6ecf904fb20285c56a565cb987a867f91572ee33c2d43771cca4e37"
+    ],
+    "original": "501ddf14a6ecf904fb20285c56a565cb987a867f91572ee33c2d43771cca4e37",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "briarproject.org",
+    "path": "/apk/briar.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 10524,
+   "max_size": 134217728,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "1.5.24",
+    "version_code": 10524,
+    "min_sdk": 21,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 50686498,
+    "sha256": "fd01d439040c5964a3c986250cdcd4ff549405194f69ef8b972dc6aefd6f3ff7",
+    "scheme": "v2",
+    "hops": [
+     "briarproject.org"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "Linked from briarproject.org/installing-apps-via-direct-download/."
+  },
+  {
+   "id": "mullvad",
+   "name": "Mullvad VPN",
+   "vendor": "Mullvad VPN AB",
+   "trademark_owner": "Mullvad VPN AB",
+   "package": "net.mullvad.mullvadvpn",
+   "signer": {
+    "current": [
+     "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb"
+    ],
+    "original": "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "cdn.mullvad.net",
+    "path": "/app/android/releases/{1}/MullvadVPN-{1}.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "mullvad.net",
+      "path": "/en/download/app/apk/latest",
+      "source": "location",
+      "max": 65536,
+      "regex": "^https://cdn\\.mullvad\\.net/app/android/releases/([0-9]{4}\\.[0-9]{1,2})/MullvadVPN-\\1\\.apk$"
+     }
+    ]
+   },
+   "version_code_floor": 26129000,
+   "max_size": 134217728,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "2026.12",
+    "version_code": 26129000,
+    "min_sdk": 28,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 39008494,
+    "sha256": "0ad70b89b2b48bb0b1ae29115eee57d75277ffeccf95a0d3db98945d740a6d9e",
+    "scheme": "v3",
+    "hops": [
+     "cdn.mullvad.net"
+    ]
+   },
+   "proof": "none published as a fingerprint; Mullvad publishes PGP .asc",
+   "notes": "The page now links the GitHub release; mullvad.net's /download/app/apk/latest answers 302 to cdn.mullvad.net, same bytes (0ad70b89…)."
+  },
+  {
+   "id": "vivaldi",
+   "name": "Vivaldi",
+   "vendor": "Vivaldi Technologies AS",
+   "trademark_owner": "Vivaldi Technologies AS",
+   "package": "com.vivaldi.browser",
+   "signer": {
+    "current": [
+     "e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e"
+    ],
+    "original": "e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "downloads.vivaldi.com",
+    "path": "/stable/Vivaldi.{1}_x86-64.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "vivaldi.com",
+      "path": "/download/",
+      "source": "body",
+      "max": 1048576,
+      "regex": "href=\"https://downloads\\.vivaldi\\.com/stable/Vivaldi\\.([0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}\\.[0-9]{1,6})_x86-64\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 741920119,
+   "max_size": 1073741824,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "8.3.4192.119",
+    "version_code": 741920119,
+    "min_sdk": 29,
+    "abis": [
+     "x86_64"
+    ],
+    "size": 372483433,
+    "sha256": "4b78e7d4c3ba9c8ed8babe966386dfaeda59a4aee02bd6b0864fc2b5bf2085c9",
+    "scheme": "v2",
+    "hops": [
+     "downloads.vivaldi.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "An x86-64-only APK."
+  },
+  {
+   "id": "wireguard",
+   "name": "WireGuard",
+   "vendor": "WireGuard LLC",
+   "trademark_owner": "Jason A. Donenfeld",
+   "package": "com.wireguard.android",
+   "signer": {
+    "current": [
+     "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127"
+    ],
+    "original": "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "download.wireguard.com",
+    "path": "/android-client/{1}"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "download.wireguard.com",
+      "path": "/android-client/",
+      "source": "body",
+      "max": 65536,
+      "regex": "href=\"(com\\.wireguard\\.android-1\\.0\\.[0-9]{8}\\.apk)\""
+     }
+    ]
+   },
+   "version_code_floor": 519,
+   "max_size": 67108864,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "1.0.20260315",
+    "version_code": 519,
+    "min_sdk": 24,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 16943472,
+    "sha256": "f92971bc804f4c448e8845ae97e426095eab06ec09a2473a3fa2cfe7288e3298",
+    "scheme": "v3",
+    "hops": [
+     "download.wireguard.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "Linked from wireguard.com/install/."
+  },
+  {
+   "id": "surfshark",
+   "name": "Surfshark VPN",
+   "vendor": "Surfshark B.V.",
+   "trademark_owner": "Surfshark B.V.",
+   "package": "com.surfshark.vpnclient.android",
+   "signer": {
+    "current": [
+     "4a0dc39f29beeeed408f8c33acbb3b18c14eac24a76208aa566e5cab8f3e3726"
+    ],
+    "original": "4a0dc39f29beeeed408f8c33acbb3b18c14eac24a76208aa566e5cab8f3e3726",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "downloads.surfshark.com",
+    "path": "/android/Surfshark.apk"
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 310051258,
+   "max_size": 536870912,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "3.39.0",
+    "version_code": 310051258,
+    "min_sdk": 23,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 159567425,
+    "sha256": "0ec38e9ec50f67edc085ac5a8ad7f0c1f3ec78a4747a7638bcc0c51d517646df",
+    "scheme": "v2",
+    "hops": [
+     "downloads.surfshark.com"
+    ]
+   },
+   "proof": "surfshark.com assetlinks.json lists 4a0dc39f… for com.surfshark.vpnclient.android",
+   "notes": ""
+  },
+  {
+   "id": "thunderbird",
+   "name": "Thunderbird",
+   "vendor": "MZLA Technologies Corporation",
+   "trademark_owner": "Mozilla Foundation",
+   "package": "net.thunderbird.android",
+   "signer": {
+    "current": [
+     "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1"
+    ],
+    "original": "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/thunderbird/thunderbird-android/releases/download/{1}/{2}"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/thunderbird/thunderbird-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/thunderbird/thunderbird-android/releases/tag/(THUNDERBIRD_[0-9]{1,3}_[0-9]{1,3}(?:_[0-9]{1,3})?)$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/thunderbird/thunderbird-android/releases/expanded_assets/{1}",
+      "source": "body",
+      "regex": "href=\"/thunderbird/thunderbird-android/releases/download/{1}/(thunderbird-[0-9]{1,3}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 35,
+   "max_size": 33554432,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "26.0",
+    "version_code": 35,
+    "min_sdk": 24,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 11754664,
+    "sha256": "149a0c796d9c7eacb0d12d6536c1661be4f81d191fac51767aabb7f503b6ac44",
+    "scheme": "v3",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "thunderbird.net/download links the GitHub releases. Two-step rule (tag THUNDERBIRD_26_0, asset thunderbird-26.0.apk)."
+  },
+  {
+   "id": "session",
+   "name": "Session",
+   "vendor": "Session Technology Foundation",
+   "trademark_owner": "Session Technology Foundation",
+   "package": "network.loki.messenger",
+   "signer": {
+    "current": [
+     "f2a0ecf70686447d1d6c6cbbf58c42890500ccf41af372ae2099303980824edd"
+    ],
+    "original": "f2a0ecf70686447d1d6c6cbbf58c42890500ccf41af372ae2099303980824edd",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/session-foundation/session-android/releases/download/{1}/session-{1}-x86_64-play-release.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/session-foundation/session-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/session-foundation/session-android/releases/tag/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 4574,
+   "max_size": 134217728,
+   "gms": "push",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "1.33.9",
+    "version_code": 4574,
+    "min_sdk": 26,
+    "abis": [
+     "x86_64"
+    ],
+    "size": 63971891,
+    "sha256": "34deb2d0bce0f1b0b52de46d228f5509b61cba3f08adf1878fdcca71ade8d45b",
+    "scheme": "v2",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "the 2026-12-08 research matched the README fingerprint; not re-proven today",
+   "notes": "getsession.org/download links releases/latest. The \"play\" flavour: Firebase push, slow polling without it."
+  },
+  {
+   "id": "rustdesk",
+   "name": "RustDesk",
+   "vendor": "Purslane Ltd.",
+   "trademark_owner": null,
+   "package": "com.carriez.flutter_hbb",
+   "signer": {
+    "current": [
+     "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86"
+    ],
+    "original": "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/rustdesk/rustdesk/releases/download/{1}/rustdesk-{1}-x86_64-signed.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/rustdesk/rustdesk/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/rustdesk/rustdesk/releases/tag/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 4072,
+   "max_size": 67108864,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "1.5.4",
+    "version_code": 4072,
+    "min_sdk": 22,
+    "abis": [
+     "x86_64"
+    ],
+    "size": 28856494,
+    "sha256": "420c758a29844ea2449b0eaa630c77ace53cc6903a9e26e7d37b1e88588384a6",
+    "scheme": "v3",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "rustdesk.com links releases/latest. Vendor company name to confirm."
+  },
+  {
+   "id": "newpipe",
+   "name": "NewPipe",
+   "vendor": "Team NewPipe",
+   "trademark_owner": null,
+   "package": "org.schabi.newpipe",
+   "signer": {
+    "current": [
+     "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab"
+    ],
+    "original": "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/TeamNewPipe/NewPipe/releases/download/v{1}/NewPipe_v{1}.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/TeamNewPipe/NewPipe/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/TeamNewPipe/NewPipe/releases/tag/v([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 1017,
+   "max_size": 67108864,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "0.29.3",
+    "version_code": 1017,
+    "min_sdk": 23,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 16980865,
+    "sha256": "0ab2b9b5103bd3173cb4540f9a2fe660d93a44ac17254e7d13b26d1d8f012192",
+    "scheme": "v3",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "the 2026-12-08 research matched the published fingerprint; not re-proven today",
+   "notes": "newpipe.net links the GitHub releases."
+  },
+  {
+   "id": "joplin",
+   "name": "Joplin",
+   "vendor": "Laurent Cozic",
+   "trademark_owner": null,
+   "package": "net.cozic.joplin",
+   "signer": {
+    "current": [
+     "55f25cfd1ec9e4dea2c2ed79a61e9728815096c74b3d2c8f0fa218a6ed68326d"
+    ],
+    "original": "55f25cfd1ec9e4dea2c2ed79a61e9728815096c74b3d2c8f0fa218a6ed68326d",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/laurent22/joplin-android/releases/download/android-v{1}/joplin-v{1}.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "joplinapp.org",
+      "path": "/help/install/",
+      "source": "body",
+      "max": 1048576,
+      "regex": "https://objects\\.joplinusercontent\\.com/v([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})/joplin-v\\1\\.apk"
+     }
+    ]
+   },
+   "version_code_floor": 2097821,
+   "max_size": 536870912,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "3.7.12",
+    "version_code": 2097821,
+    "min_sdk": 24,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 177188735,
+    "sha256": "f5cf596d7ffc62b61c7c98d2f2149e3624f4fd283b09e9acb0cca210745ced79",
+    "scheme": "v2",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "joplinapp.org/help/install/ links objects.joplinusercontent.com, which answers 302 to this GitHub release asset (same bytes, f5cf596d…)."
+  },
+  {
+   "id": "kiwix",
+   "name": "Kiwix",
+   "vendor": "Kiwix",
+   "trademark_owner": null,
+   "package": "org.kiwix.kiwixmobile.standalone",
+   "signer": {
+    "current": [
+     "6dfbfc62e16587a78aa2d9585ae9bb7f6973c2bf84034b7b90101a401409f5aa"
+    ],
+    "original": "6dfbfc62e16587a78aa2d9585ae9bb7f6973c2bf84034b7b90101a401409f5aa",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "master.download.kiwix.org",
+    "path": "/release/kiwix-android/org.kiwix.kiwixmobile.standalone-{1}.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "master.download.kiwix.org",
+      "path": "/release/kiwix-android/kiwix.apk",
+      "source": "location",
+      "max": 65536,
+      "regex": "^https://master\\.download\\.kiwix\\.org/release/kiwix-android/org\\.kiwix\\.kiwixmobile\\.standalone-([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})\\.apk$"
+     }
+    ]
+   },
+   "version_code_floor": 7231955,
+   "max_size": 268435456,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "4.0.1",
+    "version_code": 7231955,
+    "min_sdk": 25,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 98735146,
+    "sha256": "1492b07b7982608f3a702c88fa6b963e2a0293291ebd73c0ad6cee564fb0f200",
+    "scheme": "v2",
+    "hops": [
+     "master.download.kiwix.org",
+     "master.download.kiwix.org"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "download.kiwix.org is a mirror redirector; master.download.kiwix.org is the origin and answers directly (decision (c)). Package .standalone."
+  },
+  {
+   "id": "wire",
+   "name": "Wire",
+   "vendor": "Wire Swiss GmbH",
+   "trademark_owner": "Wire Swiss GmbH",
+   "package": "com.wire",
+   "signer": {
+    "current": [
+     "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014"
+    ],
+    "original": "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+    "lineage": [
+     "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+     "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014"
+    ]
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/wireapp/wire-android/releases/download/{1}/{2}"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/wireapp/wire-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/wireapp/wire-android/releases/tag/(v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/wireapp/wire-android/releases/expanded_assets/{1}",
+      "source": "body",
+      "regex": "href=\"/wireapp/wire-android/releases/download/{1}/(com\\.wire\\.android-v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}-[0-9]{1,8}-prod-compatrelease\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 100256291,
+   "max_size": 268435456,
+   "gms": "push",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "4.39.0-56291-prod",
+    "version_code": 100256291,
+    "min_sdk": 26,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86_64"
+    ],
+    "size": 124534261,
+    "sha256": "3dbc1eb6612ca7f47793cda0a7d72177af61e8e3e8e16863a731f67d6eb07b7b",
+    "scheme": "v3",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "none published (wire.com has no assetlinks.json); lineage from the Zeta key to the Wire Swiss key verified",
+   "notes": "wire.com/en/app-download links github.com/wireapp/wire-android-reloaded (now wire-android). Two-step rule. Websocket mode works without Google services."
+  },
+  {
+   "id": "jellyfin",
+   "name": "Jellyfin",
+   "vendor": "Jellyfin project",
+   "trademark_owner": null,
+   "package": "org.jellyfin.mobile",
+   "signer": {
+    "current": [
+     "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131"
+    ],
+    "original": "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/jellyfin/jellyfin-android/releases/download/v{1}/jellyfin-android-v{1}-libre-release.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/jellyfin/jellyfin-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/jellyfin/jellyfin-android/releases/tag/v([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 2070399,
+   "max_size": 33554432,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "2.7.3",
+    "version_code": 2070399,
+    "min_sdk": 21,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 8964986,
+    "sha256": "f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f",
+    "scheme": "v2",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "none published; trust-on-first-use",
+   "notes": "jellyfin.org links the repository and repo.jellyfin.org; repo.jellyfin.org answers 302 to a geographic mirror (not allowed), the GitHub asset is the same bytes (f9f4b3ab…). The \"libre\" flavour (no Google Cast)."
+  },
+  {
+   "id": "firefox",
+   "name": "Firefox",
+   "vendor": "Mozilla Corporation",
+   "trademark_owner": "Mozilla Foundation",
+   "package": "org.mozilla.firefox",
+   "signer": {
+    "current": [
+     "a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04"
+    ],
+    "original": "a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04",
+    "lineage": null
+   },
+   "download": {
+    "redirect": null,
+    "host": "archive.mozilla.org",
+    "path": "/pub/fenix/releases/{1}/android/fenix-{1}-android-x86_64/fenix-{1}.multi.android-x86_64.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "product-details.mozilla.org",
+      "path": "/1.0/mobile_versions.json",
+      "source": "body",
+      "max": 65536,
+      "regex": "\"version\": \"([0-9]{2,4}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?)\""
+     }
+    ]
+   },
+   "version_code_floor": 2016199486,
+   "max_size": 536870912,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "161.0.1",
+    "version_code": 2016199486,
+    "min_sdk": 26,
+    "abis": [
+     "x86_64"
+    ],
+    "size": 142828246,
+    "sha256": "2d596516dbb8b42b7c5c70206283baa423584b0f31551497f0107e9383caaed0",
+    "scheme": "v2",
+    "hops": [
+     "archive.mozilla.org"
+    ]
+   },
+   "proof": "accounts.firefox.com/.well-known/assetlinks.json: org.mozilla.firefox = a78b62a5… (decision (f) proof)",
+   "notes": "archive.mozilla.org is not linked from a product page; included on the published fingerprint. Open question 5."
+  },
+  {
+   "id": "brave",
+   "name": "Brave",
+   "vendor": "Brave Software, Inc.",
+   "trademark_owner": "Brave Software, Inc.",
+   "package": "com.brave.browser",
+   "signer": {
+    "current": [
+     "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac"
+    ],
+    "original": "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/brave/brave-browser/releases/download/v{1}/BraveMonox64.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/brave/brave-browser/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/brave/brave-browser/releases/tag/v([0-9]{1,3}\\.[0-9]{1,4}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 430006208,
+   "max_size": 1073741824,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "1.100.62",
+    "version_code": 430006208,
+    "min_sdk": 29,
+    "abis": [
+     "x86_64"
+    ],
+    "size": 406839521,
+    "sha256": "297742e1e69d3ae8c49bbe0e943eb2a179d014108fb59ab64fd24d9b434933d5",
+    "scheme": "v3",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "brave.com/.well-known/assetlinks.json: com.brave.browser = 9c2db705… (decision (f) proof)",
+   "notes": "releases/latest is the stable \"Release\" (nightlies are pre-releases); the Atom feed would give a nightly. Not linked from brave.com. Open question 5."
+  },
+  {
+   "id": "bitwarden",
+   "name": "Bitwarden",
+   "vendor": "Bitwarden Inc.",
+   "trademark_owner": "Bitwarden Inc.",
+   "package": "com.x8bit.bitwarden",
+   "signer": {
+    "current": [
+     "24e06c04c208048f19f1c993b4dda4430ea8b06db8375ea0e37b834696b9ac3a"
+    ],
+    "original": "24e06c04c208048f19f1c993b4dda4430ea8b06db8375ea0e37b834696b9ac3a",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/bitwarden/android/releases/download/v{1}-bwpm/com.x8bit.bitwarden.apk"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/bitwarden/android/releases.atom",
+      "source": "body",
+      "max": 1048576,
+      "regex": "releases/tag/v([0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2})-bwpm\""
+     }
+    ]
+   },
+   "version_code_floor": 22056,
+   "max_size": 536870912,
+   "gms": "none",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "2026.11.1",
+    "version_code": 22056,
+    "min_sdk": 29,
+    "abis": [
+     "arm64-v8a",
+     "armeabi",
+     "armeabi-v7a",
+     "mips",
+     "mips64",
+     "x86",
+     "x86_64"
+    ],
+    "size": 144824032,
+    "sha256": "ef7ecda031fbaf8a066ad61b5f33ad346bf9a22d18b51b4b09cb54e5cac28715",
+    "scheme": "v2",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "bitwarden.com/.well-known/assetlinks.json: com.x8bit.bitwarden = 24e06c04… (decision (f) proof)",
+   "notes": "The repository also releases the Authenticator (-bwa), so releases/latest can name the wrong app: the Atom feed, first -bwpm tag. Not linked from bitwarden.com. Open question 5."
+  },
+  {
+   "id": "elementx",
+   "name": "Element X",
+   "vendor": "New Vector Ltd",
+   "trademark_owner": "New Vector Ltd",
+   "package": "io.element.android.x",
+   "signer": {
+    "current": [
+     "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16"
+    ],
+    "original": "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16",
+    "lineage": null
+   },
+   "download": {
+    "redirect": "github",
+    "host": "github.com",
+    "path": "/element-hq/element-x-android/releases/download/{1}/{2}"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/element-hq/element-x-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/element-hq/element-x-android/releases/tag/(v[0-9]{2}\\.[0-9]{1,2}\\.[0-9]{1,3})$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/element-hq/element-x-android/releases/expanded_assets/{1}",
+      "source": "body",
+      "regex": "href=\"/element-hq/element-x-android/releases/download/{1}/([0-9]{9}\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 202611010,
+   "max_size": 1073741824,
+   "gms": "push",
+   "observed": {
+    "date": "2026-12-08",
+    "version_name": "26.11.1",
+    "version_code": 202611010,
+    "min_sdk": 24,
+    "abis": [
+     "arm64-v8a",
+     "armeabi-v7a",
+     "x86",
+     "x86_64"
+    ],
+    "size": 355011326,
+    "sha256": "f891f63f1763bde385ddacac82387288a771eea88b5d90f6d8c1f08f464e4908",
+    "scheme": "v3",
+    "hops": [
+     "github.com",
+     "release-assets.githubusercontent.com"
+    ]
+   },
+   "proof": "element.io assetlinks.json: io.element.android.x = c6db9b9c… (decision (f) proof); the release's \"fdroid\" APKs are signed with another key (6a2fdc31…) and are not used",
+   "notes": "The universal Play-signed APK (the asset named by its versionCode). Two-step rule."
+  }
+ ],
+ "pending": [
+  {
+   "id": "anydesk",
+   "package": "com.anydesk.anydeskandroid",
+   "reason": "APK verified from download.anydesk.com/anydesk.apk (v3.1 c4f5781d…, lineage from 74dc8452… verified), but anydesk.com answers 403 to automated fetches, so the vendor page link could not be confirmed; a person can confirm it in a browser"
+  }
+ ]
+}
