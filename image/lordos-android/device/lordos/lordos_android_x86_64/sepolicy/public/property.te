@@ -1,0 +1,4 @@
+# ro.lordos.microg: the gate of microG's signature spoofing (LordOS-bridge docs/proto/microg-eval.md, M1). lord-droid
+# writes it into /vendor/waydroid.prop on every start, 0 or 1; init loads that file as vendor_init. Only init and
+# vendor_init may set it (the macro's neverallow); system_server reads it.
+system_vendor_config_prop(lordos_microg_prop)

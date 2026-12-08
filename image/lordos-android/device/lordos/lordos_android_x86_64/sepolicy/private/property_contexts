@@ -1,0 +1,2 @@
+# M1 (docs/proto/microg-eval.md): only "0" or "1" is accepted for the microG gate
+ro.lordos.microg    u:object_r:lordos_microg_prop:s0 exact enum 0 1
