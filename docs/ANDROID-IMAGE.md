@@ -375,7 +375,7 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
       `META/*filesystem_config.txt` lines are dropped. Only the signed APEXes are unpacked, in the next step.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (68 cases, among them: a malicious `misc_info`, a
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (73 cases, among them: a malicious `misc_info`, a
     planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
     step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
     dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
@@ -384,7 +384,9 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     changed entry, a file added outside a payload tree, an unflattened APEX, an `fs_config` line with capabilities,
     setuid, another owner or an extra path, an original line changed, a tree named `.x`, `..`/`.`/empty parts, an
     entry beneath an added or original symlink, fifo/device/socket entries, the image-tree check, link versus file
-    in the zip comparison; and on a real ext4 image, owner, setuid, capability and missing-line differences).
+    in the zip comparison, the system-as-root root against `ROOT/` (match, extra root entry, changed root file, no
+    `ROOT/`, `ROOT/` holding `system/` entries); and on a real ext4 image, owner, setuid, capability and
+    missing-line differences, root entries against the root `fs_config`, and a missing root `fs_config`).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
     `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
@@ -430,7 +432,11 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     `SYSTEM/`/`VENDOR/` tree of the checked zip (`signing/compare_image_tree.py --zip`). The tree is read straight
     from the zip, so a symlink is compared as a symlink. The extractor writes links as plain files, and the old
     tree comparison would have failed on the 279 symlinks of `/system`. Only `lost+found` may exist in the image
-    alone. With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
+    alone. Our `system.img` is system-as-root. Its root entries beside `system/` (`adb_keys`, `apex`, `bin`,
+    `config`, `data`, `init`, …) are compared with the zip's `ROOT/` tree (`--root`), and their metadata with
+    `META/root_filesystem_config.txt`. Before this, every root entry failed the comparison, so no release
+    `system.img` could have passed. A root entry not in `ROOT/` fails, and so does a missing root
+    `fs_config`. A `ROOT/` that itself holds `system/` entries is refused.
     `debugfs rdump` keeps neither owners nor xattrs, so `signing/check_image_meta.py` compares those
     separately. A sandboxed debugfs lists every directory and reads every file's `security.capability`, and each
     entry's uid, gid, permission bits (setuid included) and capability mask must equal its line in the checked

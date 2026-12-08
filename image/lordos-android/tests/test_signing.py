@@ -437,6 +437,55 @@ class CompareImageZip(CompareImage):
         p = self.compare_zip(self.image_of(self.tree), self.zip_of())
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def root_zip(self, root_entries):
+        z = os.path.join(self.d, "tf.zip")
+        with zipfile.ZipFile(z, "w") as zz:
+            zz.writestr("SYSTEM/etc/a", "hi\n")
+            zz.writestr(symlink_info("SYSTEM/sh"), "/system/bin/sh")
+            for n, data in root_entries:
+                zz.writestr(n, data)
+        return z
+
+    def sar_image(self, extra_root=()):
+        root = os.path.join(self.d, "sar")
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.copytree(self.tree, os.path.join(root, "system"), symlinks=True)
+        with open(os.path.join(root, "init"), "w") as f:
+            f.write("init")
+        os.symlink("/system/bin", os.path.join(root, "bin"))
+        for n in extra_root:
+            with open(os.path.join(root, n), "w") as f:
+                f.write("x")
+        return self.image_of(root)
+
+    def compare_root(self, extracted, z):
+        return subprocess.run([sys.executable, "-I", COMPARE, extracted, "--zip", z, "SYSTEM", "--root"],
+                              capture_output=True, text=True)
+
+    def test_root_compared_against_ROOT(self):
+        z = self.root_zip([("ROOT/init", "init"), (symlink_info("ROOT/bin"), "/system/bin"), ("ROOT/system/", "")])
+        p = self.compare_root(self.sar_image(), z)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.compare_root(self.sar_image(extra_root=["init.evil.rc"]), z)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("only in image: init.evil.rc", p.stderr)
+        z = self.root_zip([("ROOT/init", "tampered"), (symlink_info("ROOT/bin"), "/system/bin")])
+        p = self.compare_root(self.sar_image(), z)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("differs: init", p.stderr)
+
+    def test_root_without_ROOT_tree_fails(self):
+        p = self.compare_root(self.sar_image(), self.root_zip([]))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("only in image: init", p.stderr)
+
+    def test_ROOT_holding_system_entries_refused(self):
+        z = self.root_zip([("ROOT/init", "init"), (symlink_info("ROOT/bin"), "/system/bin"),
+                           ("ROOT/system/etc/a", "shadow")])
+        p = self.compare_root(self.sar_image(), z)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("ROOT/ holds system/ entries", p.stderr)
+
     def test_zip_link_versus_file_detected(self):
         p = self.compare_zip(self.image_of(self.tree), self.zip_of(link_as_file=True))
         self.assertNotEqual(p.returncode, 0)
@@ -461,10 +510,14 @@ class ImageMeta(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.d)
 
-    def run_case(self, edits=(), fsc=None, cap=0x1000):
+    ROOT_FSC = "init 0 2000 750 capabilities=0x0\n"
+
+    def run_case(self, edits=(), fsc=None, cap=0x1000, root_fsc=ROOT_FSC):
         root = os.path.join(self.d, "root")
         shutil.rmtree(root, ignore_errors=True)
         os.makedirs(os.path.join(root, "system", "bin"))
+        with open(os.path.join(root, "init"), "w") as f:
+            f.write("init")
         os.makedirs(os.path.join(root, "system", "etc"))
         with open(os.path.join(root, "system", "bin", "t"), "w") as f:
             f.write("t")
@@ -476,7 +529,8 @@ class ImageMeta(unittest.TestCase):
         capf = os.path.join(self.d, "cap")
         with open(capf, "wb") as f:
             f.write(struct.pack("<IIIII", 0x02000001, cap & 0xffffffff, 0, cap >> 32, 0))
-        w = ["sif / uid 0", "sif / gid 0", "sif /lost+found uid 0", "sif /lost+found gid 0"]
+        w = ["sif / uid 0", "sif / gid 0", "sif /lost+found uid 0", "sif /lost+found gid 0",
+             "sif /init uid 0", "sif /init gid 2000", "sif /init mode 0100750"]
         for p, mode, gid in (("/system", "040755", 0), ("/system/bin", "040755", 2000),
                              ("/system/bin/t", "0100755", 2000), ("/system/etc", "040755", 0),
                              ("/system/etc/a", "0100644", 0), ("/system/bin/l", None, 0)):
@@ -502,13 +556,28 @@ class ImageMeta(unittest.TestCase):
         z = os.path.join(self.d, "flat.zip")
         with zipfile.ZipFile(z, "w") as zz:
             zz.writestr("META/filesystem_config.txt", fsc if fsc is not None else self.FSC)
+            if root_fsc is not None:
+                zz.writestr("META/root_filesystem_config.txt", root_fsc)
         return subprocess.run([sys.executable, "-I", CHECKMETA, "check", so, se, z, "SYSTEM"],
                               capture_output=True, text=True)
 
     def test_matching_image_passes(self):
         p = self.run_case()
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("6 entries match", p.stdout)
+        self.assertIn("7 entries match", p.stdout)
+
+    def test_root_entry_checked_against_root_fs_config(self):
+        p = self.run_case(edits=["sif /init mode 0104750"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("mode 4750 instead of 750: init", p.stderr)
+        p = self.run_case(root_fsc="")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no fs_config line: init", p.stderr)
+
+    def test_system_as_root_without_root_fs_config_refused(self):
+        p = self.run_case(root_fsc=None)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no META/root_filesystem_config.txt", p.stderr)
 
     def test_owner_change_detected(self):
         p = self.run_case(edits=["sif /system/etc/a uid 1000"])

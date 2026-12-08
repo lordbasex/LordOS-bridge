@@ -2,11 +2,15 @@
 """Check that a partition image holds exactly the verified target-files tree.
 
 Usage: compare_image_tree.py <extracted image dir> <verified tree dir, e.g. tf/SYSTEM>   (run with python3 -I)
-       compare_image_tree.py <extracted image dir> --zip <verified target-files.zip> <PARTITION, e.g. SYSTEM>
+       compare_image_tree.py <extracted image dir> --zip <verified target-files.zip> <PARTITION, e.g. SYSTEM> [--root]
 
 The --zip form reads the tree straight from the verified zip, so a symlink entry is compared as a symlink
 (extract_zip.py writes every entry as a regular file, which would hide the difference between a link and a file
 holding the same text). sign.sh uses it.
+
+--root (system image only): with system-as-root the image's root holds the zip's ROOT/ tree beside system/
+(adb_keys, apex, bin, config, data, init, ...). Those root entries are then compared too, against ROOT/, instead
+of failing. A ROOT/ that itself holds system/ entries is refused (ambiguous).
 
 Every regular file must have the same bytes, every symlink the same target, and the two sides the same set of
 paths. With system-as-root the image's root holds the tree under system/, so a path is also tried with that
@@ -74,15 +78,32 @@ def walk_zip(path, part):
 
 
 def main():
-    if len(sys.argv) == 5 and sys.argv[2] == "--zip":
+    root = None
+    if len(sys.argv) in (5, 6) and sys.argv[2] == "--zip":
+        if len(sys.argv) == 6 and sys.argv[5] != "--root":
+            sys.exit(__doc__)
         img, tree = walk(sys.argv[1]), walk_zip(sys.argv[3], sys.argv[4])
+        if len(sys.argv) == 6:
+            root = walk_zip(sys.argv[3], "ROOT")
     elif len(sys.argv) == 3:
         img, tree = walk(sys.argv[1]), walk(sys.argv[2])
     else:
         sys.exit(__doc__)
     # system-as-root: the tree may correspond to the image's system/ subtree.
     bad = []
-    if not set(tree) & set(img) and any(k.startswith("system/") for k in img):
+    sar = not set(tree) & set(img) and any(k.startswith("system/") for k in img)
+    if sar and root is not None:
+        # The whole image: ROOT/ at the root, the partition tree under system/.
+        clash = [k for k in root if k.startswith("system/")]
+        if clash:
+            sys.exit(f"compare: ROOT/ holds system/ entries ({clash[0]}); refusing")
+        if root.get("system", ("d", "")) != ("d", ""):
+            sys.exit("compare: ROOT/system is not a directory; refusing")
+        whole = dict(root)
+        whole["system"] = ("d", "")
+        whole.update({"system/" + k: v for k, v in tree.items()})
+        tree = whole
+    elif sar:
         # Root-level entries outside system/ are not in this tree: fail closed until a reviewed ROOT
         # comparison exists for them.
         bad += [f"only in image (root): {k}" for k in img

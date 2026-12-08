@@ -200,7 +200,9 @@ for i in system vendor; do
     [ -d "$s/check" ] && [ ! -L "$s/check" ] || die "debugfs gave no tree for $i.img"
     # The image must hold the verified tree plus the checked payload trees, read straight from flat.zip so
     # symlinks are compared as symlinks.
-    python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" --zip "$REF/flat.zip" "${i^^}" \
+    # system.img is system-as-root: its root (ROOT/ in the zip) is compared too (--root).
+    root=(); [ "$i" = system ] && root=(--root)
+    python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" --zip "$REF/flat.zip" "${i^^}" "${root[@]}" \
         || die "$i.img does not match the verified tree"
     # Owners, modes and capabilities too (rdump keeps neither owners nor xattrs): debugfs lists every directory
     # and reads every file's capability in a sandbox; the shell compares that with the checked fs_config.

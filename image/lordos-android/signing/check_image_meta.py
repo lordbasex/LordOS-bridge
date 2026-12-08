@@ -20,8 +20,8 @@ Fails closed:
 - a regular file whose capability was not read;
 - any debugfs error other than "key not found".
 
-With system-as-root only the system/ subtree is checked here; root entries are compare_image_tree.py's
-(it refuses them).
+With system-as-root (SYSTEM) the root entries beside system/ are checked against
+META/root_filesystem_config.txt (the zip's ROOT/ tree), which must then exist.
 """
 import re
 import struct
@@ -109,26 +109,38 @@ def check(stdout, stderr, zpath, part):
                 bad.append(f"debugfs: {line}")
     listed, entries, caps = parse(stdout)
     meta, prefix = FS_CONFIG[part]
-    fsc = {}
-    with zipfile.ZipFile(zpath) as z:
-        for line in z.read(meta).decode().splitlines():
+    sar = part == "SYSTEM" and "system" in entries and any(p.startswith("system/") for p in entries)
+
+    def load(z, name):
+        table = {}
+        for line in z.read(name).decode().splitlines():
             if not line.strip():
                 continue
             m = FSC.match(line)
             if not m:
-                bad.append(f"{meta}: unparsable line {line!r}")
+                bad.append(f"{name}: unparsable line {line!r}")
                 continue
-            fsc[m.group(1).rstrip("/")] = (int(m.group(2)), int(m.group(3)), int(m.group(4), 8),
-                                           int(m.group(5), 16))
-    sar = part == "SYSTEM" and "system" in entries and any(p.startswith("system/") for p in entries)
+            table[m.group(1).rstrip("/")] = (int(m.group(2)), int(m.group(3)), int(m.group(4), 8),
+                                             int(m.group(5), 16))
+        return table
+
+    with zipfile.ZipFile(zpath) as z:
+        fsc = load(z, meta)
+        rootfsc = {}
+        if sar:
+            if "META/root_filesystem_config.txt" not in z.namelist():
+                bad.append("system-as-root image but no META/root_filesystem_config.txt")
+            else:
+                rootfsc = load(z, "META/root_filesystem_config.txt")
     checked = 0
     for path, (mode, uid, gid) in sorted(entries.items()):
         if path == "lost+found":
             continue
+        table = fsc
         if sar:
-            if path != "system" and not path.startswith("system/"):
-                continue                      # root entries: compare_image_tree.py refuses them
             key = path
+            if path != "system" and not path.startswith("system/"):
+                table = rootfsc               # a root entry beside system/
         else:
             key = prefix + path
         typ = mode & 0o170000
@@ -136,7 +148,7 @@ def check(stdout, stderr, zpath, part):
             bad.append(f"directory not listed: {path}")
         if typ == 0o100000 and path not in caps:
             bad.append(f"capability not read: {path}")
-        want = fsc.get(key)
+        want = table.get(key)
         if want is None:
             bad.append(f"no fs_config line: {key}")
             continue
