@@ -566,7 +566,8 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 
 | Patch | On 24.0 |
 |---|---|
-| system/core 0001 ueventd, 0002 ashmem, 0003 rlimit; netd 0001; Connectivity 0001; lineage-sdk 0001 | apply as is |
+| system/core 0001 ueventd, 0003 rlimit; netd 0001; Connectivity 0001; lineage-sdk 0001 | apply as is |
+| system/core 0002 ashmem readlink EPERM | rewritten: Android 17 has no `has_memfd_support()`; memfd is chosen by `use_memfd()` (`sys.use_memfd`). On EPERM with memfd in use, the name check is skipped and the new seal check (b/498720726: `F_GET_SEALS`, sealed against grow and shrink) decides, which is stricter than 23.2's "assume memfd" |
 | device/waydroid 0001–0002, hardware/waydroid 0001–0008, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
 | system/core 0004 metadata tmpfs | context moved; placement checked (first `on early-init` in init.rc) |
 | system/bpf 0001 | rewritten: `bpfloader.rs` builds its program list at run time (`get_file_vec`); same rule (no bpffs: no panic) |
