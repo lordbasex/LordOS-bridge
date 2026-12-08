@@ -17,11 +17,14 @@ proposal), docs/PHASES.md A1 hooks, LordOS `AGENTS.md` "Android (stage A1)".
 | Keep the verified cache and the pinned keys | `~/.local/share/lordos/android/store/` | X12 | yes | yes (the whole `~/.local/share/lordos/android` is in `fsops_protected`) | yes (the deny entry) |
 | Browse, search, categories, app page, assets | `lord.android.store.*` (catalog, description, screenshots, stores, repos, refresh, asset, take) in `js_android.c`, theme/Store realm only | X7 (store row) | yes | no | no |
 | Download the APK | lord-fetch `FQ_FDROID` `what=file`, cap 2 GiB, the size and SHA-256 taken from the checked catalog by lord-server, never from JS | X11 | yes | no | no |
-| **Hand the APK to Android; remove an app** | **see §2** | X8 (`lord-droidd` install-from-fd) or X16 (stock `waydroid app install`, MVP only) | X8 yes but deferred with X4 ("no consumer yet"); X16 yes but our image has no Waydroid | no | **no, and no approved path can be built today** |
+| **Hand the APK to Android; remove an app** | **see §2** | X8 (`lord-droidd` install-from-fd) or X16 (stock `waydroid app install`, MVP only) | X8 yes but deferred with X4 ("no consumer yet"); X16 yes but our image has no Waydroid; **2026-12-08: option A (§3) approved with hardenings (i) and (ii)** | no | bridge side built (`lord-droid app install\|remove`, `--apk`); LordOS side in progress |
 | Installed list, versions for Updates | `LordOSIconExport`'s `apps.list` carries a `versionCode:` line per app (`droidwm.h`), but `lord-droid-wm` skips it and LordOS has no read path for it (N4 is recorded for icons only) | none fits: a read-only `lord.android.store.installed()` over the exported list would be part of X7's "remove"/list, to confirm | partly (X7 names list/remove) | no | no |
 | Open an installed app | the launcher entry `waydroid.<package>.desktop`, `lord.apps.launch` | X7 launch | yes | yes | wired, not working end to end on main: `lord-droid-wm` still execs `/usr/bin/waydroid` (packaging README, 8076713, "known gap"); launch/lifecycle fixes are in progress on `fix/android-amd64-droidwm` |
 
-## 2. Why install is blocked
+## 2. Why install was blocked (before the decision of 2026-12-08)
+
+Since 2026-12-08 the verbs exist: `lord-droid app <uid> install|remove` (§3.3) and the `--apk` reader; the paragraphs
+below describe the state that led to the decision.
 
 `lord-droid` runs as root and refuses otherwise (`main.c`: "needs root (LordOS: admin.c android-start/stop)"); it is
 not setuid and must not become so. The person's lord-server can reach it only through `admin.c`. The admin actions
