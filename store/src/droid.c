@@ -274,15 +274,20 @@ static int adb_list(const DroidCtx *c, void (*each)(void *, const char *, long l
     return n;
 }
 
-/* ---- lord-droid (future) ---- */
+/* ---- lord-droid ----
+ * `lord-droid app <uid> install <pkg> <versionCode> <size>` (APK on stdin) and `app <uid> remove <pkg>` exist now
+ * (android/launcher/appinst.c, exit codes DROID_APP_* in droid.h), but they need root: in LordOS only admin.c's
+ * android-app-install / android-app-remove call them, after lord-server's `--apk` check and root's sandboxed
+ * re-check (docs/ANDROID.md §4.2). This prototype runs as the person and has no admin.c, so the backend stays
+ * unavailable here; the LordOS Store is where it is wired. */
 
 static int ld_install(const DroidCtx *c, const char *apk, const char *pkg, long long code, const char *sha, char *why, size_t why_n) {
     (void)c; (void)apk; (void)pkg; (void)code; (void)sha;
-    WHY("unavailable: lord-droidd isn't built yet (docs/proto/store-lordos-needs.md §5)");
+    WHY("unavailable: lord-droid app install needs root (LordOS admin.c android-app-install)");
 }
 static int ld_remove(const DroidCtx *c, const char *pkg, char *why, size_t why_n) {
     (void)c; (void)pkg;
-    WHY("unavailable: lord-droidd isn't built yet");
+    WHY("unavailable: lord-droid app remove needs root (LordOS admin.c android-app-remove)");
 }
 static int ld_list(const DroidCtx *c, void (*each)(void *, const char *, long long), void *ud, char *why, size_t why_n) {
     (void)c; (void)each; (void)ud;

@@ -1,9 +1,11 @@
 # The Store's "Android apps": how an app gets into Android (design for review)
 
-Status: **design, awaiting the maintainer's decision (2026-12-08).** Nothing here is built. It answers the one step of
-the Store's Android section that the approved hooks do not cover: handing a verified APK to the person's Android and
-taking it out again. Everything before that step (catalog, signature, download, hash) is already approved and is
-listed in §1 so the whole path can be read in one place. Background: docs/proto/store-lordos-needs.md (2026-12-06
+Status: **approved 2026-12-08 with hardenings (i) and (ii)** (option A; §5's answers below). It answers the one step
+of the Store's Android section that the approved hooks did not cover: handing a verified APK to the person's Android
+and taking it out again. Everything before that step (catalog, signature, download, hash) is already approved and is
+listed in §1 so the whole path can be read in one place. The decision is recorded in docs/PHASES.md (X31, X10+, X6+)
+and docs/ANDROID.md §4.2; the bridge side (`lord-droid app install|remove`, `--apk`) is built on `feat/store-install`.
+Background: docs/proto/store-lordos-needs.md (2026-12-06
 proposal), docs/PHASES.md A1 hooks, LordOS `AGENTS.md` "Android (stage A1)".
 
 ## 1. Each step of the section and the hook it needs
@@ -56,7 +58,7 @@ Recommended for the MVP; B replaces it later without changing the Store or the J
    Android 16), it is not "too big", and Hands is not injecting (`hands_native_guard`, plus `handsDeny 'never'` on the
    button). JS gives no URL, size, hash or path.
 2. Downloads it (X11) into a sealed memfd, checks size and SHA-256 against the signed index.
-3. **APK identity check (the open item, now required):** `lord-fdroid --apk` (same helper, same sandbox, the memfd as
+3. **APK identity check (required; built: `store/fdroid/apk.c`):** `lord-fdroid --apk` (same helper, same sandbox, the memfd as
    fd 0) reads the APK's signing block (v2/v3) and its binary `AndroidManifest.xml`, and prints the package name,
    `versionCode` and the signer certificate's SHA-256. lord-server refuses the APK unless all three equal the index
    (`packageName`, `versionCode`, `manifest.signer.sha256`). Without this, a repository could serve a correctly
@@ -79,23 +81,30 @@ Recommended for the MVP; B replaces it later without changing the Store or the J
     see §3.4);
   - Android must be running (`android.notRunning` otherwise; the Store starts it on demand first through
     `android-start`, as launch does);
-  - runs `/usr/lib/lordos/bin/lord-droid app install <uid> <package> <versionCode> <size>` with argv built in C, the
+  - hardening (i): runs `lord-fdroid --apk` on the staging file, sandboxed and dropped to the person's uid; its
+    package and versionCode must equal the arguments (`android.apkMismatch` otherwise);
+  - runs `/usr/lib/lordos/bin/lord-droid app <uid> install <package> <versionCode> <size>` with argv built in C, the
     staging file as stdin (removed afterwards), clean environment, 5 minutes.
-- **`android-app-remove <package>`**: same uid/lock/grammar; runs `lord-droid app remove <uid> <package>`.
+- **`android-app-remove <package>`**: same uid/lock/grammar; runs `lord-droid app <uid> remove <package>`.
 - Answers: `OK android.installed` / `android.removed`, or a closed code: `android.installRefused` (Android refused:
   an older version, another signer, not enough space), `android.installUnconfirmed`, `android.notRunning`,
-  `android.busy`, `android.badApk`.
+  `android.busy`, `android.apkMismatch` (lord-droid's exit codes map to the answers in the shared contract of
+  2026-12-08: 0 OK, 2 `android.badArgs`, 3 `installRefused` / `removeRefused`, 4 `installUnconfirmed`, 5
+  `notRunning`, 6 `busy`, else `installFailed` / `removeFailed`).
 
 ### 3.3 lord-droid (LordOS-bridge), two verbs
 
-- **`app install <uid> <package> <versionCode> <size>`**: stdin is the APK. Enters the container
-  (`nsenter -t <pid> -a`, the same as `app launch`) and runs `/system/bin/pm install -S <size> -i
-  org.lordos.store` with stdin (both flags to confirm on our image), fixed argv, **no shell** (unlike `app launch`'s `sh -c`). Then confirms
-  with `dumpsys package <package>` that `versionCode=<versionCode>` is
-  installed; anything else is a failure (the README's rule 7). Writes `busy=install` into its state file while it
-  runs, so the lifecycle never freezes or stops Android mid-install (a reader for a `busy=install` line is in progress
-  on LordOS `fix/android-amd64-droidwm`; no writer exists in any bridge branch yet).
-- **`app remove <uid> <package>`**: `pm uninstall <package>` (user 0), fixed argv; confirms the package is gone.
+- **`app <uid> install <package> <versionCode> <size>`**: stdin is the APK (a regular file of exactly `<size>` bytes).
+  Enters the container (`nsenter -t <pid> -a`, the same as `app launch`) and runs `/system/bin/cmd package install -S
+  <size> -i org.lordos.store` with stdin (what `/system/bin/pm` runs, without its shell wrapper; both flags to confirm
+  on our image), fixed argv, **no shell** (unlike `app launch`'s `sh -c`). Then confirms with `cmd package list
+  packages --show-versioncode <package>` that exactly `versionCode:<versionCode>` is installed; anything else is a
+  failure (the README's rule 7). Exit codes: 0 done, 1 failed, 2 bad arguments, 3 Android said Failure, 4 not
+  confirmed, 5 Android not running, 6 another install/remove running (a per-person lock). Writes `busy=install`
+  into its state file while it runs (and `<run>/busy`, which the supervisor's own rewrites of the state file copy),
+  so the lifecycle never freezes or stops Android mid-install (the reader is on LordOS `fix/android-amd64-droidwm`).
+- **`app <uid> remove <package>`**: refuses (exit 3) Android's system packages (`list packages -s`) and the fixed
+  namespaces; `cmd package uninstall <package>`, fixed argv; confirms the package is gone. Same busy line and codes.
 - The installer name `org.lordos.store` marks Store-installed apps, so "Remove" in the Store is offered only for them
   and for apps the person installed from a terminal later, never for the image's own apps (refused in C by a fixed
   list as well: `com.android.*`, `org.lineageos.*`, `org.lordos.*`).
@@ -134,7 +143,10 @@ fuzz for the manifest and signing-block reader, admin refusal tests, a headless 
 Estimate at our pace: browse and app page (X7/X10/X11/X12) 6–8 agent-hours; install/remove by (A) 3–4 more; (B)
 instead 15–20.
 
-## 5. Questions for the maintainer
+## 5. Questions for the maintainer (answered 2026-12-08)
+
+Answers: (1) A now; (2) A **with both hardenings (i) and (ii)**, the image's apps never removable, `lord-fdroid --apk`
+mandatory; (3) see the LordOS Store plan.
 
 1. Install by (A) now, (B) later? Or wait for (B)?
 2. If (A): accept the residual risk in §3.4 as written, or add hardening (i) and/or (ii)?

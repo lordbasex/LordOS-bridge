@@ -14,6 +14,7 @@ fingerprint). What LordOS needs to use it is in `docs/proto/store-lordos-needs.m
 ```
 fdroid/     the reader: runs only inside lordos-bridge-fdroid (fdhelper.c), except fdline_parse (the trusted check)
   jar.c       entry.jar: strict ZIP, JAR manifest + .SF + PKCS#7, RSA against the pinned certificate's SHA-256
+  apk.c       an APK's identity for --apk: package, versionCode, minSdk, signer certificate SHA-256 (self-contained)
   inflate.c   raw DEFLATE for the jar's entries
   json.c      strict JSON: validate once, then walk in place; duplicate keys refused where read
   fdindex.c   entry.json and index-v2.json → line index in the person's language; fdline_parse
@@ -22,7 +23,8 @@ src/        lordos-bridge-store: repositories, refresh, catalog, search, assets,
 js/         androidstoremodel.js: the Store section's plain logic (becomes LordOS sdk/androidmodel.js)
 tests/      fdroid_test.c (ASan+UBSan), store_cli_test.sh (end to end, offline), androidstoremodel_test.mjs,
             fdroid_fuzz.c (+ fuzz_driver.c), fakebin/waydroid, fixtures/ (recorded; gen/make-fixtures.sh rebuilds
-            the test repository with a throwaway key)
+            the test repository with a throwaway key, gen/make-apks.sh the APKs in fixtures/apks with throwaway
+            certificates and their expected.txt)
 ```
 
 ### Build and run
@@ -50,6 +52,26 @@ Options: `--root DIR`, `--lang` (default from `LANG`), `--arch x86_64|arm64`, `-
 none|general|games`, `--beta`, `--offline DIR` (read `<DIR>/<repo id><path>` instead of the network),
 `--backend stub|waydroid|adb|lord-droid`, `--adb-serial`, `--repo`, `--category`, `--version`, `--offset`, `--limit`.
 Every answer is one JSON object: `{"ok":true,…}` or `{"ok":false,"error":"<code>","detail":"…"}` (exit status 1).
+
+### The `--apk` mode (an APK's identity)
+
+`lordos-bridge-fdroid --apk <the.apk` (LordOS: `lord-fdroid --apk`, mandatory before an install; decided 2026-12-08,
+docs/ANDROID.md §4.2) prints exactly one line
+
+```
+P\t<package>\t<versionCode>\t<signer certificate sha256, 64 lowercase hex>\t<minSdk or -1>\n
+```
+
+and exits 0; on any refusal nothing on stdout, the reason on stderr, exit 3 (stdin isn't a regular file of 22 bytes
+to 2 GiB), 4 (the sandbox) or 5 (the APK). The trusted side checks the line again (`fdline_parse`, type `P`) and
+compares the three identities with the index's V line. versionCode is `versionCodeMajor << 32 | versionCode` (up to
+2^63-1). The helper locks itself in first (no_new_privs + the seccomp allowlist), then reads only what it needs
+through the open fd 0 with lseek + read: the end of central directory, the central directory (≤ 16 MiB), the APK
+Signing Block (pairs ≤ 64, a v2/v3 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, without v2/v3, the
+v1 PKCS#7 (≤ 1 MiB). The signer: v3 (0xf05368c0), else v2 (0x7109871a), else the one META-INF/*.RSA|DSA|EC; more
+than one signer, a malformed signing block, two AndroidManifest.xml entries, an attribute whose resource id and name
+disagree, or a value twice: refused. Signatures are not verified (Android does at install). Checked on real F-Droid
+APKs (v1-only, v2+v3): the signer equals the index's `signer.sha256`.
 
 ### Trust chain
 

@@ -139,6 +139,30 @@ LordOS and LordBridge never ship, host or mirror Google's apps (docs/SECURITY.md
 A short legal check is recommended before the card is published. The VANILLA image with F-Droid raises no such
 question.
 
+### 4.2 Installing and removing from the Store (maintainer's decision, 2026-12-08)
+
+Option A of docs/proto/store-install-design.md, **with both hardenings**:
+
+- Two new closed admin.c actions, `android-app-install <package> <versionCode> <size> <sha256>` and
+  `android-app-remove <package>` (uid from the session, one at a time per person), run
+  `lord-droid app <uid> install <package> <versionCode> <size>` (stdin: a root-owned staging copy of the APK) and
+  `lord-droid app <uid> remove <package>`. Exit codes: 0 done, 1 failed, 2 arguments refused, 3 Android refused it
+  (install) or a system app (remove), 4 not confirmed, 5 Android not running, 6 another install/remove running.
+  `lord-droid` runs `cmd package install -S <size> -i org.lordos.store` / `cmd package uninstall` inside the
+  container with a fixed argv and no shell, and an install counts only when Android then lists exactly the
+  requested versionCode. While either runs, the state file carries `busy=install`, so the lifecycle never freezes or
+  stops Android mid-install.
+- **`lord-fdroid --apk` is mandatory** in lord-server before anything goes to root: the APK's package, versionCode
+  and signer certificate SHA-256 (v3, else v2, else v1; more than one signer refused) must equal the verified
+  index's V line. The reader is `store/fdroid/apk.c` (see store/README.md).
+- **(i)** root re-reads the staged APK and verifies it in a sandbox before the install: size and SHA-256, then
+  `lord-fdroid --apk` run sandboxed as the person; its package and versionCode must equal the action's arguments.
+- **(ii)** install, update and remove need a real person's click in the Store: person-only, Hands `'never'` (JS and
+  C), and refused unless the call happens while a real person's input event is dispatched (no synthetic, agent or
+  remote input).
+- The image's own apps are never removable (Android's system packages, and the fixed namespaces `com.android.*`,
+  `org.lineageos.*`, `org.lordos.*`).
+
 ## 5. ARM translation
 
 Waydroid's images are x86_64 only and include no translator; ARM-only apps (most games, some popular apps) fail
