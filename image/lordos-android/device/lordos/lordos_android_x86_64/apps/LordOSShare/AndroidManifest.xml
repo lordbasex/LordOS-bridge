@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LordOSShare (docs/proto/android-share-dnd.md, hook S5/S6). Its own uid, not android.uid.system: Android refuses
+     URI grants issued by the system uid ("the system cannot issue a Uri permission grant"), and its grants are the
+     whole point. No exported component: ShareReceiver is reached only by root or the system uid (lord-droid as
+     Android's root), the provider only through the per-URI read grants it hands to the one target package. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lordos.share">
+    <!-- read the drops in /sdcard/LordOS/From LordOS (written by the host, so not owned by any app) and remove each
+         copy once it was read; signature|appop|preinstalled, granted by the platform signature -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- start the target app's activity from ShareReceiver (a broadcast receiver is a background start);
+         signature|privileged, allowlisted in privapp-permissions-org.lordos.share.xml -->
+    <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+    <!-- package visibility: the apps with a SEND / SEND_MULTIPLE handler, and nothing else -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+    <application
+        android:label="LordOS share"
+        android:allowBackup="false"
+        android:hasCode="true">
+        <receiver android:name=".ShareReceiver"
+            android:exported="false" />
+        <provider android:name=".ShareProvider"
+            android:authorities="org.lordos.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

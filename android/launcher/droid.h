@@ -60,6 +60,7 @@ extern const char *const droid_input_fifo[DROID_INPUT_FIFOS];
 int droid_dev_input(int devdir, uid_t owner, gid_t group);
 #define DROID_AID_SYSTEM  1000u
 #define DROID_AID_AUDIO   1005u
+#define DROID_AID_MEDIA_RW 1023u
 #define DROID_PULSE_DIR   "/run/pulse"        /* inside the container: the sound proxy's socket is native in it */
 
 /* Render nodes (docs/ANDROID.md §9.3). Only DRM render nodes, never a primary node (card*, KMS/modesetting) or
@@ -89,6 +90,58 @@ int droid_mountinfo_propagates(const char *line);
 int droid_mountinfo_point(const char *line, char *out, size_t n);
 int droid_path_beneath(const char *path, const char *dir);
 
+/* The shared folder (docs/ANDROID.md §7, X6): the person's ~/Android bound onto Android's /data/media/0/LordOS (the
+ * lower path MediaProvider's FUSE serves as /sdcard/LordOS). An idmapped bind: only the person's uid and gid are
+ * mapped: the uid to MediaProvider's own uid, the gid to media_rw (1023); every other owner shows as the overflow id. nosuid, nodev, noexec, private.
+ *   droid_shared_map_line: the helper user namespace's uid_map / gid_map line, "<host id> <base + android id> 1\n"
+ *     (uid: MediaProvider's uid, droid_media_uid; gid: media_rw); on an idmapped mount the on-disk id is read as
+ *     the namespace id and shown as the host id beside it
+ *   droid_shared_attr: the mount_setattr attributes
+ *   droid_shared_dir_ok: the opened ~/Android may be bound: a folder (not a link: opened O_NOFOLLOW), owned by the
+ *     person, mode exactly 0700 (droid_shared_dir_open sets it)
+ * The mount is writable: Android could leave setuid, setgid or executable files that are the person's on the host, so
+ * lord-droid sweeps those bits off (droid_shared_sweep) before the bind, after Android stops and in every received
+ * batch. */
+#define DROID_SHARED_NAME  "Android"
+#define DROID_SHARED_IN    "media/0/LordOS"      /* under Android's /data */
+#define DROID_SWEEP_DEPTH   16
+#define DROID_SWEEP_ENTRIES 200000
+int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base, unsigned long android_id);
+/* MediaProvider's own uid, the one the person's uid is mapped to (its FUSE daemon reads and writes the lower
+ * filesystem as that uid with the media_rw group; owner-only files need the owner):
+ *   droid_pkglist_uid: from packages.list text, the one line "<pkg> <uid> ..."; 0, or -1 when the line is missing,
+ *     repeated or malformed (fields split by one space, the uid digits only), or the uid is not an app uid
+ *     (10000..19999)
+ *   droid_media_uid: reads <data>/system/packages.list (each component O_NOFOLLOW, a regular file of at most
+ *     DROID_PKGLIST_MAX bytes) for DROID_MEDIA_PKG; -1 when absent (first boot) or refused */
+#define DROID_MEDIA_PKG   "com.android.providers.media.module"
+#define DROID_PKGLIST_MAX (4u << 20)
+int droid_pkglist_uid(const char *buf, size_t n, const char *pkg, unsigned long *uid);
+int droid_media_uid(const char *data, unsigned long *uid);
+unsigned long long droid_shared_attr(void);
+int droid_shared_dir_ok(unsigned mode, uid_t owner, uid_t person);
+/* Whether the person's primary group is theirs alone (1) or shared (0): no other member in the group entry, and no
+ * other account (users[], the passwd entries whose gid is that gid) has it as its primary group; gid 0 is never
+ * private. A shared group is not mapped by the bind (uid only). */
+typedef struct { uid_t uid; gid_t gid; } DroidPwEnt;
+int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const char *const *members,
+                      const DroidPwEnt *users, size_t n);
+/* received.c, run as the person: <home>/Android, made 0700 when missing, opened O_DIRECTORY | O_NOFOLLOW (a link is
+ * refused), someone else's refused, its mode set to exactly 0700 on the fd. The fd, or -1. */
+int droid_shared_dir_open(const char *home, uid_t person);
+/* Run as the person: under dir, regular files lose S_ISUID, S_ISGID and every execute bit. fd-based, no link
+ * followed, same filesystem only. Fails closed: past droid_sweep_max_entries entries, or a folder below
+ * DROID_SWEEP_DEPTH (which is set to mode 0, not looked into), it returns -1 (the rest is still swept). Files changed,
+ * or -1. droid_sweep_max_entries is DROID_SWEEP_ENTRIES (tests lower it). */
+extern long droid_sweep_max_entries;
+int droid_shared_sweep(int dir);
+/* The state file's (and `lord-droid status`'s) shared= value: "on" (the bind is up), or "off limit" (the sweep hit
+ * a limit), "off refused" (not the person's own folder, or a link), "off mapfail" (the idmapped bind failed). */
+int droid_shared_state_ok(const char *v);
+/* droid_shared_dir_open + droid_shared_sweep (the whole folder, "From LordOS" included): the fd to bind, or -1 (the
+ * folder is not shared; logged) */
+int droid_shared_prepare(const char *home, uid_t person);   /* -2 when the sweep hit a limit */
+
 /* seccomp.c */
 int droid_seccomp_install(void);
 
@@ -115,5 +168,11 @@ int droid_run(DroidCfg *c);         /* the supervisor: builds the container, wai
 /* Host mounts left under the person's Android data or run directory (none once Android has stopped: the nsfs binds
  * for pasta are removed by then). Each one is logged when report is set. Returns the count, or -1. */
 int droid_leftover_mounts(const DroidCfg *c, int report);
+
+/* received.c: moves what Android apps shared with "LordOS" (LordOSShareTarget's outbox) into ~/Android/Received/, as
+ * the person (share.h). Run by the supervisor in a worker process. Batches moved; -2 when ~/Android/Received could
+ * not be opened (the batch is kept: the supervisor tries again later); -3 when the sweep of Received hit a limit (the
+ * supervisor stops Android); -1 on other errors. */
+int droid_received_run(const DroidCfg *c);
 
 #endif

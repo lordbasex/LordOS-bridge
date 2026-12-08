@@ -1,0 +1,6 @@
+Port note (not applied: build.sh applies *.patch only). lineage-23.2 carries
+system/vold/0001-pass-through-bind-recursive.patch: MountUserFuse's bind of /data/media to
+/mnt/pass_through/<user>/emulated becomes MS_BIND | MS_REC, so the ~/Android share lord-droid mounts at
+/data/media/0/LordOS is visible to MediaProvider's FUSE daemon. LineageOS 24.0 needs the same change: the 23.2 patch
+applies to 24.0's system/vold unchanged (checked with git apply --check). Copy it here as
+0001-pass-through-bind-recursive.patch once the 24.0 owner takes it into the round.

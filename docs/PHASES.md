@@ -194,6 +194,7 @@ From `a1/audio-clipboard` (sound proxy, microphone switch, clipboard, input FIFO
 | X29 | lord-server accepts `set_selection` from a `lordos.android` client only while it has the keyboard (no background clipboard writes) | compositor |
 | X30 | lord-server doesn't offer a sensitive selection (a password copied in LordOS) to `lordos.android` clients | compositor |
 | — | `lord-droid` relays Android's PulseAudio connections through a filtering proxy running as the person (allowlist, own identity, default source only, no shared memory); part of X6 | root program (X6) |
+| S1–S7 | files between LordOS and Android apps: drops on Android windows, "Share with an Android app", Share → LordOS (approved 2026-12-07; docs/proto/android-share-dnd.md, wire contract in its §9). Bridge side built: `lord-droid app <uid> share` / `share-targets`, `lord-droid-wm share` / `share-targets`, the supervisor's move into `~/Android/Received`, the image's LordOSShare + LordOSShareTarget | compositor, verb, image apps |
 
 Still open in the store: checking that the APK's own package name and signer match the index
 (`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the

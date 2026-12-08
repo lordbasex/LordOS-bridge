@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LordOSShare's privileged permission (Android refuses to boot with a privileged app whose signature|privileged
+     permissions are not allowlisted): ShareReceiver starts the target app's SEND activity from a broadcast. -->
+<permissions>
+    <privapp-permissions package="org.lordos.share">
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
+    </privapp-permissions>
+</permissions>

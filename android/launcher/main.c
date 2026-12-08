@@ -15,10 +15,22 @@
  *   lord-droid run    <uid> [...]           what `start` runs inside lordos-android-<uid>.service
  *   lord-droid camera <uid> lend|return     put LordOS's "LordOS Android" loopback camera in Android's /dev, or
  *                                           take it away (A3; future admin.c android-camera)
+ *   lord-droid app <uid> launch <package>   open an app as its own LordOS window
+ *   lord-droid app <uid> share <package> <drop-id>
+ *                                           hand the files lord-server copied to ~/Android/From LordOS/<drop-id>/ to
+ *                                           that app's "send" screen, through our image's LordOSShare
+ *                                           (docs/proto/android-share-dnd.md §9): exit 0 started, 2 arguments
+ *                                           refused, 3 Android not running, 4 no SEND handler, other: failed
+ *   lord-droid app <uid> share-targets <mime>...
+ *                                           the apps that accept those types (`lordos-share-targets 1`, then one
+ *                                           package a line); exit 3 when Android is not running
  *
  * Everything except `props` needs root. In LordOS this becomes admin.c's `android-start` / `android-stop`
  * (the uid comes from the caller's session, never from an argument). */
 #include "droid.h"
+#include "share.h"
+#include <poll.h>
+#include <signal.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
@@ -27,6 +39,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /* An Android package name: dot-separated segments that start with a letter, then letters, digits or '_'. */
@@ -52,6 +65,8 @@ static int pkg_ok(const char *p) {
 static int usage(void) {
     fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera|mic-on|mic-off [--gpu renderD<n>]\n"
           "       lord-droid app <uid> launch <package>\n"
+          "       lord-droid app <uid> share <package> <drop-id>\n"
+          "       lord-droid app <uid> share-targets <mime>...\n"
           "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--sensors]\n"
           "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
@@ -66,6 +81,100 @@ static int run_wait(char *const argv[]) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+/* Runs argv (no shell), stdin /dev/null, stdout into out (at most cap - 1 bytes, NUL-terminated), stderr kept; killed
+ * after secs seconds. The exit status, or -1. */
+static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
+    int pfd[2];
+    out[0] = 0;
+    if (pipe2(pfd, O_CLOEXEC)) return -1;
+    pid_t p = fork();
+    if (p == 0) {
+        int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (nul < 0 || dup2(nul, 0) < 0 || dup2(pfd[1], 1) < 0) _exit(127);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    if (p < 0) { close(pfd[0]); return -1; }
+    size_t n = 0;
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        long left = (long)secs * 1000 - ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
+        struct pollfd pf = { .fd = pfd[0], .events = POLLIN };
+        if (left <= 0 || poll(&pf, 1, (int)left) <= 0) { kill(p, SIGKILL); break; }
+        char tmp[4096];
+        ssize_t r = read(pfd[0], tmp, sizeof tmp);
+        if (r <= 0) break;
+        size_t k = (size_t)r < cap - 1 - n ? (size_t)r : cap - 1 - n;   /* the rest is drained and dropped */
+        memcpy(out + n, tmp, k);
+        n += k;
+    }
+    out[n] = 0;
+    close(pfd[0]);
+    int st = 0;
+    if (waitpid(p, &st, 0) < 0) return -1;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+/* `share` and `share-targets` (docs/proto/android-share-dnd.md §9): LordOSShare's non-exported receiver, reached
+ * through `cmd activity broadcast` as Android's root (only root and the system uid may reach a component that is not
+ * exported; Android's shell uid and apps may not). Every value is checked before it is passed, as its own argv entry:
+ * no shell anywhere. LordOSShare answers with the broadcast's result code and data. */
+#define SHARE_TIMEOUT_S 20     /* lord-server gives the whole verb 30 s */
+static int app_share(pid_t pid, char **arg, int n) {
+    int targets = !strcmp(arg[0], "share-targets");
+    if (targets) {
+        if (n < 2 || n > 1 + SHARE_TYPES_MAX) return usage();
+        for (int j = 1; j < n; j++) if (!share_mime_ok(arg[j])) return usage();
+    } else if (n != 3 || !share_pkg_ok(arg[1], SHARE_PKG_MAX) || !share_drop_id_ok(arg[2])) {
+        return usage();
+    }
+    char t[16];
+    snprintf(t, sizeof t, "%d", (int)pid);
+    static char out[256 * 1024], data[sizeof out], filtered[sizeof out];
+    if (!targets) {
+        /* as `launch` does: the hwcomposer shows Android's task windows only once waydroid.active_apps is set */
+        char *sp[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "waydroid.active_apps", arg[1], NULL };
+        run_capture(sp, out, sizeof out, 5);
+    }
+    char types[SHARE_TYPES_MAX * (SHARE_MIME_MAX + 1)] = "";
+    for (int j = 1; targets && j < n; j++) {           /* --esa splits on ','; the MIME grammar has none */
+        strcat(types, arg[j]);
+        if (j + 1 < n) strcat(types, ",");
+    }
+    char *av[32];
+    int k = 0;
+    av[k++] = "/usr/bin/nsenter"; av[k++] = "-t"; av[k++] = t; av[k++] = "-a";
+    av[k++] = "/system/bin/cmd"; av[k++] = "activity"; av[k++] = "broadcast";
+    av[k++] = "--user"; av[k++] = "0";
+    if (!targets) av[k++] = "--allow-background-activity-starts";
+    av[k++] = "-a"; av[k++] = targets ? SHARE_ACTION_TARGETS : SHARE_ACTION;
+    av[k++] = "-n"; av[k++] = SHARE_COMPONENT;
+    av[k++] = "--include-stopped-packages"; av[k++] = "--receiver-foreground";
+    if (targets) { av[k++] = "--esa"; av[k++] = "TYPES"; av[k++] = types; }
+    else { av[k++] = "--es"; av[k++] = "PACKAGE"; av[k++] = arg[1]; av[k++] = "--es"; av[k++] = "DROP"; av[k++] = arg[2]; }
+    av[k] = NULL;
+    int rc = run_capture(av, out, sizeof out, SHARE_TIMEOUT_S);
+    int code = -1;
+    int found = rc == 0 && !share_am_result(out, strlen(out), &code, data, sizeof data);
+    if (!targets) {
+        int e = share_exit_code(found, code, data);
+        if (e) fprintf(stderr, "lord-droid: share: %s\n", e == SHARE_EXIT_NOHANDLER ? "the app takes no such files" :
+                                                          e == SHARE_EXIT_ARGS ? "refused" : "failed");
+        return e;
+    }
+    if (!found || code != 0 || share_targets_filter(data, filtered, sizeof filtered) < 0) {
+        fprintf(stderr, "lord-droid: share-targets: no answer from LordOSShare\n");
+        return SHARE_EXIT_FAILED;
+    }
+    fputs(filtered, stdout);
+    return fflush(stdout) ? SHARE_EXIT_FAILED : 0;
+}
+
+static char shared_state[24];   /* the state file's shared= value (droid_shared_state_ok) */
 static int read_state(DroidCfg *c, int *pid, double *launcher, char *cg, size_t cgn) {
     char p[300], line[512];
     snprintf(p, sizeof p, "%s/state", c->run);
@@ -77,6 +186,7 @@ static int read_state(DroidCfg *c, int *pid, double *launcher, char *cg, size_t 
         if (!strncmp(line, "pid=", 4)) *pid = atoi(line + 4);
         else if (!strncmp(line, "launcher_s=", 11)) *launcher = atof(line + 11);
         else if (!strncmp(line, "cgroup=", 7)) snprintf(cg, cgn, "%s", line + 7);
+        else if (!strncmp(line, "shared=", 7) && droid_shared_state_ok(line + 7)) memcpy(shared_state, line + 7, strlen(line + 7) + 1);   /* at most "off refused" */
         else if (!strncmp(line, "render=", 7) && droid_render_name_ok(line + 7))   /* the node lent at start */
             memcpy(c->render, line + 7, strlen(line + 7) + 1);   /* droid_render_name_ok: exactly 10 chars */
     }
@@ -233,6 +343,7 @@ int main(int argc, char **argv) {
         printf("running\ncontainer_pid=%d\nbase_uid=%u\n", pid, (unsigned)c.base);
         if (launcher >= 0) printf("launcher=up\nlauncher_after_s=%.2f\n", launcher);
         else printf("launcher=not yet\n");
+        if (shared_state[0]) printf("shared=%s\n", shared_state);
         printf("memory_current_mib=%ld\nmemory_peak_mib=%ld\npids=%ld\n", read_num(cg, "memory.current") / 1048576,
                read_num(cg, "memory.peak") / 1048576, read_num(cg, "pids.current"));
         return 0;
@@ -241,6 +352,19 @@ int main(int argc, char **argv) {
         if (i + 2 != argc || (strcmp(argv[i + 1], "lend") && strcmp(argv[i + 1], "return"))) return usage();
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
         return droid_camera(&c, (pid_t)pid, !strcmp(argv[i + 1], "lend")) ? 1 : 0;
+    }
+    if (!strcmp(cmd, "app") && i + 1 < argc && (!strcmp(argv[i + 1], "share") || !strcmp(argv[i + 1], "share-targets"))) {
+        /* arguments first (2), then whether Android runs (3) */
+        char **arg = argv + i + 1;
+        int n = argc - i - 1;
+        if (!strcmp(arg[0], "share-targets")) {
+            if (n < 2 || n > 1 + SHARE_TYPES_MAX) return usage();
+            for (int j = 1; j < n; j++) if (!share_mime_ok(arg[j])) return usage();
+        } else if (n != 3 || !share_pkg_ok(arg[1], SHARE_PKG_MAX) || !share_drop_id_ok(arg[2])) {
+            return usage();
+        }
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return SHARE_EXIT_OFF; }
+        return app_share((pid_t)pid, arg, n);
     }
     if (!strcmp(cmd, "app")) {
         /* app <uid> launch <package>: open an app as its own LordOS window. In multi-window mode Waydroid's

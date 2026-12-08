@@ -4,6 +4,16 @@
     <!-- LordOS's accent and dark theme on first start (platform-signed, so these are granted) -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.MODIFY_DAY_NIGHT_MODE" />
+    <!-- Disables, once, the Mainline apps a desktop container does not use -->
+    <uses-permission android:name="android.permission.CHANGE_COMPONENT_ENABLED_STATE" />
+    <!-- Package visibility: the apps HomeActivity disables (TRIM_PACKAGES), else they are "unknown" to it -->
+    <queries>
+        <package android:name="com.android.healthconnect.controller" />
+        <package android:name="com.android.rkpdapp" />
+        <package android:name="com.android.adservices.api" />
+        <package android:name="com.android.ondevicepersonalization.services" />
+        <package android:name="com.android.federatedcompute.services" />
+    </queries>
     <application android:label="LordOS" android:persistent="false"
         android:allowBackup="false" android:hasCode="true">
         <activity android:name=".HomeActivity"
