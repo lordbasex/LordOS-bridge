@@ -118,7 +118,7 @@ static long cgroup_read(const char *sub, const char *file) {
     return r > 0 ? atol(v) : -1;
 }
 
-static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg);
+static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg, int *code);
 static int open_shared_as_person(const DroidCfg *c, const char *unused);
 
 /* ---- H: the mounts ---- */
@@ -359,9 +359,17 @@ static int shared_idmap_ns(const DroidCfg *c) {
  * component from the home, O_PATH | O_NOFOLLOW, owner and mode checked), cloned alone (no submounts, nothing else of
  * the home), private, idmapped to media_rw, nosuid, nodev, noexec. A detached mount, -2 when the person has none to
  * give, -1 on failure (Android then starts without it). */
+static const char *shared_off;             /* H: why the shared folder is off (droid_shared_reason_ok) */
 static int shared_tree(const DroidCfg *c) {
-    int dfd = person_fd(c, open_shared_as_person, NULL);
-    if (dfd < 0) { logf_("~/Android: not shared (not the person's own folder, a link, or the sweep failed); Android starts without it"); return -2; }
+    int code = 0;
+    int dfd = person_fd(c, open_shared_as_person, NULL, &code);
+    if (dfd < 0) {
+        shared_off = code == 4 ? "limit" : "refused";
+        logf_("~/Android: not shared (%s); Android starts without it", code == 4 ? "the sweep of setuid, setgid and "
+              "execute bits hit a limit" : "not the person's own folder, or a link");
+        return -2;
+    }
+    shared_off = "mapfail";
     int m = (int)open_tree(dfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     close(dfd);
     if (m < 0) { logf_("open_tree ~/Android: %s", strerror(errno)); return -1; }
@@ -378,6 +386,20 @@ static int shared_tree(const DroidCfg *c) {
         return -1;
     }
     return m;
+}
+
+/* run/shared: "on", or "off <reason>"; write_state copies it into the state file's shared= line. The file is
+ * opened on the host (shared_file) before build_mounts joins the container's mount namespace. */
+static int shared_file(const DroidCfg *c) {
+    char p[300];
+    snprintf(p, sizeof p, "%s/shared", c->run);
+    return open(p, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+}
+static void write_shared(int fd, const char *off) {
+    char v[32];
+    int n = snprintf(v, sizeof v, off ? "off %s\n" : "on\n", off);
+    if (fd >= 0 && write(fd, v, (size_t)n) != n) logf_("run/shared: %s", strerror(errno));
+    if (fd >= 0) close(fd);
 }
 
 /* Attaches the shared folder at <root>/data/media/0/LordOS, after /data is attached. Every step is opened from the
@@ -554,6 +576,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     int snd = access(p, F_OK) == 0 ? bind_tree(p) : -2;
     if (data < 0 || prop < 0 || wl == -1 || snd == -1) return -1;
     int shared = shared_tree(c);              /* optional: Android starts without it */
+    int shf = shared_file(c);
 
     snprintf(p, sizeof p, "%s/ueventd.rc", c->run);
     int uev = bind_tree(p);
@@ -577,7 +600,11 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")) ||
         (snd >= 0 && attach(snd, c->root, DROID_PULSE_DIR "/native")))
         return -1;
-    if (shared >= 0 && !attach_shared(c, shared)) logf_("~/Android shared as /sdcard/LordOS (idmapped to media_rw)");
+    if (shared >= 0 && !attach_shared(c, shared)) {
+        shared_off = NULL;
+        logf_("~/Android shared as /sdcard/LordOS (idmapped to media_rw)");
+    }
+    write_shared(shf, shared_off);
     return 0;
 }
 
@@ -760,7 +787,7 @@ static int open_shared_as_person(const DroidCfg *c, const char *unused) {
     return pw ? droid_shared_prepare(pw->pw_dir, c->uid) : -1;
 }
 /* An fd opened by open_fn in a child that dropped to the person (groups, gid, uid), handed back over a socketpair. */
-static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg) {
+static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg, int *code) {
     int sp[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp)) return -1;
     pid_t k = fork();
@@ -768,7 +795,7 @@ static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const c
         close(sp[0]);
         if (setgroups(0, NULL) || setresgid(c->gid, c->gid, c->gid) || setresuid(c->uid, c->uid, c->uid)) _exit(1);
         int fd = open_fn(c, arg);
-        if (fd < 0) _exit(2);
+        if (fd < 0) _exit(fd == -2 ? 4 : 2);      /* 4: the sweep hit a limit (droid_shared_prepare) */
         char b = 's';
         union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } u;
         struct iovec io = { &b, 1 };
@@ -796,10 +823,11 @@ static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const c
     }
     close(sp[0]);
     if (fd >= 0 && (!WIFEXITED(st) || WEXITSTATUS(st))) { close(fd); fd = -1; }
+    if (code) *code = k > 0 && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     return fd;
 }
 static int person_socket(const DroidCfg *c, const char *path) {
-    int fd = person_fd(c, open_socket_as_person, path);
+    int fd = person_fd(c, open_socket_as_person, path, NULL);
     if (fd < 0) logf_("sound: %s is not the person's own socket", path);
     return fd;
 }
@@ -973,8 +1001,15 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "we");
     if (!f) return;
-    fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\nrender=%s\n", (int)pid, t0, launcher, cg_svc,
-            droid_render_name_ok(c->render) ? c->render : "");
+    char sp[300], sv[32] = "";
+    snprintf(sp, sizeof sp, "%s/shared", c->run);
+    int sfd = open(sp, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    ssize_t sn = sfd >= 0 ? read(sfd, sv, sizeof sv - 1) : -1;
+    if (sfd >= 0) close(sfd);
+    sv[sn > 0 ? sn : 0] = 0;
+    sv[strcspn(sv, "\n")] = 0;
+    fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\nrender=%s\nshared=%s\n", (int)pid, t0, launcher,
+            cg_svc, droid_render_name_ok(c->render) ? c->render : "", droid_shared_state_ok(sv) ? sv : "off refused");
     fclose(f);
     rename(tmp, p);
 }
@@ -1042,6 +1077,8 @@ int droid_run(DroidCfg *c) {
     snprintf(p, sizeof p, "/proc/%d/ns/mnt", (int)C);
     mntns = open(p, O_RDONLY | O_CLOEXEC);
     if (userns < 0 || mntns < 0) FAIL("namespaces: %s", strerror(errno));
+    snprintf(p, sizeof p, "%s/shared", c->run);
+    unlink(p);
     pid_t H = fork();
     if (H == 0) _exit(build_mounts(c, userns, mntns) ? 1 : 0);
     int st = 0;
@@ -1156,7 +1193,7 @@ int droid_run(DroidCfg *c) {
     if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
     if (recv > 0) { kill(recv, SIGTERM); waitpid(recv, NULL, 0); }
     {   /* what Android left in ~/Android loses setuid, setgid and execute bits (as the person); Android has stopped */
-        int sf = person_fd(c, open_shared_as_person, NULL);
+        int sf = person_fd(c, open_shared_as_person, NULL, NULL);
         if (sf >= 0) close(sf);
         else logf_("~/Android: the sweep after Android stopped failed or hit a limit; check the folder");
     }
@@ -1165,6 +1202,8 @@ int droid_run(DroidCfg *c) {
     ns_unbind(c);
     logf_("peak memory %ld MiB", cgroup_read("android", "memory.peak") / 1048576);
     snprintf(p, sizeof p, "%s/state", c->run);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/shared", c->run);
     unlink(p);
     snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
     unlink(p);

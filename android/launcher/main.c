@@ -174,6 +174,7 @@ static int app_share(pid_t pid, char **arg, int n) {
     return fflush(stdout) ? SHARE_EXIT_FAILED : 0;
 }
 
+static char shared_state[24];   /* the state file's shared= value (droid_shared_state_ok) */
 static int read_state(DroidCfg *c, int *pid, double *launcher, char *cg, size_t cgn) {
     char p[300], line[512];
     snprintf(p, sizeof p, "%s/state", c->run);
@@ -185,6 +186,7 @@ static int read_state(DroidCfg *c, int *pid, double *launcher, char *cg, size_t 
         if (!strncmp(line, "pid=", 4)) *pid = atoi(line + 4);
         else if (!strncmp(line, "launcher_s=", 11)) *launcher = atof(line + 11);
         else if (!strncmp(line, "cgroup=", 7)) snprintf(cg, cgn, "%s", line + 7);
+        else if (!strncmp(line, "shared=", 7) && droid_shared_state_ok(line + 7)) memcpy(shared_state, line + 7, strlen(line + 7) + 1);   /* at most "off refused" */
         else if (!strncmp(line, "render=", 7) && droid_render_name_ok(line + 7))   /* the node lent at start */
             memcpy(c->render, line + 7, strlen(line + 7) + 1);   /* droid_render_name_ok: exactly 10 chars */
     }
@@ -341,6 +343,7 @@ int main(int argc, char **argv) {
         printf("running\ncontainer_pid=%d\nbase_uid=%u\n", pid, (unsigned)c.base);
         if (launcher >= 0) printf("launcher=up\nlauncher_after_s=%.2f\n", launcher);
         else printf("launcher=not yet\n");
+        if (shared_state[0]) printf("shared=%s\n", shared_state);
         printf("memory_current_mib=%ld\nmemory_peak_mib=%ld\npids=%ld\n", read_num(cg, "memory.current") / 1048576,
                read_num(cg, "memory.peak") / 1048576, read_num(cg, "pids.current"));
         return 0;

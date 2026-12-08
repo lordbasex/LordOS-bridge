@@ -123,9 +123,12 @@ int droid_shared_dir_open(const char *home, uid_t person);
  * or -1. droid_sweep_max_entries is DROID_SWEEP_ENTRIES (tests lower it). */
 extern long droid_sweep_max_entries;
 int droid_shared_sweep(int dir);
+/* The state file's (and `lord-droid status`'s) shared= value: "on" (the bind is up), or "off limit" (the sweep hit
+ * a limit), "off refused" (not the person's own folder, or a link), "off mapfail" (the idmapped bind failed). */
+int droid_shared_state_ok(const char *v);
 /* droid_shared_dir_open + droid_shared_sweep (the whole folder, "From LordOS" included): the fd to bind, or -1 (the
  * folder is not shared; logged) */
-int droid_shared_prepare(const char *home, uid_t person);
+int droid_shared_prepare(const char *home, uid_t person);   /* -2 when the sweep hit a limit */
 
 /* seccomp.c */
 int droid_seccomp_install(void);

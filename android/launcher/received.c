@@ -263,7 +263,7 @@ int droid_shared_prepare(const char *home, uid_t person) {
         fprintf(stderr, "lord-droid: ~/Android: the sweep of setuid, setgid and execute bits hit a limit (more than "
                         "%ld entries or %d levels); not shared with Android\n", droid_sweep_max_entries, DROID_SWEEP_DEPTH);
         close(fd);
-        fd = -1;
+        fd = -2;
     }
     return fd;
 }

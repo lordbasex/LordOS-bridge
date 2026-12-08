@@ -385,7 +385,7 @@ static void t_shared_dir(void) {
     if (f >= 0) { CHECK(!fchmod(f, 04755)); close(f); }
     droid_sweep_max_entries = 3;
     CHECK(droid_shared_sweep(a) < 0);
-    CHECK(droid_shared_prepare(home, getuid()) < 0);
+    CHECK(droid_shared_prepare(home, getuid()) == -2);             /* status: shared=off limit */
     droid_sweep_max_entries = DROID_SWEEP_ENTRIES;
     int pf = droid_shared_prepare(home, getuid());
     CHECK(pf >= 0 && !fstatat(a, "zz-suid", &st, AT_SYMLINK_NOFOLLOW) && (st.st_mode & 07777) == 0644);
@@ -405,7 +405,7 @@ static void t_shared_dir(void) {
     if (f >= 0) { CHECK(!fchmod(f, 04755)); close(f); }
     CHECK(droid_shared_sweep(a) < 0);
     CHECK(!fstatat(a, chain, &st, AT_SYMLINK_NOFOLLOW) && (st.st_mode & 07777) == 0);
-    CHECK(droid_shared_prepare(home, getuid()) < 0);
+    CHECK(droid_shared_prepare(home, getuid()) == -2);
     CHECK(!fchmodat(a, chain, 0700, 0));                            /* reopened for the clean-up */
     if (fd >= 0) close(fd);
     char rm[800];
@@ -413,6 +413,7 @@ static void t_shared_dir(void) {
     if (system(rm)) CHECK(!"empty Android");
     CHECK(!rmdir(p) && !symlink(other, p));
     CHECK(droid_shared_dir_open(home, getuid()) < 0);       /* a link: refused, never followed */
+    CHECK(droid_shared_prepare(home, getuid()) == -1);      /* status: shared=off refused, not limit */
     CHECK(!unlink(p));
     f = open(p, O_WRONLY | O_CREAT, 0600);
     if (f >= 0) close(f);

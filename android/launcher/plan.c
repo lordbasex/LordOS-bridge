@@ -269,3 +269,7 @@ int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const ch
         if (users[i].gid == gid && users[i].uid != person) return 0;
     return 1;
 }
+
+int droid_shared_state_ok(const char *v) {
+    return v && (!strcmp(v, "on") || !strcmp(v, "off limit") || !strcmp(v, "off refused") || !strcmp(v, "off mapfail"));
+}

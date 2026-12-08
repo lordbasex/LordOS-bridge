@@ -251,6 +251,10 @@ int main(void) {
         unsigned long long a = droid_shared_attr();
         CHECK((a & MOUNT_ATTR_IDMAP) && (a & MOUNT_ATTR_NOSUID) && (a & MOUNT_ATTR_NODEV) && (a & MOUNT_ATTR_NOEXEC));
         CHECK(!(a & MOUNT_ATTR_RDONLY));                                    /* Android may write there */
+        CHECK(droid_shared_state_ok("on") && droid_shared_state_ok("off limit") && droid_shared_state_ok("off refused") &&
+              droid_shared_state_ok("off mapfail"));
+        CHECK(!droid_shared_state_ok("") && !droid_shared_state_ok("off") && !droid_shared_state_ok("on ") &&
+              !droid_shared_state_ok("off other") && !droid_shared_state_ok(NULL));
         CHECK(droid_shared_dir_ok(S_IFDIR | 0700, 1000, 1000));
         CHECK(!droid_shared_dir_ok(S_IFDIR | 0755, 1000, 1000));            /* exactly 0700 (the opener sets it) */
         CHECK(!droid_shared_dir_ok(S_IFDIR | 0700, 1001, 1000));            /* someone else's */
