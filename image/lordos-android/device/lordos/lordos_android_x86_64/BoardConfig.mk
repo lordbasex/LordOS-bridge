@@ -57,3 +57,9 @@ endif
 ifneq ($(wildcard device/lordos/lordos_android_x86_64/media/bootanimation.zip),)
 TARGET_BOOTANIMATION := device/lordos/lordos_android_x86_64/media/bootanimation.zip
 endif
+
+# microG's spoofing gate ro.lordos.microg (docs/proto/microg-eval.md, M1): its property type and context. The container
+# runs without SELinux, so at run time the context only gives the property its "0"/"1" type check; the rule that keeps
+# apps from setting it is that lord-droid always writes it at boot (a ro. property is set once).
+SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS += device/lordos/lordos_android_x86_64/sepolicy/public
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/lordos/lordos_android_x86_64/sepolicy/private
