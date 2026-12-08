@@ -12,6 +12,7 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 int droid_app_pkg_ok(const char *p) {
@@ -179,10 +180,35 @@ int droid_state_lock(const char *run) {
     if (snprintf(p, sizeof p, "%s/state.lock", run) >= (int)sizeof p) return -1;
     int fd = open(p, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
-    while (flock(fd, LOCK_EX)) {
-        if (errno != EINTR) { close(fd); return -1; }
+    /* bounded (security review 2026-12-08): a lock held by a stuck process can't hold an install past admin.c's 300 s */
+    for (int i = 0; i < DROID_STATE_LOCK_MS / 20; i++) {
+        if (!flock(fd, LOCK_EX | LOCK_NB)) return fd;
+        if (errno != EWOULDBLOCK && errno != EINTR) break;
+        struct timespec ts = { 0, 20 * 1000000L };
+        nanosleep(&ts, NULL);
     }
-    return fd;
+    close(fd);
+    return -1;
+}
+
+int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg) {
+    /* the state's cgroup= is "<the unit's cgroup>/android"; the pid must be in that unit's tree (cgroup v2's "0::" line) */
+    if (!proc_cgroup || !state_cg || state_cg[0] != '/') return 0;
+    const char *slash = strrchr(state_cg, '/');
+    size_t un = (size_t)(slash - state_cg);
+    if (!un) return 0;
+    const char *l = proc_cgroup;
+    while (l && *l) {
+        const char *e = strchr(l, '\n');
+        size_t n = e ? (size_t)(e - l) : strlen(l);
+        if (n > 3 && !memcmp(l, "0::", 3)) {
+            const char *path = l + 3;
+            size_t pn = n - 3;
+            return pn >= un && !memcmp(path, state_cg, un) && (pn == un || path[un] == '/');
+        }
+        l = e ? e + 1 : NULL;
+    }
+    return 0;
 }
 
 int droid_busy_marker(const char *run) {

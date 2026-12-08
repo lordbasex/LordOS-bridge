@@ -72,6 +72,14 @@ static int seal_tests(void) {
 }
 
 int main(void) {
+    CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/system.slice/lordos-android-1000.service/android"));
+    CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android/x\n", "/system.slice/lordos-android-1000.service/android"));
+    CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service\n", "/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/system.slice/lordos-android-10000.service/android\n", "/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/user.slice/x\n", "/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("1:name=systemd:/system.slice/lordos-android-1000.service/android\n", "/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "android"));
+    CHECK(!droid_cgroup_owns("0::/a\n", "/android"));
     if (seal_tests()) fails++;
     CHECK(!droid_uid_ok(0));
     CHECK(!droid_uid_ok(999));

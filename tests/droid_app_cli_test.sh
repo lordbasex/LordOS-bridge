@@ -63,7 +63,8 @@ chmod 755 "$W/nsenter"
 mount --bind "$W/nsenter" /usr/bin/nsenter || { echo "droid-app-cli-test: skipped: can't bind over /usr/bin/nsenter"; exit 0; }
 export FAKE="$W" FAKE_UID="$U" FAKE_VC=7 FAKE_MODE=ok FAKE_SLOWREAD=
 sleep 300 & ALIVE=$!
-state() { printf 'pid=%s\nstarted=1.000\nlauncher_s=%s\ncgroup=/x/android\nrender=\nshared=on\n' "$ALIVE" "$1" > "$R/state"; chmod 640 "$R/state"; }
+CG=$(sed -n 's/^0:://p' "/proc/$ALIVE/cgroup")
+state() { printf 'pid=%s\nstarted=1.000\nlauncher_s=%s\ncgroup=%s/android\nrender=\nshared=on\n' "$ALIVE" "$1" "${2:-$CG}" > "$R/state"; chmod 640 "$R/state"; }
 head -c 5000 /dev/urandom > "$W/a.apk"
 SHA=$(sha256sum "$W/a.apk" | cut -c1-64)
 # install with a.apk's own SHA-256 as the 5th argument (the cases that test a 5th argument use inst5)
@@ -88,6 +89,8 @@ state -1.00
 check "not running (launcher not up)" "$(inst org.a.b 7 5000)" 5
 check "remove an image app" "$(rem com.android.settings)" 3
 check "remove org.lordos.*" "$(rem org.lordos.home)" 3
+state 12.50 /not/its/unit
+check "a pid outside Android's unit isn't entered" "$(inst org.a.b 7 5000)" 5
 state 12.50
 
 clean; FAKE_MODE=ok
@@ -133,7 +136,7 @@ clean; FAKE_MODE=slow
 "$LD" app "$U" install org.a.b 7 5000 "$SHA" < "$W/a.apk" 2>/dev/null & P=$!
 i=0; while [ ! -s "$W/child" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 kill -TERM $P; wait $P; rc=$?
-check "SIGTERM" "$rc" 1
+check "SIGTERM once pm runs: unconfirmed (Android may still commit it)" "$rc" 4
 sleep 0.2
 check "the step's child killed" "$(kill -0 "$(cat "$W/child")" 2>/dev/null && echo alive || echo gone)" gone
 check "busy cleared after SIGTERM" "$(grep -c '^busy=' "$R/state")" 0

@@ -350,6 +350,18 @@ static int app_store(const DroidCfg *c, char **arg, int n) {
     }
     snprintf(pidb, sizeof pidb, "%d", pid);
     if (kill(pid, 0) && errno == ESRCH) { fprintf(stderr, "lord-droid: %s: Android is not running\n", arg[0]); return DROID_APP_OFF; }
+    {   /* the pid is the one in Android's unit, not a reused one (security review 2026-12-08) */
+        char cp[64], ct[4096];
+        snprintf(cp, sizeof cp, "/proc/%d/cgroup", pid);
+        int cf = open(cp, O_RDONLY | O_CLOEXEC);
+        ssize_t cn = cf >= 0 ? read(cf, ct, sizeof ct - 1) : -1;
+        if (cf >= 0) close(cf);
+        ct[cn > 0 ? cn : 0] = 0;
+        if (cn <= 0 || !droid_cgroup_owns(ct, cg)) {
+            fprintf(stderr, "lord-droid: %s: the state file's pid isn't in Android's unit\n", arg[0]);
+            return DROID_APP_OFF;
+        }
+    }
     /* one install or remove at a time per person: held until exit */
     char lp[400];
     snprintf(lp, sizeof lp, "%s/app.lock", c->run);
@@ -382,6 +394,13 @@ static int app_store(const DroidCfg *c, char **arg, int n) {
         }
         if (droid_app_argv(DROID_APP_STEP_INSTALL, pidb, arg[3], av, 24) < 0) goto done;
         r = app_run(av, apk, out, sizeof out, DROID_APP_INSTALL_S);
+        if (r == -2) {
+            /* stopped or timed out once pm had the APK: system_server holds its own reference and may still commit
+             * it (VM 154, 2026-12-08), so the outcome is unknown, not a failure; the caller re-reads Android's list */
+            fprintf(stderr, "lord-droid: install: stopped while Android was installing; it may still finish\n");
+            rc = DROID_APP_UNCONFIRMED;
+            goto done;
+        }
         int pm = droid_pm_status(out);
         if (r == -1 || r == 127) { fprintf(stderr, "lord-droid: install: could not enter Android\n"); goto done; }
         if (pm == 1) {
@@ -420,7 +439,7 @@ static int app_store(const DroidCfg *c, char **arg, int n) {
     }
 done:
     if (apk > 0) close(apk);
-    if (app_stop && rc != DROID_APP_OK) rc = DROID_APP_FAILED;
+    if (app_stop && rc != DROID_APP_OK && rc != DROID_APP_UNCONFIRMED) rc = DROID_APP_FAILED;
     app_busy(c, 0);
     close(lk);
     return rc;

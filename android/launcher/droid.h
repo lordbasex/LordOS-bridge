@@ -178,7 +178,9 @@ enum {
 };
 #define DROID_APP_PKG_MAX     200                  /* the same grammar as LordOS droidicon_pkg_ok */
 #define DROID_APP_SIZE_MAX    2147483648ull        /* 2 GiB */
-#define DROID_APP_INSTALLER   "org.lordos.store"   /* pm's -i: marks the Store's installs */
+#define DROID_APP_INSTALLER   "org.lordos.store"   /* pm's -i. Android 16 accepts it but records it only once a package of
+                                                    * that name exists (VM 154, 2026-12-08: installerPackageName=null);
+                                                    * the Store's own record is what counts */
 #define DROID_APP_INSTALL_S   240                  /* admin.c gives the whole verb 300 s */
 #define DROID_APP_QUERY_S     20
 #define DROID_APP_BUSY_FILE   "busy"               /* <run>/busy: "install" while an app verb runs; write_state copies
@@ -213,8 +215,12 @@ long droid_state_busy(const char *in, size_t n, int busy, char *out, size_t cap)
  * argc, or -1 */
 enum { DROID_APP_STEP_INSTALL, DROID_APP_STEP_VERSION, DROID_APP_STEP_SYSTEM, DROID_APP_STEP_LISTED, DROID_APP_STEP_UNINSTALL };
 int droid_app_argv(int step, const char *pid, const char *a, const char **av, int max);
-/* <run>/state.lock, locked (blocking): taken around every rewrite of the state file. fd, or -1 */
+/* <run>/state.lock, locked: taken around every rewrite of the state file; waits at most DROID_STATE_LOCK_MS. fd, or -1 */
+#define DROID_STATE_LOCK_MS 10000
 int droid_state_lock(const char *run);
+/* /proc/<pid>/cgroup's text names a cgroup inside the unit of the state file's cgroup= ("<unit>/android") → 1, else 0
+ * (the pid from the state file is checked before nsenter: a reused pid isn't entered) */
+int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
 /* 1 when <run>/busy says "install" */
 int droid_busy_marker(const char *run);
 
