@@ -3,6 +3,7 @@
 # - the slimming overrides (LordOSSlim, Android.mk; every removal is listed in docs/ANDROID-IMAGE.md §4),
 # - our minimal HOME (LordOSHome) instead of Trebuchet,
 # - LordOSIconExport: app icons and labels for LordOS (/data/lordos/icons, docs/ANDROID.md §3.2),
+# - LordOSShare + LordOSShareTarget: files between LordOS and Android apps (docs/proto/android-share-dnd.md),
 # - LordOS boot animation, wallpaper and accent.
 # No Google proprietary prebuilts: no ARM translation (libndk_translation) and no Widevine, like Waydroid's
 # VANILLA images (Waydroid's 23.2 product turns both on by default). No GApps either.
@@ -19,7 +20,7 @@ PRODUCT_MODEL := LordOS
 PRODUCT_SYSTEM_NAME := lordos_android
 PRODUCT_SYSTEM_DEVICE := lordos_android
 
-PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport lordos-no-printing.xml
+PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport LordOSShare LordOSShareTarget lordos-no-printing.xml
 
 # waydroid.blacklist_apps: our HOME never becomes a LordOS window (the hwcomposer reads it once, when it opens).
 # No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,
