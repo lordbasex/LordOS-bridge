@@ -122,27 +122,39 @@ static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const c
 static int open_shared_as_person(const DroidCfg *c, const char *unused);
 
 /* ---- H: the mounts ---- */
+typedef struct { int ctl, imgfd; } LoopReal;
+static int lr_get_free(void *ud) { return ioctl(((LoopReal *)ud)->ctl, LOOP_CTL_GET_FREE); }
+static int lr_open(void *ud, const char *dev) { (void)ud; return open(dev, O_RDONLY | O_CLOEXEC); }
+static int lr_configure(void *ud, int fd) {
+    struct loop_config cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.fd = (unsigned)((LoopReal *)ud)->imgfd;
+    cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+    return ioctl(fd, LOOP_CONFIGURE, &cfg);
+}
+static void lr_close(void *ud, int fd) { (void)ud; close(fd); }
+static void lr_sleep(void *ud, int ms) { (void)ud; struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L }; nanosleep(&ts, NULL); }
+
 static int loop_mount(const char *img, int userns) {
     int imgfd = open(img, O_RDONLY | O_CLOEXEC), ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC), lfd = -1;
     char dev[32];
-    if (imgfd < 0 || ctl < 0) { logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno)); return -1; }
-    for (int tries = 0; tries < 8 && lfd < 0; tries++) {
-        int n = ioctl(ctl, LOOP_CTL_GET_FREE);
-        if (n < 0) break;
-        snprintf(dev, sizeof dev, "/dev/loop%d", n);
-        lfd = open(dev, O_RDONLY | O_CLOEXEC);
-        if (lfd < 0) continue;
-        struct loop_config cfg;
-        memset(&cfg, 0, sizeof cfg);
-        cfg.fd = (unsigned)imgfd;
-        cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
-        if (ioctl(lfd, LOOP_CONFIGURE, &cfg) == 0) break;
-        close(lfd);
-        lfd = -1;
+    if (imgfd < 0 || ctl < 0) {
+        logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno));
+        if (imgfd >= 0) close(imgfd);
+        if (ctl >= 0) close(ctl);
+        return -1;
     }
+    /* right after boot the node or loop-control may not be ready yet: a bounded backoff (droid_loop_acquire) */
+    LoopReal lr = { ctl, imgfd };
+    static const DroidLoopOps ops = { lr_get_free, lr_open, lr_configure, lr_close, lr_sleep };
+    int err = 0;
+    lfd = droid_loop_acquire(&ops, &lr, dev, sizeof dev, &err);
     close(ctl);
     close(imgfd);
-    if (lfd < 0) { logf_("no free loop device"); return -1; }
+    if (lfd < 0) {
+        logf_("no loop device for %s after %d tries (about 3 s): %s", img, DROID_LOOP_TRIES, strerror(err));
+        return -1;
+    }
     int fs = fsopen("ext4", FSOPEN_CLOEXEC), m = -1;
     if (fs < 0 || fsconfig(fs, FSCONFIG_SET_STRING, "source", dev, 0) ||
         fsconfig(fs, FSCONFIG_SET_FLAG, "ro", NULL, 0) || fsconfig(fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) ||

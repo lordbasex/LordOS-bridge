@@ -297,3 +297,31 @@ int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const ch
 int droid_shared_state_ok(const char *v) {
     return v && (!strcmp(v, "on") || !strcmp(v, "off limit") || !strcmp(v, "off refused") || !strcmp(v, "off mapfail"));
 }
+
+/* ---- a loop device, with a bounded backoff (droid.h) ---- */
+int droid_loop_retryable(int err) {
+    return err == ENOENT || err == EBUSY || err == ENXIO || err == EAGAIN || err == EINTR;
+}
+
+int droid_loop_backoff_ms(int attempt) {
+    int ms = 10;
+    for (int i = 0; i < attempt && ms < 640; i++) ms *= 2;
+    return ms;
+}
+
+int droid_loop_acquire(const DroidLoopOps *ops, void *ud, char *dev, size_t devn, int *err) {
+    *err = 0;
+    for (int t = 0; t < DROID_LOOP_TRIES; t++) {
+        if (t) ops->sleep_ms(ud, droid_loop_backoff_ms(t - 1));
+        int n = ops->get_free(ud);
+        if (n < 0) { *err = errno; if (droid_loop_retryable(*err)) continue; return -1; }
+        snprintf(dev, devn, "/dev/loop%d", n);
+        int fd = ops->open_dev(ud, dev);
+        if (fd < 0) { *err = errno; if (droid_loop_retryable(*err)) continue; return -1; }
+        if (ops->configure(ud, fd) == 0) return fd;
+        *err = errno;
+        ops->close_fd(ud, fd);
+        if (!droid_loop_retryable(*err)) return -1;
+    }
+    return -1;
+}
