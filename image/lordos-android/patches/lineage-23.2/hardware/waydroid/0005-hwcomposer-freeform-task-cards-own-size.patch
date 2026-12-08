@@ -1,0 +1,211 @@
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 5f2647c..2f406dc 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -598,15 +598,19 @@ int apply_hwc_layer_to_window(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1
+         return -1;
+     }
+ 
++    /* A freeform task card's root surface starts at its task's origin
++     * (window::frame_*); 0 for every other window. */
++    const int32_t origin_x = window->frame_w > 0 ? window->frame_x : 0;
++    const int32_t origin_y = window->frame_w > 0 ? window->frame_y : 0;
+     window_layer.set_position(
+-        floor(hwc_layer->displayFrame.left / pdev->display->scale),
+-        floor(hwc_layer->displayFrame.top / pdev->display->scale)
++        floor((hwc_layer->displayFrame.left - origin_x) / pdev->display->scale),
++        floor((hwc_layer->displayFrame.top - origin_y) / pdev->display->scale)
+     );
+ 
+     if (window->input_region) {
+         wl_region_add(window->input_region,
+-                      -WINDOW_DECORATION_OUTSET + floor(hwc_layer->displayFrame.left / pdev->display->scale),
+-                      -WINDOW_DECORATION_OUTSET + floor(hwc_layer->displayFrame.top / pdev->display->scale),
++                      -WINDOW_DECORATION_OUTSET + floor((hwc_layer->displayFrame.left - origin_x) / pdev->display->scale),
++                      -WINDOW_DECORATION_OUTSET + floor((hwc_layer->displayFrame.top - origin_y) / pdev->display->scale),
+                       2*WINDOW_DECORATION_OUTSET + ceil((hwc_layer->displayFrame.right - hwc_layer->displayFrame.left) / pdev->display->scale),
+                       2*WINDOW_DECORATION_OUTSET + ceil((hwc_layer->displayFrame.bottom - hwc_layer->displayFrame.top) / pdev->display->scale));
+     }
+@@ -880,6 +884,7 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+     mode->post_processing(pdev, contents);
+ 
+     for (auto& [key, window] : pdev->display->windows) {
++        apply_task_frame(pdev->display, window.get());
+         if (window->input_region) {
+             wl_surface_set_input_region(window->surface, window->input_region);
+         }
+@@ -1152,6 +1157,10 @@ static int hwc_open(const struct hw_module_t* module, const char* name,
+     pdev->blacklisted_apps["com.android.settings"] = {"com.android.settings.FallbackHome"};
+     pdev->blacklisted_apps["com.android.tv.settings"] = {"com.android.tv.settings.system.FallbackHome"};
+     pdev->blacklisted_apps["com.google.android.tvlauncher"] = {};
++    /* Android 16 desktop mode puts a full-screen wallpaper task under the
++     * freeform tasks; as a card it was a display-sized host window, and the
++     * host's configure for it resized the whole display. */
++    pdev->blacklisted_apps["com.android.systemui"] = {"com.android.wm.shell.desktopmode.DesktopWallpaperActivity"};
+     if (property_get("waydroid.blacklist_apps", property, nullptr) > 0) {
+         std::string blacklist_apps = std::string(property);
+         std::istringstream iss(blacklist_apps);
+diff --git a/hwcomposer/modes/multi-window.cpp b/hwcomposer/modes/multi-window.cpp
+index d29ebfe..9d17d64 100644
+--- a/hwcomposer/modes/multi-window.cpp
++++ b/hwcomposer/modes/multi-window.cpp
+@@ -28,6 +28,8 @@
+ #include <log/log.h>
+ #include <cutils/properties.h>
+ 
++#include <algorithm>
++
+ constexpr hwc_color_t color_transparent = {0, 0, 0, 0};
+ 
+ /* The card that the keyboard and system dialogs are drawn into: the focused
+@@ -127,6 +129,39 @@ int multi_window_mode::prepare(hwc_layer_1* hwc_layer, size_t) {
+ 
+ int multi_window_mode::setup_set(waydroid_hwc_composer_device_1* pdev, hwc_display_contents_1_t* contents) {
+     layer_infos.setup(pdev, contents->hwLayers, contents->numHwLayers);
++
++    /* A freeform task's layers all lie within its bounds (its window, its
++     * dialogs and popups), so their union is the task's rectangle as drawn.
++     * The frames come from SurfaceFlinger: clamp them to the display, so a
++     * card is never larger than the display or placed outside it. */
++    task_frames.clear();
++    if (!kTaskFrames || !pdev->display->per_task_windows.load())
++        return 0;
++    const int32_t dw = pdev->display->width, dh = pdev->display->height;
++    if (dw <= 0 || dh <= 0)
++        return 0;
++    for (size_t i = 0; i < contents->numHwLayers; ++i) {
++        const auto &info = layer_infos[i];
++        const auto &layer = contents->hwLayers[i];
++        if (info.type != LayerSplitType::TID || !can_handle_layer(layer))
++            continue;
++        hwc_rect_t r = layer.displayFrame;
++        r.left = std::clamp(r.left, 0, dw);
++        r.right = std::clamp(r.right, 0, dw);
++        r.top = std::clamp(r.top, 0, dh);
++        r.bottom = std::clamp(r.bottom, 0, dh);
++        if (r.right <= r.left || r.bottom <= r.top)
++            continue;
++        auto it = task_frames.find(info.tid);
++        if (it == task_frames.end()) {
++            task_frames.emplace(info.tid, r);
++        } else {
++            it->second.left = std::min(it->second.left, r.left);
++            it->second.top = std::min(it->second.top, r.top);
++            it->second.right = std::max(it->second.right, r.right);
++            it->second.bottom = std::max(it->second.bottom, r.bottom);
++        }
++    }
+     return 0;
+ }
+ 
+@@ -195,6 +230,16 @@ int multi_window_mode::handle_layer(waydroid_hwc_composer_device_1* pdev, hwc_la
+     assert(hwc_layer->handle);
+     window *window = get_window(pdev, layer_infos[i]);
+ 
++    if (window && kTaskFrames && window->taskID != "0" && window->taskID != "none") {
++        auto frame = task_frames.find(window->taskID);
++        if (frame != task_frames.end()) {
++            window->frame_x = frame->second.left;
++            window->frame_y = frame->second.top;
++            window->frame_w = frame->second.right - frame->second.left;
++            window->frame_h = frame->second.bottom - frame->second.top;
++        }
++    }
++
+     if (window) {
+         return apply_hwc_layer_to_window(pdev, hwc_layer, i, window);
+     } else {
+diff --git a/hwcomposer/modes/multi-window.h b/hwcomposer/modes/multi-window.h
+index fd2964a..1e92688 100644
+--- a/hwcomposer/modes/multi-window.h
++++ b/hwcomposer/modes/multi-window.h
+@@ -29,6 +29,9 @@
+ 
+ class multi_window_mode : public waydroid_mode {
+     split_layer_names_helper layer_infos;
++    /* Each task's rectangle this frame: the union of its layers' display
++     * frames, clamped to the display (kTaskFrames). */
++    std::map<std::string, hwc_rect_t> task_frames;
+ 
+     window *get_window(waydroid_hwc_composer_device_1 *pdev, layer_info &layer_info);
+     window *focused_card(waydroid_hwc_composer_device_1 *pdev);
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index e4be0a3..d11c3ee 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -565,6 +565,10 @@ window_owns_display_geometry(struct window *window)
+      * not the host has focused it. */
+     if (!display->per_task_windows.load())
+         return true;
++    /* Freeform cards are each their task's size; the display stays the
++     * size of the output and a card's configure is about its task only. */
++    if (kTaskFrames)
++        return false;
+     if (window->activated)
+         return true;
+     return !display->seen_activation.load();
+@@ -1307,6 +1311,31 @@ window::create(struct wl_conn *conn, bool use_subsurfaces, std::string appID, st
+     return window;
+ }
+ 
++void apply_task_frame(struct display *display, struct window *window)
++{
++    if (!kTaskFrames || window->frame_w <= 0 || window->frame_h <= 0)
++        return;
++    if (window->frame_x == window->applied_x && window->frame_y == window->applied_y
++            && window->frame_w == window->applied_w && window->frame_h == window->applied_h)
++        return;
++    const double scale = display->scale > 0 ? display->scale : 1.0;
++    const int32_t w = (int32_t)ceil(window->frame_w / scale);
++    const int32_t h = (int32_t)ceil(window->frame_h / scale);
++    if (w <= 0 || h <= 0)
++        return;
++    if (window->viewport)
++        wp_viewport_set_destination(window->viewport, w, h);
++    if (window->xdg_surface)
++        xdg_surface_set_window_geometry(window->xdg_surface, 0, 0, w, h);
++    /* Input on the root surface itself (the frame's edges) is at the task's
++     * origin in the display; layer subsurfaces carry their own offsets. */
++    window->conn->layers[window->surface] = { .x = window->frame_x, .y = window->frame_y };
++    window->applied_x = window->frame_x;
++    window->applied_y = window->frame_y;
++    window->applied_w = window->frame_w;
++    window->applied_h = window->frame_h;
++}
++
+ surface_context::surface_context(wl_surface *surface, wp_viewport *viewport) : surface(surface), viewport(viewport) {}
+ surface_context::~surface_context() {
+     if (viewport)
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index f70df6e..fee3d8f 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -371,6 +371,15 @@ struct window {
+     std::string appID;
+     std::string taskID;
+ 
++    /* Freeform task card (multi-window, kTaskFrames): the task's rectangle in
++     * the Android display, in display pixels, as its layers drew it this
++     * frame; frame_w == 0 means none yet. The card's root surface is that
++     * size and its layers sit at their display position minus frame_x/y.
++     * applied_* is what the root surface was last given. Compose thread,
++     * under windowsMutex. */
++    int32_t frame_x = 0, frame_y = 0, frame_w = 0, frame_h = 0;
++    int32_t applied_x = 0, applied_y = 0, applied_w = 0, applied_h = 0;
++
+     std::atomic<bool> configured;
+ 
+     /* First task-stream buffer posted before the initial xdg configure was
+@@ -467,6 +476,12 @@ void request_task_conn(struct display *display, uint32_t taskId);
+  * Safe to call from the connection's own dispatch thread. */
+ bool detach_task_conn(struct display *display, uint32_t taskId);
+ void drop_all_task_conns(struct display *display);
++/* Freeform task cards: each app is a host window of its task's size (see
++ * window::frame_*), and no card resizes the Android display. */
++constexpr bool kTaskFrames = true;
++/* Gives a task card's root surface its task's size; compose thread, under
++ * windowsMutex, before the window's commit. */
++void apply_task_frame(struct display *display, struct window *window);
+ 
+ /* Asks SurfaceFlinger for a composition. The only safe way to invalidate off
+  * the vsync thread; see the comment on the implementation. */

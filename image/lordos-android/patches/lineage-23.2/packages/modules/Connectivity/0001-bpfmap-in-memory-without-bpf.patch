@@ -1,0 +1,319 @@
+diff --git a/bpf/headers/include/bpf/BpfMap.h b/bpf/headers/include/bpf/BpfMap.h
+index 8ef564d..6e7acc1 100644
+--- a/bpf/headers/include/bpf/BpfMap.h
++++ b/bpf/headers/include/bpf/BpfMap.h
+@@ -16,6 +16,9 @@
+ 
+ #pragma once
+ 
++#include <linux/magic.h>
++#include <sys/vfs.h>
++
+ #include <linux/bpf.h>
+ 
+ #include <android/log.h>
+@@ -95,6 +98,16 @@ static_assert(sizeof(std::string) == 24);
+ // Though the map class object and the underlying kernel map are thread safe, it
+ // is not safe to iterate over a map while another thread or process is deleting
+ // from it. In this case the iteration can return duplicate entries.
++// lordos-android: true when /sys/fs/bpf is not a bpffs (never so on a device): bpf(2) is refused and no
++// map can exist, as in lord-droid's unprivileged user namespace.
++static inline bool noBpfFs() {
++    static const bool v = [] {
++        struct statfs st;
++        return statfs("/sys/fs/bpf", &st) != 0 || st.f_type != BPF_FS_MAGIC;
++    }();
++    return v;
++}
++
+ template <class Key, class Value>
+ class BpfMapRO {
+   public:
+@@ -106,6 +119,9 @@ class BpfMapRO {
+ 
+   protected:
+     void abortOnMismatch(bool writable) const {
++        // lordos-android: with no bpffs (lord-droid's user namespace) no map exists; leave the map invalid so
++        // that its operations fail with EBADF, instead of aborting the process (system_server, netd)
++        if (!mMapFd.ok() && noBpfFs()) return;
+         if (!mMapFd.ok()) Abort(errno, "mMapFd %d is not valid", mMapFd.get());
+         if (isAtLeastKernelVersion(4, 14)) {
+             int flags = bpfGetFdMapFlags(mMapFd);
+diff --git a/service-t/native/libs/libnetworkstats/BpfNetworkStats.cpp b/service-t/native/libs/libnetworkstats/BpfNetworkStats.cpp
+index ae8dbbe..c45131e 100644
+--- a/service-t/native/libs/libnetworkstats/BpfNetworkStats.cpp
++++ b/service-t/native/libs/libnetworkstats/BpfNetworkStats.cpp
+@@ -252,6 +252,7 @@ int parseBpfNetworkStatsDetailInternal(std::vector<stats_line>& lines,
+ }
+ 
+ int parseBpfNetworkStatsDetail(std::vector<stats_line>* lines) {
++    if (noBpfFs()) return 0;   // lordos-android: no BPF, no per-uid stats (empty, not an error)
+     static BpfMapRO<uint32_t, uint32_t> configurationMap(CONFIGURATION_MAP_PATH);
+     static BpfMap<StatsKey, StatsValue> statsMapA(STATS_MAP_A_PATH);
+     static BpfMap<StatsKey, StatsValue> statsMapB(STATS_MAP_B_PATH);
+@@ -316,6 +317,7 @@ int parseBpfNetworkStatsDevInternal(std::vector<stats_line>& lines,
+ }
+ 
+ int parseBpfNetworkStatsDev(std::vector<stats_line>* lines) {
++    if (noBpfFs()) return 0;   // lordos-android: no BPF, no per-interface stats from BPF
+     return parseBpfNetworkStatsDevInternal(*lines, getIfaceStatsMap(), ifindex2name);
+ }
+ 
+diff --git a/staticlibs/device/com/android/net/module/util/BpfBitmap.java b/staticlibs/device/com/android/net/module/util/BpfBitmap.java
+index 8f45c65..24d6e3c 100644
+--- a/staticlibs/device/com/android/net/module/util/BpfBitmap.java
++++ b/staticlibs/device/com/android/net/module/util/BpfBitmap.java
+@@ -64,6 +64,10 @@ public class BpfBitmap {
+      */
+     public boolean get(int index) throws ErrnoException  {
+         if (index < 0) return false;
++        if (mBpfMap.isLocal()) {   // lordos-android: no BPF (BpfMap.noBpf)
++            final Struct.S64 v = mBpfMap.getValue(new Struct.S32(index >> 6));
++            return v != null && (v.val & (1L << (index & 63))) != 0;
++        }
+ 
+         final int ret = nativeGet(mMapFd, index);
+         if (ret < 0) {
+@@ -80,6 +84,14 @@ public class BpfBitmap {
+      */
+     public void set(int index, boolean set) throws ErrnoException {
+         if (index < 0) throw new IllegalArgumentException("Index out of bounds.");
++        if (mBpfMap.isLocal()) {   // lordos-android: no BPF (BpfMap.noBpf)
++            final Struct.S32 key = new Struct.S32(index >> 6);
++            final Struct.S64 v = mBpfMap.getValue(key);
++            long bits = v == null ? 0 : v.val;
++            bits = set ? bits | (1L << (index & 63)) : bits & ~(1L << (index & 63));
++            mBpfMap.updateEntry(key, new Struct.S64(bits));
++            return;
++        }
+ 
+         final int ret = nativeSet(mMapFd, index, set);
+         if (ret < 0) {
+diff --git a/staticlibs/device/com/android/net/module/util/BpfMap.java b/staticlibs/device/com/android/net/module/util/BpfMap.java
+index 5488706..3be5cc4 100644
+--- a/staticlibs/device/com/android/net/module/util/BpfMap.java
++++ b/staticlibs/device/com/android/net/module/util/BpfMap.java
+@@ -30,6 +30,13 @@ import androidx.annotation.RequiresApi;
+ 
+ import dalvik.annotation.optimization.FastNative;
+ 
++import java.io.BufferedReader;
++import java.io.FileReader;
++import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.util.Arrays;
++import java.util.Iterator;
++import java.util.LinkedHashMap;
+ import java.util.NoSuchElementException;
+ import java.util.Objects;
+ import java.util.concurrent.ConcurrentHashMap;
+@@ -65,6 +72,8 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+     private static final int BPF_EXIST = 2;
+ 
+     private final ParcelFileDescriptor mMapFd;
++    // lordos-android: set when the system has no BPF at all (see noBpf()); the map then lives in this process
++    @Nullable private final LinkedHashMap<ByteBuffer, byte[]> mLocal;
+     private final Class<K> mKeyClass;
+     private final Class<V> mValueClass;
+     private final int mKeySize;
+@@ -72,7 +81,38 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+ 
+     // The following is (ab)used by BpfBitmap.java
+     /* package */ int getFd() {
+-        return mMapFd.getFd();
++        return mLocal != null ? -1 : mMapFd.getFd();
++    }
++
++    /* package */ boolean isLocal() {
++        return mLocal != null;
++    }
++
++    // lordos-android: in lord-droid's user namespace bpf(2) is refused and no bpffs can be mounted, so no BPF map
++    // exists; system_server's network stack threw on its first map (NetworkStatsService, BpfNetMaps) and Android
++    // never booted. When /sys/fs/bpf is not a bpffs (never so on a device), a map that cannot be opened is kept
++    // in this process's memory instead: reads see what this process wrote, and nothing reaches the kernel
++    // (no per-uid firewall, no traffic stats from BPF). On a device the native error is thrown as before.
++    private static volatile Boolean sNoBpf;
++
++    private static boolean noBpf() {
++        Boolean v = sNoBpf;
++        if (v != null) return v;
++        boolean bpffs = false;
++        try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/mounts"))) {
++            String line;
++            while ((line = r.readLine()) != null) {
++                final String[] f = line.split(" ");
++                if (f.length > 2 && "/sys/fs/bpf".equals(f[1]) && "bpf".equals(f[2])) {
++                    bpffs = true;
++                    break;
++                }
++            }
++        } catch (IOException e) {
++            bpffs = true;   // cannot tell: behave as on a device
++        }
++        sNoBpf = !bpffs;
++        return !bpffs;
+     }
+ 
+     private static ConcurrentHashMap<Pair<String, Integer>, ParcelFileDescriptor> sFdCache =
+@@ -124,7 +164,65 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+         mValueClass = value;
+         mKeySize = Struct.getSize(key);
+         mValueSize = Struct.getSize(value);
+-        mMapFd = cachedBpfFdGet(path, flag, mKeySize, mValueSize);
++        ParcelFileDescriptor fd = null;
++        try {
++            fd = cachedBpfFdGet(path, flag, mKeySize, mValueSize);
++        } catch (ErrnoException e) {
++            if (!noBpf()) throw e;
++        }
++        mMapFd = fd;
++        // one in-memory map per path and layout, shared like the kernel map would be
++        mLocal = fd == null ? sLocalMaps.computeIfAbsent(path + "/" + mKeySize + "/" + mValueSize,
++                p -> new LinkedHashMap<>()) : null;
++    }
++
++    private static final ConcurrentHashMap<String, LinkedHashMap<ByteBuffer, byte[]>> sLocalMaps =
++            new ConcurrentHashMap<>();
++
++    private static ByteBuffer k(byte[] key) {
++        return ByteBuffer.wrap(key);
++    }
++
++    // The native calls' semantics on the in-memory map (flags: BPF_ANY, BPF_NOEXIST, BPF_EXIST)
++    private void localWrite(byte[] key, byte[] value, int flags) throws ErrnoException {
++        synchronized (mLocal) {
++            final boolean has = mLocal.containsKey(k(key));
++            if (flags == BPF_NOEXIST && has) throw new ErrnoException("localWrite", EEXIST);
++            if (flags == BPF_EXIST && !has) throw new ErrnoException("localWrite", ENOENT);
++            mLocal.put(k(key.clone()), value.clone());
++        }
++    }
++
++    private void write(byte[] key, byte[] value, int flags) throws ErrnoException {
++        if (mLocal != null) {
++            localWrite(key, value, flags);
++        } else {
++            nativeWriteToMapEntry(mMapFd.getFd(), key, value, flags);
++        }
++    }
++
++    private boolean find(byte[] key, byte[] value) throws ErrnoException {
++        if (mLocal == null) return nativeFindMapEntry(mMapFd.getFd(), key, value);
++        synchronized (mLocal) {
++            final byte[] v = mLocal.get(k(key));
++            if (v == null) return false;
++            System.arraycopy(v, 0, value, 0, Math.min(v.length, value.length));
++            return true;
++        }
++    }
++
++    private boolean nextKey(@Nullable byte[] key, byte[] nextKey) throws ErrnoException {
++        if (mLocal == null) return nativeGetNextMapKey(mMapFd.getFd(), key, nextKey);
++        synchronized (mLocal) {
++            final Iterator<ByteBuffer> it = mLocal.keySet().iterator();
++            if (key != null && mLocal.containsKey(k(key))) {
++                while (it.hasNext() && !Arrays.equals(it.next().array(), key)) { }
++            }
++            if (!it.hasNext()) return false;
++            final byte[] n = it.next().array();
++            System.arraycopy(n, 0, nextKey, 0, Math.min(n.length, nextKey.length));
++            return true;
++        }
+     }
+ 
+     /**
+@@ -144,7 +242,7 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+      */
+     @Override
+     public void updateEntry(K key, V value) throws ErrnoException {
+-        nativeWriteToMapEntry(mMapFd.getFd(), key.writeToBytes(), value.writeToBytes(), BPF_ANY);
++        write(key.writeToBytes(), value.writeToBytes(), BPF_ANY);
+     }
+ 
+     /**
+@@ -155,8 +253,7 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+     public void insertEntry(K key, V value)
+             throws ErrnoException, IllegalStateException {
+         try {
+-            nativeWriteToMapEntry(mMapFd.getFd(), key.writeToBytes(), value.writeToBytes(),
+-                    BPF_NOEXIST);
++            write(key.writeToBytes(), value.writeToBytes(), BPF_NOEXIST);
+         } catch (ErrnoException e) {
+             if (e.errno == EEXIST) throw new IllegalStateException(key + " already exists");
+ 
+@@ -172,8 +269,7 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+     public void replaceEntry(K key, V value)
+             throws ErrnoException, NoSuchElementException {
+         try {
+-            nativeWriteToMapEntry(mMapFd.getFd(), key.writeToBytes(), value.writeToBytes(),
+-                    BPF_EXIST);
++            write(key.writeToBytes(), value.writeToBytes(), BPF_EXIST);
+         } catch (ErrnoException e) {
+             if (e.errno == ENOENT) throw new NoSuchElementException(key + " not found");
+ 
+@@ -191,15 +287,13 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+     public boolean insertOrReplaceEntry(K key, V value)
+             throws ErrnoException {
+         try {
+-            nativeWriteToMapEntry(mMapFd.getFd(), key.writeToBytes(), value.writeToBytes(),
+-                    BPF_NOEXIST);
++            write(key.writeToBytes(), value.writeToBytes(), BPF_NOEXIST);
+             return true;   /* insert succeeded */
+         } catch (ErrnoException e) {
+             if (e.errno != EEXIST) throw e;
+         }
+         try {
+-            nativeWriteToMapEntry(mMapFd.getFd(), key.writeToBytes(), value.writeToBytes(),
+-                    BPF_EXIST);
++            write(key.writeToBytes(), value.writeToBytes(), BPF_EXIST);
+             return false;   /* replace succeeded */
+         } catch (ErrnoException e) {
+             if (e.errno != ENOENT) throw e;
+@@ -216,15 +310,18 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+     /** Remove existing key from eBpf map. Return false if map was not modified. */
+     @Override
+     public boolean deleteEntry(K key) throws ErrnoException {
++        if (mLocal != null) {
++            synchronized (mLocal) {
++                return mLocal.remove(k(key.writeToBytes())) != null;
++            }
++        }
+         return nativeDeleteMapEntry(mMapFd.getFd(), key.writeToBytes());
+     }
+ 
+     private K getNextKeyInternal(@Nullable K key) throws ErrnoException {
+         byte[] rawKey = new byte[mKeySize];
+ 
+-        if (!nativeGetNextMapKey(mMapFd.getFd(),
+-                                 key == null ? null : key.writeToBytes(),
+-                                 rawKey)) return null;
++        if (!nextKey(key == null ? null : key.writeToBytes(), rawKey)) return null;
+ 
+         return Struct.parse(mKeyClass, rawKey);
+     }
+@@ -253,7 +350,7 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+         Objects.requireNonNull(key);
+ 
+         byte[] rawValue = new byte[mValueSize];
+-        return nativeFindMapEntry(mMapFd.getFd(), key.writeToBytes(), rawValue);
++        return find(key.writeToBytes(), rawValue);
+     }
+ 
+     /** Retrieve a value from the map. Return null if there is no such key. */
+@@ -262,13 +359,14 @@ public class BpfMap<K extends Struct, V extends Struct> implements IBpfMap<K, V>
+         Objects.requireNonNull(key);
+ 
+         byte[] rawValue = new byte[mValueSize];
+-        if (!nativeFindMapEntry(mMapFd.getFd(), key.writeToBytes(), rawValue)) return null;
++        if (!find(key.writeToBytes(), rawValue)) return null;
+ 
+         return Struct.parse(mValueClass, rawValue);
+     }
+ 
+     /** Synchronize Kernel RCU */
+     public static void synchronizeKernelRCU() throws ErrnoException {
++        if (noBpf()) return;   // lordos-android: no BPF, nothing to synchronize
+         final int err = nativeSynchronizeKernelRCU();
+         if (err != 0) {
+             final int errno = -err;

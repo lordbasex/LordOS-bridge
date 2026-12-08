@@ -1,0 +1,34 @@
+// LordOSIconExport: lists Android's launchable apps and writes, for each, its icon drawn LordOS's way (docs/ANDROID.md
+// §3.2: adaptive layers composed full-bleed without Android's mask, monochrome ignored; legacy bitmaps fitted) as a
+// 256x256 RGBA PNG, plus apps.list (label, package, activity), into /data/lordos/icons. lord-droid-wm reads that
+// folder on the host (`--list .../data/lordos/icons/apps.list`) and checks every file (dw_png_check_export).
+//
+// It replaces Waydroid's icon export for our image: Lineage's WayDroidService still writes /data/icons/<pkg>.png, but
+// drawn through Android's mask at the drawable's own size; we leave that folder alone and use our own.
+//
+// Runs as the system uid (platform key, sharedUserId) only because /data/lordos sits in /data (system:system 0771);
+// it requests no permission and opens no socket. Android's own Settings app loads every app's icon the same way.
+android_app {
+    name: "LordOSIconExport",
+    srcs: ["src/**/*.java"],
+    platform_apis: true,
+    certificate: "platform",
+    // a package joining the privileged android.uid.system shared user must itself be privileged
+    privileged: true,
+    optimize: {
+        enabled: false,
+    },
+}
+
+// Host unit tests for the pure parts (list text, label and name checks, layer geometry): atest LordOSIconExportTests
+java_test_host {
+    name: "LordOSIconExportTests",
+    srcs: [
+        "src/org/lordos/iconexport/AppsList.java",
+        "tests/src/**/*.java",
+    ],
+    static_libs: ["junit"],
+    test_options: {
+        unit_test: true,
+    },
+}

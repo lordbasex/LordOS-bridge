@@ -1,0 +1,16 @@
+diff --git a/libcutils/ashmem-dev.cpp b/libcutils/ashmem-dev.cpp
+index 03d3fc4..7ae0b52 100644
+--- a/libcutils/ashmem-dev.cpp
++++ b/libcutils/ashmem-dev.cpp
+@@ -202,6 +202,11 @@ static bool is_memfd_fd(int fd) {
+     std::string fd_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
+     std::string result;
+     if (!android::base::Readlink(fd_path, &result)) {
++        // lordos-android (port of Waydroid's "ashmem: Fallback to old method for checking memfd when EPERM"):
++        // in the container /proc/self/fd links can be unreadable; fall back to the global memfd check.
++        if (errno == EPERM) {
++            return has_memfd_support();
++        }
+         ALOGE("readlink(%s) failed: %m", fd_path.c_str());
+         return false;
+     }

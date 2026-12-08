@@ -1,0 +1,15 @@
+// lordos-android system configuration files.
+prebuilt_etc {
+    name: "lordos-no-printing.xml",
+    src: "lordos-no-printing.xml",
+    sub_dir: "permissions",
+    product_specific: true,
+}
+
+// TEST (userdebug) images only, through PRODUCT_PACKAGES_DEBUG.
+prebuilt_etc {
+    name: "lordos-test-logd.rc",
+    src: "lordos-test-logd.rc",
+    sub_dir: "init",
+    product_specific: true,
+}

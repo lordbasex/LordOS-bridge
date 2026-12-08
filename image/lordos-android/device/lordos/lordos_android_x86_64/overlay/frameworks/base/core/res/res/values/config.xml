@@ -7,6 +7,6 @@
     <bool name="config_bluetooth_address_validation">false</bool>
     <!-- Wallpaper is a fixed image (LordOS's own); no live wallpaper service. -->
     <string name="default_wallpaper_component" translatable="false">@null</string>
-    <!-- Accent seed for Material You (LordOS's default accent, #0A84FF). The first-boot agent also sets
-         theme_customization_overlay_packages so the colour does not follow the wallpaper. -->
+    <!-- LordOS's accent (#0A84FF) and the dark theme are set by LordOSHome on its first start
+         (theme_customization_overlay_packages), so the colour does not follow the wallpaper. -->
 </resources>

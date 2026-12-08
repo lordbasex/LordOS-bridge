@@ -1,0 +1,293 @@
+#!/bin/sh
+# boot-check.sh: boot a TEST lordos-android image under lord-droid on the shared test VM and check it.
+# Run as root (sudo) from the directory holding lordos-android-TEST-{system,vendor}.img, inside
+# `flock /tmp/lbr-droid.lock` (build-host.sh test-boot does both). Never on a person's computer.
+#
+#   boot-check.sh <uid> [--keep] [--warm]
+#     --warm  keep the previous test /data (second boot timing); default is a first boot on an empty /data
+#     --keep  leave our image running afterwards (default: put Waydroid's images and /data back as they were)
+#     --multiwin  start with --multiwin (each Android app is its own LordOS window, as the product runs)
+#     --route-fixup  start without --native-route (the supervisor adds its route), to tell a routing failure
+#             apart from the rest of the checks
+#
+# The VM is shared: Waydroid's images and the person's Android /data are moved aside and restored on exit,
+# whatever happens, and a line goes to ~/COORD-droid.txt of the VM's person. It refuses to run while
+# ~/COORD-droid-busy exists (another agent's run).
+set -eu
+U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
+KEEP=0 WARM=0 NATIVE=--native-route MW=
+for a; do case $a in --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; *) echo "unknown $a" >&2; exit 2 ;; esac; done
+HERE=$(pwd)
+LD=${LORD_DROID:-/usr/local/sbin/lord-droid-image}     # lord-droid built from the image branch (--native-route)
+A=/var/lib/lordos/android
+IMG=$A/images SAVE=$A/images.waydroid-saved
+D=$A/$U
+HOMEDIR=$(getent passwd "$U" | cut -d: -f6)
+COORD=$HOMEDIR/COORD-droid.txt
+PERSON=$(getent passwd "$U" | cut -d: -f1)
+# Everything in $HERE and $HOMEDIR belongs to the person: root only reads and writes there as that person
+# (runuser), so a symlink planted there cannot make root read or write another file. Results are written to a
+# root-owned temporary directory and handed over at the end the same way.
+as_person() { runuser -u "$PERSON" -- "$@"; }
+STAMP=$(date +%Y%m%d-%H%M%S)
+T0=$(date +%s.%N)   # set again just before Android starts
+RES=$(mktemp -d /var/tmp/lordos-image-test.XXXXXX)
+# Android's own screenshot of its display (screencap inside the container), into the results
+# (screencap waits for SurfaceFlinger, which may not be up yet during boot: bounded by a timeout)
+shot() { timeout -k 5 20 "$LD" shell "$U" 'screencap -p' > "$RES/$1.png" 2>/dev/null && [ -s "$RES/$1.png" ] && log "screenshot $1.png" || rm -f "$RES/$1.png"; }
+log() { echo "$(date '+%F %T') $*" | tee -a "$RES/summary.txt"; }
+# The LordOS session's own screenshot (what the person sees: Android apps as LordOS windows), over the headless
+# session's remote.sock with the root-owned copy of LordOS's e2e ui.py that build-host.sh test-boot installs
+UI=/usr/local/lib/lordos-android-test/lordos-ui.py LSOCK=/run/user/$U/lordos/remote.sock
+lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$LSOCK" wait:2 "grab:$RES/lordos-$1.png" >/dev/null 2>&1 \
+          && log "LordOS screenshot lordos-$1.png" || true; }
+coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
+sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
+[ ! -e "$HOMEDIR/COORD-droid-busy" ] || { echo "another agent holds $HOMEDIR/COORD-droid-busy; not touching Android" >&2; exit 3; }
+[ -x "$LD" ] || { echo "$LD missing (build-host.sh test-boot installs it)" >&2; exit 2; }
+
+# What was running is restarted the same way afterwards: the unit's own binary (another agent may run its own
+# lord-droid build) and flags, from the transient unit's ExecStart ("<lord-droid> run [flags] <uid>").
+WAS_RUNNING=0 PREV_BIN= PREV_FLAGS=
+if systemctl is-active -q "lordos-android-$U.service"; then
+    WAS_RUNNING=1
+    set -- $(systemctl show -p ExecStart --value "lordos-android-$U.service" | sed -n 's/.*argv\[\]=\([^;]*\) ;.*/\1/p')
+    case ${1:-} in /usr/local/sbin/lord-droid*) PREV_BIN=$1 ;; esac
+    if [ -n "$PREV_BIN" ] && [ "${2:-}" = run ]; then shift 2; while [ $# -gt 1 ]; do PREV_FLAGS="$PREV_FLAGS $1"; shift; done
+    else PREV_BIN=lord-droid PREV_FLAGS=" --multiwin"; fi
+fi
+# Android's own mounts under /data (e.g. /data/data on /data/user/0) can propagate back to the host's mount
+# namespace (lord-droid issue, reported); they make the test /data impossible to remove. Lazily unmount what is
+# left under a TEST data directory, deepest first, and only there (never under Waydroid's saved /data).
+unleak() {
+    findmnt -rn -o TARGET | awk -v p="$1/" 'index($0, p) == 1' | sort -r | while read -r t; do
+        umount -l "$t" && log "unmounted a leaked mount: $t"
+    done
+}
+rm_test_data() {
+    local d
+    for d in "$@"; do
+        [ -e "$d" ] || continue
+        unleak "$d"
+        rm -rf "$d" || { log "FAIL: cannot remove $d"; return 1; }
+    done
+}
+
+restore() {
+    [ $KEEP -eq 1 ] && { log "left our TEST image running (--keep)"; coord "left the lordos-android TEST image running (--keep); restore: rerun boot-check.sh without --keep"; return; }
+    "$LD" stop "$U" >/dev/null 2>&1 || true
+    if [ -f "$SAVE/system.img" ]; then
+        mv -f "$SAVE/system.img" "$SAVE/vendor.img" "$IMG/" && rmdir "$SAVE"
+    fi
+    if [ -d "$D/data.waydroid-saved" ]; then
+        rm_test_data "$D/data.lordos-image-test"
+        if [ -d "$D/data" ]; then unleak "$D/data"; mv -T "$D/data" "$D/data.lordos-image-test" || rm_test_data "$D/data"; fi
+        mv -T "$D/data.waydroid-saved" "$D/data"
+    fi
+    if [ $WAS_RUNNING -eq 1 ]; then "$PREV_BIN" start $PREV_FLAGS "$U" >/dev/null 2>&1 || true; fi
+    log "restored Waydroid's images and /data$( [ $WAS_RUNNING -eq 1 ] && echo "; Android restarted: $PREV_BIN start$PREV_FLAGS $U")"
+    coord "done: Waydroid images + /data restored$( [ $WAS_RUNNING -eq 1 ] && echo ", Android restarted as before: $PREV_BIN start$PREV_FLAGS $U")"
+}
+
+modprobe binder_linux devices=binder,hwbinder,vndbinder
+for m in ip6_tables ip6table_filter ip6table_mangle ip6table_raw dummy; do modprobe $m; done
+coord "stopping Android to boot the lordos-android TEST image (Waydroid images + /data moved aside, restored after)"
+"$LD" stop "$U" >/dev/null 2>&1 || true
+sleep 2
+# On every exit: Waydroid's images and /data back first, then the results go to the person.
+# Everything that tells why something died, every run, so one round shows every blocker at once: the full
+# logcat (all buffers), the container's kernel log, tombstones and ANR traces from the TEST /data, and
+# blockers.txt, a count of what crashed or exited and why.
+collect_diag() {
+    local t
+    # this boot only (the unit's journal also holds earlier runs)
+    journalctl -q -u "lordos-android-$U.service" --since "@${T0%.*}" -o short-monotonic > "$RES/lord-droid.log" 2>&1 \
+        || "$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
+    if live_logcat > "$RES/logcat-final.txt" 2>/dev/null && [ -s "$RES/logcat-final.txt" ]; then
+        mv -f "$RES/logcat-final.txt" "$RES/logcat.txt"
+    else rm -f "$RES/logcat-final.txt"; fi
+    dmesg -T 2>/dev/null | tail -n 3000 > "$RES/dmesg.txt" || true
+    for t in tombstones anr; do
+        [ -d "$D/data/$t" ] || continue
+        mkdir -p "$RES/$t"
+        find "$D/data/$t" -maxdepth 1 -type f -size -8M -newermt "@${T0%.*}" -exec cp {} "$RES/$t/" \; 2>/dev/null || true
+    done
+    {
+        L=$RES/logcat.txt; [ -s "$L" ] || L=$RES/logcat-live.txt
+        echo "# crashes (native tombstones, by executable)"
+        grep -h 'F DEBUG   : Cmdline:' "$L" 2>/dev/null | sed 's/.*Cmdline: //' | sort | uniq -c | sort -rn
+        echo "# abort messages"
+        grep -h 'F DEBUG   : Abort message:' "$L" 2>/dev/null | sed 's/.*Abort message: //' | sort | uniq -c | sort -rn | head -20
+        echo "# Java crashes (FATAL EXCEPTION, by process)"
+        grep -h -A2 'FATAL EXCEPTION' "$L" 2>/dev/null | grep -o 'Process: [^,]*' | sort | uniq -c | sort -rn
+        grep -h -A3 'FATAL EXCEPTION' "$L" 2>/dev/null | grep -E 'Exception|Error' | grep -v 'FATAL EXCEPTION' | sed 's/^.*: //' | sort | uniq -c | sort -rn | head -10
+        echo "# init: services that exited with an error or a signal"
+        sed 's/^.*\[android\] //' "$RES/lord-droid.log" | grep -oE "Service '[^']+' \(pid [0-9]+\) (exited with status [1-9][0-9]*|killed by signal [0-9]+)" \
+            | sed -E 's/ \(pid [0-9]+\)//' | sort | uniq -c | sort -rn | head -30
+        echo "# init: reboots, critical processes, fatal attributes"
+        grep -hoE "(Reboot start, reason: [^,]*|critical process '[^']+'[^\r]*|cannot set attribute for [^:]+|InitFatalReboot)" "$RES/lord-droid.log" | sort | uniq -c
+        echo "# SELinux denials"
+        grep -hc 'avc:  denied' "$L" "$RES/dmesg.txt" 2>/dev/null
+        echo "# ANRs"
+        grep -h 'ANR in ' "$L" 2>/dev/null | sed 's/.*ANR in //' | sort | uniq -c
+        echo "# watch list (look ahead)"
+        for w in netd vold keystore2 surfaceflinger gralloc allocator composer system_server zygote bpf apexd binder; do
+            printf '%s: %s error lines\n' "$w" "$(grep -ciE "($w).*(error|fail|fatal|abort)|(error|fail|fatal|abort).*($w)" "$L" 2>/dev/null)"
+        done
+    } > "$RES/blockers.txt" 2>&1
+}
+
+finish() {
+    set +e
+    collect_diag
+    restore
+    rm -f "$RES/F-Droid.apk"
+    echo "results in $HERE/results-$STAMP" | tee -a "$RES/summary.txt"
+    tar -C "$RES" -cf - . | as_person sh -c 'mkdir -p "$1" && tar -C "$1" -xf -' _ "$HERE/results-$STAMP"
+    rm -rf "$RES"
+}
+trap finish EXIT
+trap 'exit 1' INT TERM
+if [ ! -f "$SAVE/system.img" ]; then
+    mkdir -p "$SAVE" && mv "$IMG/system.img" "$IMG/vendor.img" "$SAVE/"
+fi
+for f in system vendor; do
+    as_person cat "$HERE/lordos-android-TEST-$f.img" > "$IMG/$f.img.new"
+    chmod 0644 "$IMG/$f.img.new" && mv -f "$IMG/$f.img.new" "$IMG/$f.img"
+done
+if [ -d "$D/data" ] && [ ! -d "$D/data.waydroid-saved" ]; then mv -T "$D/data" "$D/data.waydroid-saved"; fi
+if [ $WARM -eq 1 ] && [ -d "$D/data.lordos-image-test" ]; then unleak "$D/data.lordos-image-test"; mv -T "$D/data.lordos-image-test" "$D/data"; else rm_test_data "$D/data.lordos-image-test" "$D/data" || exit 1; fi
+log "images: $(sha256sum "$IMG/system.img" | cut -c1-16) system, $(sha256sum "$IMG/vendor.img" | cut -c1-16) vendor; $( [ $WARM -eq 1 ] && echo warm || echo first) boot"
+
+# logcat from inside logd's own namespaces. Until apexd's second stage, Android 16 init's mount namespace has an
+# empty /apex (apexd-bootstrap mounts into /bootstrap-apex, which only the bootstrap namespace sees as /apex), so
+# `lord-droid shell` (nsenter into init) cannot run anything that needs the runtime APEX's linker yet.
+live_logcat() {
+    local cg p
+    cg=$(sed -n 's/^cgroup=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
+    case $cg in /sys/fs/cgroup/*) ;; *) return 1 ;; esac
+    for p in $(find "$cg" -name cgroup.procs -exec cat {} + 2>/dev/null); do
+        if [ "$(cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ')" = "/system/bin/logd " ]; then
+            nsenter -t "$p" -a /system/bin/logcat -d -b all
+            return
+        fi
+    done
+    return 1
+}
+
+T0=$(date +%s.%N)
+"$LD" start $NATIVE $MW "$U"
+log "started: $LD start $NATIVE $MW $U"
+BOOT=""
+i=0
+while [ $i -lt 300 ]; do
+    if [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOT=$(echo "$(date +%s.%N) - $T0" | bc); break; fi
+    systemctl is-active -q "lordos-android-$U.service" || break
+    # logd lives only as long as this boot: keep its latest contents (all buffers, crash included), so a
+    # service that makes init reboot (critical process, apexd) still leaves its abort message
+    if [ $((i % 3)) -eq 0 ] && live_logcat > "$RES/logcat-live.new" 2>> "$RES/logcat-live.err" && [ -s "$RES/logcat-live.new" ]; then
+        mv -f "$RES/logcat-live.new" "$RES/logcat-live.txt"
+    fi
+    # what the container's init sees, from the host side (read-only): its mounts and /apex
+    # the boot animation, as Android draws it and as the LordOS session shows it
+    case $i in 3|6|12|20) shot "boot-$i" || true; lshot "boot-$i" ;; esac
+    if [ $i -eq 4 ] || [ $i -eq 10 ]; then
+        IP=$(sed -n 's/^pid=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)   # gone while Android restarts
+        if [ -n "$IP" ]; then
+            { echo "== t=${i}s pid $IP: $(cat "/proc/$IP/cmdline" 2>/dev/null | tr '\0' ' ')"
+              cat "/proc/$IP/mountinfo" 2>&1
+              ls -la "/proc/$IP/root/apex" "/proc/$IP/root/apex/com.android.runtime/bin" 2>&1
+              ls -la "/proc/$IP/root/system/bin/linker64" "/proc/$IP/root/system/bin/sh" 2>&1; } >> "$RES/container-view.txt" || true
+        fi
+    fi
+    sleep 1; i=$((i + 1))
+done
+rm -f "$RES/logcat-live.new"
+if [ -z "$BOOT" ]; then
+    log "FAIL boot: sys.boot_completed not set after ${i}s"
+    exit 1
+fi
+log "PASS boot: sys.boot_completed after ${BOOT} s"
+sh_ getprop ro.build.fingerprint | sed 's/^/  fingerprint: /' | tee -a "$RES/summary.txt"
+sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | tee -a "$RES/summary.txt"
+
+# HOME: our empty LordOSHome activity resumed
+sleep 5
+if sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; then
+    log "PASS home: org.lordos.home resumed"
+    shot home
+    lshot home
+else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+
+# Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
+sleep 10
+sh_ ip rule > "$RES/ip-rule.txt"; sh_ ip route show table all > "$RES/ip-route.txt"
+sh_ dumpsys connectivity > "$RES/connectivity.txt" || true
+# the supervisor's rule 9000 is the fixup itself: a failure only when Android was to route natively
+if [ -n "$NATIVE" ] && grep -q 'pref 9000\|^9000:' "$RES/ip-rule.txt"; then log "FAIL net: supervisor rule 9000 present"; fi
+grep -q 'table eth0' "$RES/ip-route.txt" && log "PASS net: netd filled table eth0" || log "FAIL net: no 'table eth0' route ($(wc -l < "$RES/ip-route.txt") routes)"
+if sh_ ping -c 3 -W 3 1.1.1.1 > "$RES/ping-ip.txt"; then log "PASS net: ping 1.1.1.1"; else log "FAIL net: ping 1.1.1.1 ($(tail -1 "$RES/ping-ip.txt"))"; fi
+if sh_ ping -c 2 -W 3 f-droid.org > "$RES/ping-dns.txt"; then log "PASS net: DNS + ping f-droid.org"; else log "FAIL net: f-droid.org ($(head -1 "$RES/ping-dns.txt"))"; fi
+"$LD" logs "$U" 2>/dev/null | grep -c 'default route for Android set' | sed 's/^/  supervisor route re-applies: /' | tee -a "$RES/summary.txt"
+
+# F-Droid (the APK, gpg-checked on the build host, travels with the images)
+if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > "$RES/F-Droid.apk"; then
+    "$LD" shell "$U" 'cat > /data/local/tmp/F-Droid.apk' < "$RES/F-Droid.apk"   # shell joins its args into sh -c
+    if sh_ pm install -r /data/local/tmp/F-Droid.apk | grep -q Success; then
+        sh_ logcat -c || true
+        # its launcher activity, started the way LordOS's launcher does (am start of the component), output kept
+        ACT=$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER org.fdroid.fdroid | tr -d '\r' | tail -1)
+        log "F-Droid launcher activity: ${ACT:-none}"
+        if [ -n "$MW" ]; then   # as LordOS opens an app: lord-droid app launch (sets waydroid.active_apps first)
+            "$LD" app "$U" launch org.fdroid.fdroid > "$RES/fdroid-start.txt" 2>&1 || true
+        else case $ACT in */*) sh_ am start -W -n "$ACT" > "$RES/fdroid-start.txt" 2>&1 || true ;;
+                     *) sh_ monkey -p org.fdroid.fdroid -c android.intent.category.LAUNCHER 1 > "$RES/fdroid-start.txt" 2>&1 || true ;; esac
+        fi
+        sed 's/^/  am: /' "$RES/fdroid-start.txt" | head -8 | tee -a "$RES/summary.txt" || true
+        sleep 45
+        shot fdroid
+        lshot fdroid
+        sh_ logcat -d > "$RES/logcat-fdroid.txt" || true
+        if [ -n "$(sh_ pidof org.fdroid.fdroid)" ]; then log "PASS F-Droid: running"; else log "FAIL F-Droid: not running"; fi
+        if [ -n "$MW" ]; then   # its own normal-size LordOS window: a freeform task with bounds smaller than the display
+            sh_ dumpsys activity activities > "$RES/activities.txt" || true
+            FT=$(grep -m1 -E '^ *\* Task\{.*org\.fdroid\.fdroid' "$RES/activities.txt" || true)
+            FB=$(grep -A3 -E '^ *\* Task\{.*org\.fdroid\.fdroid' "$RES/activities.txt" | grep -o 'mBounds=Rect([^)]*)' | head -1 || true)
+            case $FT in *mode=freeform*) log "PASS F-Droid window: freeform task, $FB" ;; *) log "FAIL F-Droid window: not freeform (${FT:-no task})" ;; esac
+            grep -c 'creating toplevel' "$RES/logcat-fdroid.txt" 2>/dev/null | sed 's/^/  hwcomposer toplevels: /' | tee -a "$RES/summary.txt" || true
+            if grep -q 'host resized .*display' "$RES/logcat-fdroid.txt" 2>/dev/null; then log "FAIL display: the host resized Android's display"; fi
+            # a second app, DocumentsUI: its launcher activity opens the real one in a new task (a trampoline);
+            # it must get its own window too, and no new freeform window may run past the display or span over 90 % of it
+            "$LD" app "$U" launch com.android.documentsui > "$RES/documentsui-start.txt" 2>&1 || true
+            sleep 10
+            lshot documentsui
+            sh_ dumpsys activity activities > "$RES/activities-2.txt" || true
+            if grep -qE '^ *\* Task\{.*com\.android\.documentsui.*mode=freeform' "$RES/activities-2.txt"; then
+                log "PASS second app: DocumentsUI in a freeform task"; else log "FAIL second app: DocumentsUI not in a freeform task"; fi
+            DS=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+            # every freeform task's bounds (task line, then its mBounds), checked against the display
+            awk -v ds="$DS" '
+                BEGIN { split(ds, d, " ") }
+                /^ *\* Task\{/ { ff = ($0 ~ /mode=freeform/ && $0 ~ /type=standard/); name = $0; sub(/.*A=[0-9]+:/, "", name); sub(/ .*/, "", name); next }
+                ff && /mBounds=Rect\(/ {
+                    b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - |, /, " ", b); split(b, r, " ")
+                    if (r[3] > r[1]) { n++; if (r[1] < 0 || r[2] < 0 || r[3] > d[1] || r[4] > d[2] || (r[3]-r[1]) * 10 > d[1] * 9 || (r[4]-r[2]) * 10 > d[2] * 9) bad = bad " " name "(" b ")" }
+                    ff = 0 }
+                END { if (d[1] == "") print "FAIL windows: no display size"; else if (bad != "") print "FAIL windows: past or over 90 % of the " d[1] "x" d[2] " display:" bad; else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" }
+            ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
+            sh_ logcat -d | grep -E 'opened at .* display: asking for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+        fi
+        grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
+        grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
+    else log "FAIL F-Droid: pm install"; fi
+fi
+
+# RAM idle: container cgroup after 60 s of quiet
+sleep 60
+"$LD" status "$U" > "$RES/status.txt" 2>&1 || true
+MEM=$(systemctl show -p MemoryCurrent --value "lordos-android-$U.service")
+log "RAM idle: $((MEM / 1048576)) MiB (service cgroup memory.current, 60 s after checks)"
+sh_ dumpsys meminfo | sed -n '/Total RAM/,/Lost RAM/p' > "$RES/meminfo.txt" || true
+"$LD" logs "$U" > "$RES/lord-droid.log" 2>&1 || true
+true   # logcat, logs and crash files: collect_diag (finish)
+log "checks done"

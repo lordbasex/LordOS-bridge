@@ -10,6 +10,9 @@
  *   H = fork: images loop-mounted read-only with the new mount API, idmapped through C's user namespace;
  *       private /dev tmpfs (owned by the host's initial namespace, so its nodes work) with only the nodes Android
  *       needs; /run tmpfs with the Wayland socket; /data; waydroid.prop. setns(C's mount ns) and move_mount.
+ *       The binds of host paths (/data, the files) are made private before they are attached: a clone of a host
+ *       mount is otherwise a peer of it, and what Android mounts under /data would appear on the host.
+ *   P checks C's mountinfo: no mount there may be shared or a slave (fail closed)
  *   pasta into C's network namespace (own cgroup lordos-net-android.scope: the firewall row lordos:android)
  *   go #2  -------------------------->   cgroup ns, proc/sys/cgroup2, setresuid(0) = host `base`, pivot_root,
  *                                        bounding set without module/rawio/boot/time/mac/syslog, seccomp,
@@ -183,10 +186,22 @@ static int attach(int m, const char *root, const char *rel) {
     close(m);
     return 0;
 }
+/* A clone of a host mount starts in the host mount's peer group (open_tree copies a shared mount as shared): once
+ * attached in the container, Android's own mounts under it (vold's /data/user/0 binds, init's `shared rec`) would
+ * propagate back into the host's namespace. Every bind of a host path is made private while it is still detached. */
+static int private_tree(int m, const char *what) {
+    struct mount_attr a = { .propagation = MS_PRIVATE };
+    if (m >= 0 && mount_setattr(m, "", AT_EMPTY_PATH, &a, sizeof a)) {
+        logf_("private %s: %s", what, strerror(errno));
+        close(m);
+        return -1;
+    }
+    return m;
+}
 static int bind_tree(const char *path) {
     int m = (int)open_tree(AT_FDCWD, path, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     if (m < 0) logf_("open_tree %s: %s", path, strerror(errno));
-    return m;
+    return private_tree(m, path);
 }
 
 /* ---- the render node (docs/ANDROID.md §9.3) ----
@@ -279,7 +294,7 @@ static int test_display_tree(const DroidCfg *c) {
     int m = (int)open_tree(fd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     if (m < 0) logf_("open_tree %s: %s", c->test_display, strerror(errno));
     close(fd);
-    return m;
+    return private_tree(m, c->test_display);
 }
 
 /* A copy of one of the image's init files, edited line by line, bound over the original. The image is data:
@@ -413,8 +428,11 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     /* ueventd asks for a 16 MiB netlink buffer; past net.core.rmem_max it needs SO_RCVBUFFORCE, which a user
      * namespace can't have, and then it exits (a critical service: Android reboots). A copy of the image's
      * ueventd.rc asking for 128 KiB is bound over it. */
+    /* Android 14+ images have no system/etc/init/bpfloader.rc (netbpfload lives in the Tethering APEX;
+     * lordos-android's loader copes with a refused bpf(2) by itself), so that edit only applies when the file is there. */
+    int has_bpfrc = faccessat(sys, "system/etc/init/bpfloader.rc", F_OK, AT_SYMLINK_NOFOLLOW) == 0;
     if (patch_rc(sys, "system/etc/ueventd.rc", c->run, "ueventd.rc", edit_ueventd) ||
-        patch_rc(sys, "system/etc/init/bpfloader.rc", c->run, "bpfloader.rc", edit_bpfloader))
+        (has_bpfrc && patch_rc(sys, "system/etc/init/bpfloader.rc", c->run, "bpfloader.rc", edit_bpfloader)))
         return -1;
     int data = bind_tree(c->data);
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
@@ -427,9 +445,12 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
 
     snprintf(p, sizeof p, "%s/ueventd.rc", c->run);
     int uev = bind_tree(p);
-    snprintf(p, sizeof p, "%s/bpfloader.rc", c->run);
-    int bpf = bind_tree(p);
-    if (uev < 0 || bpf < 0) return -1;
+    int bpf = -2;
+    if (has_bpfrc) {
+        snprintf(p, sizeof p, "%s/bpfloader.rc", c->run);
+        bpf = bind_tree(p);
+    }
+    if (uev < 0 || bpf == -1) return -1;
     int man = -2;
     if (c->location) {
         if (patch_rc(ven, "etc/vintf/manifest.xml", c->run, "manifest.xml", edit_manifest)) return -1;
@@ -440,11 +461,53 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     if (attach(sys, c->root, "") || attach(ven, c->root, "/vendor") || attach(dev, c->root, "/dev") ||
         attach(run, c->root, "/run") || attach(data, c->root, "/data") ||
         attach(prop, c->root, "/vendor/waydroid.prop") || attach(uev, c->root, "/system/etc/ueventd.rc") ||
-        attach(bpf, c->root, "/system/etc/init/bpfloader.rc") || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")) ||
+        (bpf >= 0 && attach(bpf, c->root, "/system/etc/init/bpfloader.rc")) || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")) ||
         (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")) ||
         (snd >= 0 && attach(snd, c->root, DROID_PULSE_DIR "/native")))
         return -1;
     return 0;
+}
+
+/* Fail closed: after H, before Android runs, no mount in C's namespace may be shared or a slave. Android's init
+ * makes its tree shared again (`mount rootfs rootfs / shared rec`), but with every mount private first those are new
+ * peer groups of the container's own. 0 when all are private. */
+static int mounts_private(pid_t pid) {
+    char p[64], *line = NULL;
+    size_t cap = 0;
+    snprintf(p, sizeof p, "/proc/%d/mountinfo", (int)pid);
+    FILE *f = fopen(p, "re");
+    int bad = 0, n = 0;
+    if (!f) { logf_("%s: %s", p, strerror(errno)); return -1; }
+    while (getline(&line, &cap, f) > 0) {
+        n++;
+        int r = droid_mountinfo_propagates(line);
+        if (r) {
+            char mp[512] = "?";
+            droid_mountinfo_point(line, mp, sizeof mp);
+            logf_("container mount %s is %s", mp, r > 0 ? "not private" : "unreadable");
+            bad++;
+        }
+    }
+    free(line);
+    fclose(f);
+    return bad || !n ? -1 : 0;
+}
+
+int droid_leftover_mounts(const DroidCfg *c, int report) {
+    char *line = NULL, mp[4096];
+    size_t cap = 0;
+    FILE *f = fopen("/proc/self/mountinfo", "re");
+    int n = 0;
+    if (!f) return -1;
+    while (getline(&line, &cap, f) > 0) {
+        if (droid_mountinfo_point(line, mp, sizeof mp)) continue;
+        if (!droid_path_beneath(mp, c->data) && !droid_path_beneath(mp, c->run)) continue;
+        if (report) logf_("mount left on the host: %s", mp);
+        n++;
+    }
+    free(line);
+    fclose(f);
+    return n;
 }
 
 /* ---- C: inside ---- */
@@ -471,7 +534,8 @@ static void child(const DroidCfg *c) {
     wait_go();
     if (unshare(CLONE_NEWCGROUP)) cfail(123, "cgroup namespace");
     if (setresgid(0, 0, 0) || setgroups(0, NULL) || setresuid(0, 0, 0)) cfail(124, "become root of the namespace");
-    sethostname("lordos-android", 14);
+    /* Cosmetic: the container has its own UTS namespace, so a failure leaves only the inherited name in it. */
+    if (sethostname("lordos-android", 14)) { /* not fatal */ }
     snprintf(p, sizeof p, "%s/proc", c->root);
     if (mount("proc", p, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "hidepid=2,gid=3009")) cfail(125, "mount proc");
     snprintf(p, sizeof p, "%s/sys", c->root);
@@ -633,6 +697,11 @@ static pid_t start_pulse(const DroidCfg *c) {
     pid_t p = fork();
     if (p == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
+        /* the supervisor's SIGTERM handler only sets stop_req: the proxy must die on SIGTERM (the supervisor's own at
+         * the end, systemd's at stop), or the supervisor waits on it until systemd's SIGKILL and its cleanup (the
+         * nsfs binds in run/ns) never runs */
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
         int rd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);      /* nothing else of ours is kept */
         DIR *d = rd >= 0 ? fdopendir(rd) : NULL;
         struct dirent *e;
@@ -746,7 +815,8 @@ static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
     return p;
 }
 
-/* Android's launcher process (Trebuchet is com.android.launcher3) among the container's processes */
+/* Android's launcher process (Trebuchet is com.android.launcher3; lordos-android's HOME is org.lordos.home)
+ * among the container's processes */
 static int launcher_up(ino_t pidns) {
     DIR *d = opendir("/proc");
     struct dirent *e;
@@ -762,7 +832,7 @@ static int launcher_up(ino_t pidns) {
         if (fd < 0) continue;
         ssize_t r = read(fd, cmd, sizeof cmd - 1);
         close(fd);
-        if (r > 0 && !strcmp(cmd, "com.android.launcher3")) found = atoi(e->d_name);
+        if (r > 0 && (!strcmp(cmd, "com.android.launcher3") || !strcmp(cmd, "org.lordos.home"))) found = atoi(e->d_name);
     }
     if (d) closedir(d);
     return found;
@@ -800,6 +870,7 @@ int droid_run(DroidCfg *c) {
     if (chown(c->data, c->base + DROID_HOST_AID, c->base + DROID_HOST_AID) || chmod(c->data, 0771))
         FAIL("%s: %s", c->data, strerror(errno));
     if (c->render[0] && render_setup(c)) FAIL("no GPU for Android");
+    if (droid_leftover_mounts(c, 1) > 0) logf_("mounts from an earlier start are still on the host (a reboot clears them)");
     char props[2048];
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
     int pf = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
@@ -847,6 +918,7 @@ int droid_run(DroidCfg *c) {
     int st = 0;
     waitpid(H, &st, 0);
     if (!WIFEXITED(st) || WEXITSTATUS(st)) FAIL("mounts failed");
+    if (mounts_private(C)) FAIL("the container's mounts are not all private; not starting Android");
     close(userns); close(mntns);
     userns = mntns = -1;
 
@@ -859,6 +931,7 @@ int droid_run(DroidCfg *c) {
     kmsg = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (kmsg < 0) logf_("kmsg fifo: %s", strerror(errno));
     if (c->net) pasta = start_pasta(c, C);
+    if (c->net && c->native_route) logf_("network: native routing, no supervisor route fixup (--native-route)");
     if (write(go[1], "g", 1) != 1) FAIL("go");
     double t_setup = now_s() - t0;
     logf_("container pid %d (host), base uid %u, setup %.2f s", (int)C, (unsigned)c->base, t_setup);
@@ -910,12 +983,12 @@ int droid_run(DroidCfg *c) {
             int lp = launcher_up(pidns);
             if (lp) {
                 launcher = t - t0;
-                logf_("launcher (com.android.launcher3, host pid %d) up %.2f s after start; container memory %ld MiB",
+                logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
                       lp, launcher, cgroup_read("android", "memory.current") / 1048576);
                 write_state(c, C, t0, launcher);
             }
         }
-        if (c->net && t >= next_net) {                /* Android re-provisions eth0: keep the route */
+        if (c->net && !c->native_route && t >= next_net) {                /* Android re-provisions eth0: keep the route */
             next_net = t + 10;
             int ok = net_fixup(C);
             if (ok != net_ok) logf_(ok ? "network: default route for Android set (table 999)" : "network: eth0 not ready");
@@ -940,6 +1013,7 @@ int droid_run(DroidCfg *c) {
     unlink(p);
     if (close_wr >= 0) close(close_wr);
     for (int i = 0; i < DROID_INPUT_FIFOS; i++) if (input_hold[i] >= 0) close(input_hold[i]);
+    if (droid_leftover_mounts(c, 1)) { logf_("Android stopped but left mounts on the host"); return 1; }
     return 0;
 fail:
     if (C > 0) { kill(C, SIGKILL); waitpid(C, NULL, 0); }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LordOSHome's privileged permissions (Android refuses to boot with a privileged app whose
+     signature|privileged permissions are not allowlisted): it marks the device set up and sets LordOS's
+     accent and dark theme on its first start. -->
+<permissions>
+    <privapp-permissions package="org.lordos.home">
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+        <permission name="android.permission.MODIFY_DAY_NIGHT_MODE"/>
+    </privapp-permissions>
+</permissions>

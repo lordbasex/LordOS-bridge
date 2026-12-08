@@ -1,6 +1,23 @@
 # The board is Waydroid's x86_64 container board; lordos-android only changes the product.
 include device/waydroid/waydroid/waydroid_x86_64/BoardConfig.mk
 
+# lord-droid loop-mounts system.img and vendor.img as ext4 only, and sign.sh accepts only ext4 (no erofs check yet).
+# Waydroid's 23.2 board builds an erofs system image; ours stays ext4.
+BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
+# Waydroid's board reports a Google device's fingerprint for GApps; lordos-android has no GApps and reports its own.
+BUILD_FINGERPRINT :=
+# No ARM translator in the image (lordos_android_x86_64.mk), so no arm64 native-bridge variants of the libraries.
+TARGET_NATIVE_BRIDGE_ABI :=
+TARGET_NATIVE_BRIDGE_ARCH :=
+TARGET_NATIVE_BRIDGE_ARCH_VARIANT :=
+TARGET_NATIVE_BRIDGE_CPU_VARIANT :=
+# Mesa's Vulkan driver for NVIDIA (nouveau/NVK) is written in Rust and needs rustc with Android targets, bindgen and
+# cbindgen on the build host; Waydroid's x86_64 board adds it. Left out of the TEST image (no Rust toolchain on the
+# shared host); the GL drivers, Intel/AMD Vulkan, lavapipe (swrast) and virtio stay.
+BOARD_MESA3D_VULKAN_DRIVERS := $(filter-out nouveau,$(BOARD_MESA3D_VULKAN_DRIVERS))
+# Flattened APEX payloads (flatten-apex.py, docs/ANDROID-IMAGE.md §3.5): their executables need 0755.
+TARGET_FS_CONFIG_GEN += device/lordos/lordos_android_x86_64/config.fs
+
 # Signing fails closed. A user build must declare how it is signed; it never falls back silently to the
 # AOSP/LineageOS test keys:
 #   LORDOS_ANDROID_SIGNING=target-files  the normal path: build.sh makes target-files, and sign.sh (the
@@ -19,4 +36,10 @@ ifeq ($(TARGET_BUILD_VARIANT),user)
   else
     $(error lordos-android: user build without LORDOS_ANDROID_SIGNING=target-files|inline; refusing to sign with test keys)
   endif
+endif
+
+# LineageOS builds product/media/bootanimation.zip itself; point its module at our crown animation so the
+# LineageOS animation can never win over our PRODUCT_COPY_FILES entry.
+ifneq ($(wildcard device/lordos/lordos_android_x86_64/media/bootanimation.zip),)
+TARGET_BOOTANIMATION := device/lordos/lordos_android_x86_64/media/bootanimation.zip
 endif

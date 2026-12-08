@@ -43,6 +43,63 @@ offers all of them. What LordOS adds (hook X9): a dedicated `wp_security_context
 lord-server treats the composer as a sandboxed client; windows grouped per `waydroid.<package>` in the Dock with the
 app's icon (exported by the agent, re-encoded, size-limited); the theme's frame; audio as one app "Android".
 
+### 3.1 Target experience (mockups approved by the maintainer, 2026-12-07)
+
+Every surface the person sees is LordOS's; Android is never shown as a desktop or an emulator. The four mockups in
+`docs/mockups/` (original LordOS art) are the target:
+
+| Mockup | What it shows |
+|---|---|
+| [android-ux-1.png](mockups/android-ux-1.png) | The first Android app opened after power-on: a LordOS window with the crown and "Preparando las apps de Android…" (a progress bar, "Solo la primera vez después de encender · unos segundos") while the container boots, instead of any Android boot screen |
+| [android-ux-2.png](mockups/android-ux-2.png) | Each Android app is its own LordOS window, with the theme's frame and the app's name as the title |
+| [android-ux-3.png](mockups/android-ux-3.png) | The launcher has its own "Apps de Android" section; Android app icons carry a green "A" badge in the launcher and the Dock |
+| [android-ux-4.png](mockups/android-ux-4.png) | The LordOS Store's "Apps de Android" section (§4): free, verified apps installed with one click, the line "Fuentes: F-Droid e IzzyOnDroid, verificadas con su firma. Android es una marca de Google LLC." |
+
+Image side (docs/ANDROID-IMAGE.md §4, §7): LordOS's crown boot animation, Royal Flow wallpaper, accent #0A84FF and the
+dark theme for Android's own dialogs, no setup wizard, no launcher and no store client in the image. LordOS side (still
+to build): the loading window, the badge and the launcher section, window titles and icons from the app's label and
+icon (never "Waydroid"; icons as in §3.2), and the Store section. Third-party apps keep their own names and logos (F-Droid's included);
+they are never re-skinned as LordOS's.
+
+### 3.2 Android app icons (maintainer's rule, 2026-12-07)
+
+Each Android app shows its own icon, reshaped to LordOS's native icon format, with a small green "A" badge, in the
+launcher, Search, the Dock and the window's title bar (multi-window: the same composed icon for the window as for its
+Dock entry).
+
+- **Source**: the app's own icon. For an adaptive icon, compose the background and foreground layers full-bleed
+  (ignore the monochrome layer); for a legacy icon, use its bitmap.
+- **Shape**: LordOS's native app icon format, the same as LordOS's own apps: the squircle (corner radius 0.225 of the
+  size, as `LetterIcon` in LordOS `sdk/apps.js` and the bundled app icons), the same size grid, inner padding/safe
+  zone and shadow. An adaptive icon's full-bleed layers fill the squircle (Android's own mask is not used); a legacy
+  bitmap sits inside the safe zone on a plate. The badge is drawn like LordOS's other corner marks
+  (`withTerminalMark`, `webProfileIcon`): bottom end corner, about 0.42 of the size, mirrored in right-to-left.
+- **Approved mockup**: [android-ux-5-icons.png](mockups/android-ux-5-icons.png): the app's own icon in LordOS's
+  squircle (0.225) with the native top gloss and shadow, the green "A" badge at 0.42, mixed with native icons in the
+  launcher and the Dock.
+- **Untrusted data**: APKs and their resources are untrusted. Icons are never parsed or rendered in `lord-server`.
+  The preferred path needs no new host parser: Android's own PackageManager, inside the container (already the
+  untrusted, sandboxed side), resolves the icon and an image-side agent draws the composed layers to a PNG of a fixed
+  size; the host then accepts only that PNG through the existing checked path (`lord-droid-wm`: size and dimension
+  limits, re-encoded by a sandboxed decoder that receives fds only, lord-media style) before LordOS applies its mask
+  and badge. The image-side agent replaces Waydroid's icon export. On 23.2 the image runs Lineage's
+  `org.lineageos.platform.internal.WayDroidService` (it publishes `waydroidplatform` and writes `/data/icons/<pkg>.png`),
+  but it draws the icon through Android's mask at the drawable's own size; Waydroid's `id.waydro.server.WayDroidService`
+  is listed but its class is not in `services.jar` (round 8 logcat: ClassNotFoundException at boot).
+- **Implementation** (branch `image/icon-export`): `LordOSIconExport` in the image writes, per launchable app,
+  `/data/lordos/icons/<pkg>.png` (256x256 RGBA, adaptive layers full-bleed with the 72dp viewport filling the square,
+  legacy bitmaps fitted and centred) and then `apps.list` (the `waydroid app list` text after the line
+  `# lordos-icon-export 1`, with `activity:`, `iconShape:`, `versionCode:` and `iconCrc:` per app). Package changes and
+  locale changes rewrite them (debounced 1 s; unchanged files are left alone). The person's session cannot open
+  `/var/lib/lordos/android/<uid>` (0700): on test VMs `waydroid-shim` copies the list and icons with `sudo cat`; in the
+  product the hand-over (lord-droidd or lord-server) is not decided yet. `lord-droid-wm sync|watch --list FILE` reads
+  a copy; icons from that list must pass `dw_png_check_export` (exact size, 8-bit
+  RGBA, not interlaced) on top of `dw_png_check`. **Still open:** the re-encode in a sandbox (item N4 in
+  docs/proto/wm-lordos-needs.md): `lord-media` is driven only by lord-server, so it lands with lord-server writing the
+  entries; the bridge has no approved way to call it.
+  **Needs the maintainer's approval** if the icon must instead come from the APK on the host (a new parsing capability:
+  resources.arsc, binary XML and adaptive-icon drawables in a sandboxed helper such as lordos-bridge-store's).
+
 ## 4. Stores
 
 Settings → Android → Stores:
@@ -231,6 +288,18 @@ How it is built (docs/ANDROID.md §7, as implemented):
 - `system.img` and `vendor.img`: loop devices (`LOOP_CONFIGURE`, read-only, autoclear) mounted with the new mount API
   (`fsopen`/`fsmount`), read-only, `nodev`, **idmapped** through the container's user namespace (`mount_setattr`), so
   the images stay byte-for-byte Waydroid's and their root-owned files are root inside, an unprivileged uid outside.
+- **Mount propagation: private both ways.** The container's mount namespace is made private (`MS_REC|MS_PRIVATE`)
+  before anything is mounted, and every bind of a host path (`/data`, `waydroid.prop`, the patched init files, the
+  Wayland and sound sockets) is made private with `mount_setattr` while still detached: `open_tree(OPEN_TREE_CLONE)`
+  of a shared host mount is a peer of it, so without this Android's own mounts under `/data` (vold binds
+  `/data/data` on `/data/user/0` every boot, and init re-shares its tree with `mount rootfs rootfs / shared rec`)
+  appeared in the host's namespace (measured on the test VM: 21 stacked binds on
+  `/var/lib/lordos/android/<uid>/data/user/0`, `shared:1`, the host `/` peer group). Before Android starts the
+  supervisor reads the container's mountinfo and refuses to go on if any mount is shared or a slave; Android's later
+  `shared` mounts are then peer groups of the container's own. Private, not slave: nothing the host mounts later is
+  meant to reach Android (a future `~/Android` → `/sdcard/LordOS` bind decides its own propagation, private by
+  default). `lord-droid stop` and the supervisor's exit check that nothing is left mounted under
+  `/var/lib/lordos/android/<uid>` or `/run/lordos-android/<uid>` (`tests/droid_mountprop_vm.sh` on the test VM).
 - `/dev` is a private tmpfs mounted from the host's namespace (so its nodes work) with only null, zero, full, random,
   urandom, tty, fuse, ptmx→pts and **new inodes** for binder, hwbinder and vndbinder (the host's own nodes stay root
   0600; no permission change on any host node). `/dev/kmsg` is a FIFO the supervisor reads into the journal.

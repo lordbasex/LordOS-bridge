@@ -231,6 +231,21 @@ const char *dw_png_check(const unsigned char *b, size_t n, uint32_t *w, uint32_t
     return 0;
 }
 
+const char *dw_png_check_export(const unsigned char *b, size_t n) {
+    uint32_t w, h;
+    const char *why = dw_png_check(b, n, &w, &h);
+    if (why) return why;
+    if (w != DW_EXPORT_DIM || h != DW_EXPORT_DIM) return "not the exporter's size";
+    if (b[24] != 8 || b[25] != 6) return "not 8-bit RGBA";
+    if (b[28]) return "interlaced";
+    return 0;
+}
+
+int dw_applist_is_export(const char *text, size_t len) {
+    size_t m = sizeof DW_EXPORT_MAGIC - 1;
+    return text && len >= m && !memcmp(text, DW_EXPORT_MAGIC, m);
+}
+
 int dw_pkg_hidden(const char *pkg) {
     static const char *const sys[] = {
         "com.android.calculator2", "com.android.camera2", "com.android.contacts", "com.android.deskclock",

@@ -38,6 +38,7 @@ typedef struct {
     char test_display[200];     /* test only: bind this Wayland socket (owned by the person) instead of lord-server's */
     int multiwin;               /* persist.waydroid.multi_windows */
     int net;                    /* pasta networking */
+    int native_route;           /* the image routes by itself (lordos-android): no supervisor route fixup */
     int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
     int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
     int mic;                    /* the microphone allowed at start (lord-droid mic-on/mic-off change it later) */
@@ -78,6 +79,16 @@ int droid_gralloc_ok(const char *g);               /* the gralloc HALs Waydroid'
 #define DROID_PASTA_ARGS  40
 int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char *userns, const char *netns);
 
+/* Mount propagation (docs/ANDROID.md §9.2). Every mount in the container's namespace is private before Android starts:
+ * nothing Android mounts may reach the host, nothing the host mounts later reaches Android. /proc/<pid>/mountinfo
+ * lines (proc(5)):
+ *   droid_mountinfo_propagates: 1 if the line's optional fields carry shared:N or master:N, 0 if private, -1 malformed
+ *   droid_mountinfo_point: the mount point, octal escapes (\040 ...) decoded; 0 or -1
+ *   droid_path_beneath: 1 if path is dir itself or inside it (component-wise, no "..") */
+int droid_mountinfo_propagates(const char *line);
+int droid_mountinfo_point(const char *line, char *out, size_t n);
+int droid_path_beneath(const char *path, const char *dir);
+
 /* seccomp.c */
 int droid_seccomp_install(void);
 
@@ -101,5 +112,8 @@ int droid_camera(const DroidCfg *c, pid_t pid, int on);
 
 /* container.c */
 int droid_run(DroidCfg *c);         /* the supervisor: builds the container, waits, cleans up */
+/* Host mounts left under the person's Android data or run directory (none once Android has stopped: the nsfs binds
+ * for pasta are removed by then). Each one is logged when report is set. Returns the count, or -1. */
+int droid_leftover_mounts(const DroidCfg *c, int report);
 
 #endif

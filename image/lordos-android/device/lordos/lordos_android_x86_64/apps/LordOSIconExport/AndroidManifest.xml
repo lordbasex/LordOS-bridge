@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LordOSIconExport (docs/ANDROID.md §3.2). Persistent, so ActivityManager starts it after the person's user is
+     unlocked and restarts it if it dies; no activity, no exported component, no permission requested. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lordos.iconexport"
+    android:sharedUserId="android.uid.system">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+    <application android:name=".ExportApp"
+        android:label="LordOS icon export"
+        android:persistent="true"
+        android:allowBackup="false"
+        android:hasCode="true" />
+</manifest>

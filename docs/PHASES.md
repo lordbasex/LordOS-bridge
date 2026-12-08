@@ -242,3 +242,12 @@ runtimes), arguments checked in C, no shell.
 - **W3 · Proton**: umu-run + GE-Proton outside Steam; Steam's own Proton games need nothing from LordBridge.
 - **W4 · ARM64**: FEX / Box64 on the Raspberry Pi 5.
 - **W5 · macOS**: research only; Darling runs command-line Mach-O, not GUI apps.
+
+## Android lifecycle (approved by the maintainer 2026-12-07, stage 1)
+
+- **On demand:** Android starts only when the person opens an Android app (Dock, launcher, search) or installs one from the Store; with no Android app used, the subsystem never starts.
+- **First start feedback:** the app's Dock icon bounces and a "Starting Android…" notice shows until the first window appears.
+- **Idle:** when the last Android window closes, the container is frozen (cgroup freezer: memory kept, no CPU) so reopening is instant; after N minutes idle (default 10, configurable) it is stopped and its memory freed.
+- **Background exception:** per app "Keep Android running in the background" (for notifications); then Android stays running at low priority.
+- **Visibility:** a menu-bar item while Android runs (with "Stop Android"), and an "Android" row in Monitor with its usage.
+- **Stops** on logout; under memory pressure LordOS's memory protection limits Android before the desktop.

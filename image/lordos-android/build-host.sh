@@ -1,0 +1,640 @@
+#!/bin/bash
+# build-host.sh: build a TEST lordos-android image on a shared machine (a person's desktop), with hard resource
+# limits, per-step logs and a build record. It drives build.sh's steps for the source side and adds the steps a
+# test build needs. Every step is idempotent and can be re-run after an interruption.
+#
+#   build-host.sh deps         check the host tools; prints the apt command for what is missing (never runs sudo)
+#   build-host.sh swap PATH... replace files of a TEST image copy with freshly built ones (hot swap, see swap_)
+#   build-host.sh repo-tool    fetch Google's `repo` launcher, verify its signature and pinned sha256
+#   build-host.sh bootstrap    repo init + Waydroid fragments (sha256 from manifests/waydroid.lock) + sync,
+#                              then write manifests/$BASE.pinned.xml (read it and commit it before `sync`)
+#   build-host.sh sync         sync exactly the committed pinned manifest
+#   build-host.sh patch        apply Waydroid's patches and patches/$BASE/ (build.sh patch)
+#   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record
+#   build-host.sh make <targets>   m <targets> in the build scope (a quick check of one module)
+#   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
+#   build-host.sh vm-import    copy the reference test VM's disks (a Proxmox snapshot of VM_SRC_ID) into $VM_DIR
+#   build-host.sh vm-start     run that copy headless on this machine (KVM, no display, user network, ssh on
+#                              127.0.0.1:$VM_SSH_PORT only); a running build is narrowed so the VM fits
+#   build-host.sh vm-stop      shut the local test VM down (ACPI, then stop) and give the build its CPUs back
+#   build-host.sh vm-status    whether it runs, its limits, ssh reachability
+#   build-host.sh vm-pin-keys  pin the reference VM's ssh host keys for 127.0.0.1:$VM_SSH_PORT (vm-import does it)
+#   build-host.sh stop         thaw and stop a running step's scope (never kill build processes by name)
+#   build-host.sh status       steps done, durations, disk, running scopes, load
+#   build-host.sh clean        remove $TOP/out (CLEAN_ALL=1 also removes the source tree and the dist dir)
+#
+# Only VARIANT=userdebug (test-keys) is built here. Its outputs are named and labelled "TEST — not for release";
+# a release build is VARIANT=user through build.sh + sign.sh on the signing side (docs/ANDROID-IMAGE.md §5–6).
+# This script never creates, reads or stores signing keys.
+#
+# Environment (defaults in brackets):
+#   BUILD_ROOT [/srv/lordos-android-build]   BASE [lineage-23.2]   VARIANT [userdebug]
+#   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
+#   JOBS [16] SYNC_JOBS [8]                       parallel build / network jobs
+#   CPUSET [0-7,10-17]                            CPUs the heavy steps are pinned to (taskset)
+#   CPU_QUOTA [1600%] MEM_HIGH [92G] MEM_MAX [100G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
+#   GUARD_METRIC [psi-others] PSI_MAX [20] PSI_RESUME [10] MIN_AVAIL_GB [24]   guard: freeze the scope while the
+#                                                    CPU pressure (PSI cpu some avg60, %) of everything but the build
+#                                                    stays above PSI_MAX for 60 s or available RAM is under
+#                                                    MIN_AVAIL_GB; thaw below PSI_RESUME (psi-system: whole system)
+#   MAX_LOAD [16] RESUME_LOAD [12]                with GUARD_METRIC=loadavg: the same on the kernel's 1-min load
+#   TEST_VM [lbr-droid] TEST_UID [1000]           test-boot target (ssh host with passwordless sudo, lord-droid installed);
+#                                                    TEST_VM=local: the local test VM (vm-start), over 127.0.0.1
+#   VM_DIR [$BUILD_ROOT/vm] VM_CPUS [8] VM_MEM [16G] VM_CPUSET [6-9,16-19] VM_SSH_PORT [2222]   local test VM
+#   VM_SRC [PROXMOX_HOST] VM_SRC_ID [148]             where vm-import copies the reference VM from
+#   VM_SRC_SSH [lbr-droid]                        the reference VM itself: vm-import pins its ssh host keys (the
+#                                                    copy has the same) for 127.0.0.1:$VM_SSH_PORT
+#   While the local test VM runs, a build gets CPUSET_VM [0-5,10-15], CPU_QUOTA_VM [1200%], JOBS_VM [12],
+#   MEM_HIGH_VM [70G], MEM_MAX_VM [78G] instead (also applied live to a build that is already running).
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO_TOP=$(cd "$HERE/../.." && pwd)
+BASE=${BASE:-lineage-23.2}
+BUILD_ROOT=${BUILD_ROOT:-/srv/lordos-android-build}
+TOP=${TOP:-$BUILD_ROOT/src-$BASE}
+DIST=${DIST:-$BUILD_ROOT/dist}
+LOGS=${LOGS:-$BUILD_ROOT/logs}
+STATE=$BUILD_ROOT/state/$BASE
+LORDOS=${LORDOS:-$(cd "$REPO_TOP/../LordOS" 2>/dev/null && pwd || echo /srv/lordos-android/LordOS)}
+VARIANT=${VARIANT:-userdebug}
+PRODUCT=lordos_android_x86_64
+# Limits set explicitly in the environment are kept as they are, also while the local test VM runs
+USER_LIMITS="${JOBS:+JOBS }${CPUSET:+CPUSET }${CPU_QUOTA:+CPU_QUOTA }${MEM_HIGH:+MEM_HIGH }${MEM_MAX:+MEM_MAX }"
+# -j18 on the 16 pinned CPUs keeps them busy while some jobs wait on the disk (coordinator, 2026-12-07);
+# -j12 while the local test VM runs.
+JOBS=${JOBS:-18}
+SYNC_JOBS=${SYNC_JOBS:-8}
+CPU_QUOTA=${CPU_QUOTA:-1600%}
+MEM_HIGH=${MEM_HIGH:-92G}
+MEM_MAX=${MEM_MAX:-100G}
+IO_WEIGHT=${IO_WEIGHT:-20}
+# The build's threads are pinned to these CPUs (taskset). Pinning, not only CPUQuota, is what keeps the load
+# average honest: under a quota alone, Go (soong) and the JVM start a thread per host CPU, the throttled threads
+# stay runnable and the 1-min load reached 73 with 12 CPUs' worth of work. Default: cores 0-7 with both
+# hyperthreads (i9-10900: CPU n and n+10 share a core), leaving cores 8-9 (CPUs 8,9,18,19) to the person.
+# Budget (maintainer, 2026-12-07): the build may use up to 80 % of the machine, 20 % stays for the OS: 16 of 20
+# CPUs, CPUQuota 1600 %, -j16, MemoryHigh 92G / MemoryMax 100G of 125 GB, the guard's RAM stop at 24 GB.
+# (2026-12-06 it was 12 CPUs 0-5,10-15, 1200 %, -j12, 56G/64G.)
+CPUSET=${CPUSET:-0-7,10-17}
+MAX_LOAD=${MAX_LOAD:-16}
+RESUME_LOAD=${RESUME_LOAD:-12}
+MIN_AVAIL_GB=${MIN_AVAIL_GB:-24}
+TEST_VM=${TEST_VM:-lbr-droid}
+VM_DIR=${VM_DIR:-$BUILD_ROOT/vm}
+VM_CPUS=${VM_CPUS:-8}
+VM_MEM=${VM_MEM:-16G}
+VM_CPUSET=${VM_CPUSET:-6-9,16-19}
+VM_SSH_PORT=${VM_SSH_PORT:-2222}
+VM_SRC=${VM_SRC:-PROXMOX_HOST}
+VM_SRC_ID=${VM_SRC_ID:-148}
+VM_SRC_SSH=${VM_SRC_SSH:-lbr-droid}
+VM_UNIT=lordos-android-testvm
+VM_KEY=${VM_KEY:-$HOME/.ssh/id_ed25519}
+CPUSET_VM=${CPUSET_VM:-0-5,10-15} CPU_QUOTA_VM=${CPU_QUOTA_VM:-1200%} JOBS_VM=${JOBS_VM:-12}
+MEM_HIGH_VM=${MEM_HIGH_VM:-70G} MEM_MAX_VM=${MEM_MAX_VM:-78G}
+# The guest's host keys are pinned by vm-import (StrictHostKeyChecking=yes): a process that takes the port
+# before the VM does is refused, and vm_port_ours checks that the port belongs to the VM's qemu anyway.
+VM_SSH=(-p "$VM_SSH_PORT" -i "$VM_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes
+        -o UserKnownHostsFile="$VM_DIR/known_hosts" -o GlobalKnownHostsFile=/dev/null)
+TEST_SSH_OPTS=()
+if [ "$TEST_VM" = local ]; then TEST_VM=prueba@127.0.0.1; TEST_SSH_OPTS=("${VM_SSH[@]}"); fi
+tssh() { ssh "${TEST_SSH_OPTS[@]}" "$@"; }
+# The local port is the VM's only if the process listening on it is the qemu of our unit
+vm_port_ours() {
+    local main owner
+    main=$(systemctl --user show -p MainPID --value "$VM_UNIT.service" 2>/dev/null)
+    owner=$(ss -Hltnp "sport = :$VM_SSH_PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
+    [ -n "$main" ] && [ "$main" != 0 ] && [ "$owner" = "$main" ]
+}
+# The pinned host keys of the reference VM, under the name ssh uses for the local port
+vm_pin_keys() {
+    ssh -o BatchMode=yes "$VM_SRC_SSH" 'cat /etc/ssh/ssh_host_*_key.pub' \
+        | awk -v h="[127.0.0.1]:$VM_SSH_PORT" 'NF >= 2 {print h, $1, $2}' > "$VM_DIR/known_hosts.new"
+    [ -s "$VM_DIR/known_hosts.new" ] || die "no host keys from $VM_SRC_SSH"
+    mv -f "$VM_DIR/known_hosts.new" "$VM_DIR/known_hosts"
+    echo "pinned $(wc -l < "$VM_DIR/known_hosts") host keys of $VM_SRC_SSH for [127.0.0.1]:$VM_SSH_PORT"
+}
+trsync() { rsync -e "ssh ${TEST_SSH_OPTS[*]}" "$@"; }
+vm_running() { systemctl --user is-active -q "$VM_UNIT.service"; }
+# The local test VM is ours: while it runs, the build gets the *_VM limits (except those set explicitly)
+BASE_CPUSET=$CPUSET BASE_CPU_QUOTA=$CPU_QUOTA BASE_MEM_HIGH=$MEM_HIGH BASE_MEM_MAX=$MEM_MAX
+if vm_running; then
+    for v in JOBS CPUSET CPU_QUOTA MEM_HIGH MEM_MAX; do
+        case " $USER_LIMITS " in *" $v "*) ;; *) eval "$v=\$${v}_VM" ;; esac
+    done
+fi
+TEST_UID=${TEST_UID:-1000}
+LABEL="TEST — not for release"
+
+# Google's repo launcher. A move is a reviewed commit: fetch the new one, check the signature, record its sha256.
+REPO_VERSION=2.71
+REPO_SHA256=05f571deafd6ed6da0d20fa707dde29aa5624dbf35553d697a40dbdd4c8d178a
+REPO_KEY_FPR=8BB9AD793E8E6153AF0F9A4416530D5E920F5C65     # "Repo Maintainer <repo@android.kernel.org>"
+
+# Host packages (Debian 13). The AOSP tree brings its own JDK, clang, flex/bison/m4, make and ninja.
+# Waydroid's Mesa is built with meson outside soong (external/mesa3d/android/mesa3d_cross.mk calls the host's
+# meson, ninja, bison, flex, glslangValidator and python3 with mako).
+DEPS_PKGS="git git-lfs python3 curl zip unzip rsync gnupg imagemagick librsvg2-bin libxml2-utils openssh-client meson ninja-build python3-mako glslang-tools bison flex"
+DEPS_CMDS="git git-lfs python3 curl zip unzip rsync gpg convert rsvg-convert xmllint ssh scp systemd-run meson ninja glslangValidator bison flex"
+
+export PATH=$BUILD_ROOT/bin:$PATH
+mkdir -p "$LOGS" "$STATE"
+
+die() { echo "build-host.sh: $*" >&2; exit 1; }
+say() { printf '%(%F %T)T %s\n' -1 "$*"; }
+
+# Run one step: a log under $LOGS with a timestamp on every line, a .done marker with start/end/rc.
+step() {
+    local name=$1; shift
+    local log=$LOGS/$(date +%Y%m%d-%H%M%S)-$name.log t0 rc
+    t0=$(date +%s)
+    say "step $name: log $log"
+    set +e
+    ( "$@" ) 2>&1 | while IFS= read -r l; do printf '%(%F %T)T %s\n' -1 "$l"; done > "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf 'start=%s end=%s rc=%s log=%s\n' "$t0" "$(date +%s)" "$rc" "$log" > "$STATE/$name.last"
+    [ "$rc" -eq 0 ] && cp "$STATE/$name.last" "$STATE/$name.done"
+    say "step $name: rc=$rc in $(( ($(date +%s) - t0) / 60 )) min"
+    [ "$rc" -eq 0 ] || { tail -30 "$log" >&2; die "step $name failed (rc=$rc), see $log"; }
+}
+
+# A heavy command inside a transient user scope with the limits, plus the load/RAM guard watching it.
+scoped() {
+    local unit=lordos-android-$1-$$; shift
+    guard "$unit" &
+    local g=$!
+    set +e
+    systemd-run --user --scope -q --unit="$unit" -p CPUQuota="$CPU_QUOTA" -p MemoryHigh="$MEM_HIGH" \
+        -p MemoryMax="$MEM_MAX" -p IOWeight="$IO_WEIGHT" taskset -c "$CPUSET" nice -n 19 ionice -c3 "$@"
+    local rc=$?
+    set -e
+    kill "$g" 2>/dev/null; wait "$g" 2>/dev/null || true
+    return $rc
+}
+# What the guard measures (GUARD_METRIC):
+#   psi-others (default)  CPU pressure of everything but the build: the highest PSI "cpu some avg60" among
+#                  system.slice (the LordOS session: lordos.service, lord-server) and the person's own user and
+#                  session cgroups, leaving out the build's scope. Freeze above PSI_MAX % for 60 s, thaw below
+#                  PSI_RESUME %.
+#   psi-system     the same thresholds on the whole system's PSI (/proc/pressure/cpu).
+#   loadavg        the kernel's 1-min load average against MAX_LOAD / RESUME_LOAD.
+# Why: the load average also counts tasks waiting on disk. Soong's scan of the tree on the build HDD (the
+# person's system is on NVMe) put about 200 threads in D state and the load at 73 while CPU pressure was 0.4 %.
+# The whole-system PSI is mostly the build's own threads waiting for its 12 pinned CPUs: 12-25 % for the build
+# against 0.00-0.17 % for the person's session, sampled 2026-12-06. Approved by the maintainer 2026-12-07.
+# Low RAM (< MIN_AVAIL_GB) freezes at once with every metric.
+GUARD_METRIC=${GUARD_METRIC:-psi-others}
+PSI_MAX=${PSI_MAX:-20}
+PSI_RESUME=${PSI_RESUME:-10}
+psi60() { sed -n 's/^some avg10=[0-9.]* avg60=\([0-9.]*\).*/\1/p' "$1" 2>/dev/null; }
+# The cgroups whose CPU pressure counts: system.slice, then the person's cgroups one level down, except that
+# app.slice (which holds the build's scope) is replaced by its children without the build.
+others_cgroups() {
+    local skip=$1 u=/sys/fs/cgroup/user.slice/user-$(id -u).slice d s c
+    echo /sys/fs/cgroup/system.slice
+    for d in "$u"/*/; do
+        d=${d%/}
+        if [ "${d##*/}" = "user@$(id -u).service" ]; then
+            for s in "$d"/*/; do
+                s=${s%/}
+                if [ "${s##*/}" = app.slice ]; then
+                    for c in "$s"/*/; do
+                        c=${c%/}
+                        case ${c##*/} in "$skip"|"$VM_UNIT.service") ;; *) echo "$c" ;; esac   # ours
+                    done
+                else echo "$s"; fi
+            done
+        else echo "$d"; fi
+    done
+}
+guard_value() {
+    case $GUARD_METRIC in
+        loadavg) cut -d' ' -f1 /proc/loadavg ;;
+        psi-system) psi60 /proc/pressure/cpu ;;
+        *) others_cgroups "$1" | while read -r c; do psi60 "$c/cpu.pressure"; done | sort -g | tail -1 ;;
+    esac
+}
+guard() {
+    local unit=$1.scope frozen=0 high=0 v avail sp= hi lo
+    if [ "$GUARD_METRIC" = loadavg ]; then hi=$MAX_LOAD lo=$RESUME_LOAD; else hi=$PSI_MAX lo=$PSI_RESUME; fi
+    # The sleep must die with the guard: it holds the step's log pipe open otherwise.
+    # A scope must never be left frozen when the guard goes (frozen units can't even be stopped).
+    trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; [ $frozen -eq 1 ] && systemctl --user thaw "$unit" 2>/dev/null; exit 0' TERM
+    while sleep 30 & sp=$!; wait "$sp"; do
+        systemctl --user is-active -q "$unit" 2>/dev/null || { [ $frozen -eq 0 ] && continue; }
+        v=$(guard_value "$unit")
+        avail=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)
+        # "stays" above the limit: two samples in a row (60 s); low RAM freezes at once
+        if awk -v l="$v" -v m="$hi" 'BEGIN{exit !(l>m)}'; then high=$((high + 1)); else high=0; fi
+        if [ $frozen -eq 0 ] && { [ $high -ge 2 ] || [ "$avail" -lt "$MIN_AVAIL_GB" ]; }; then
+            systemctl --user freeze "$unit" 2>/dev/null && frozen=1 && echo "guard: FROZE $unit ($GUARD_METRIC $v, loadavg $(cut -d' ' -f1 /proc/loadavg), ${avail} GB available)"
+        elif [ $frozen -eq 1 ] && awk -v l="$v" -v m="$lo" 'BEGIN{exit !(l<m)}' && [ "$avail" -ge "$MIN_AVAIL_GB" ]; then
+            systemctl --user thaw "$unit" 2>/dev/null; frozen=0; high=0; echo "guard: thawed $unit ($GUARD_METRIC $v, ${avail} GB available)"
+        fi
+    done
+}
+
+deps() {
+    local miss=0 c
+    for c in $DEPS_CMDS; do
+        if command -v "$c" >/dev/null; then printf '  ok       %s\n' "$c"; else printf '  MISSING  %s\n' "$c"; miss=1; fi
+    done
+    if python3 -c 'import mako' 2>/dev/null; then echo "  ok       python3 mako"; else echo "  MISSING  python3 mako"; miss=1; fi
+    echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
+    if [ $miss -ne 0 ]; then
+        echo "install with (needs the machine owner's OK; this script never runs sudo):"
+        echo "  sudo apt install $DEPS_PKGS"
+        return 1
+    fi
+    local mem disk
+    mem=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
+    mkdir -p "$BUILD_ROOT"
+    disk=$(df -BG --output=avail "$BUILD_ROOT" | tail -1 | tr -dc 0-9)
+    echo "host: $(nproc) threads, ${mem} GB RAM, ${disk} GB free in $BUILD_ROOT; limits: $CPU_QUOTA CPU, $MEM_MAX RAM, -j$JOBS"
+    [ "$disk" -ge 300 ] || die "need >= 300 GB free in $BUILD_ROOT"
+}
+
+repo_tool() {
+    local bin=$BUILD_ROOT/bin gh=$BUILD_ROOT/gnupg
+    mkdir -p "$bin" && install -d -m 0700 "$gh"
+    if [ -x "$bin/repo" ] && echo "$REPO_SHA256  $bin/repo" | sha256sum -c --quiet - 2>/dev/null; then
+        echo "repo $REPO_VERSION already in $bin (sha256 ok)"; return 0
+    fi
+    curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$bin/repo.new"
+    curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo.asc -o "$bin/repo.asc"
+    # The key is the one the launcher itself carries; we accept it only by its full fingerprint.
+    python3 -I -c 'import re,sys; print("\n".join(re.findall(r"-----BEGIN PGP PUBLIC KEY BLOCK-----.*?-----END PGP PUBLIC KEY BLOCK-----", open(sys.argv[1]).read(), re.S)))' \
+        "$bin/repo.new" | GNUPGHOME=$gh gpg -q --import 2>/dev/null
+    GNUPGHOME=$gh gpg --status-fd 1 --verify "$bin/repo.asc" "$bin/repo.new" 2>/dev/null | grep -q "VALIDSIG $REPO_KEY_FPR" \
+        || { rm -f "$bin/repo.new"; die "repo launcher: no valid signature by $REPO_KEY_FPR"; }
+    echo "$REPO_SHA256  $bin/repo.new" | sha256sum -c --quiet - \
+        || die "repo launcher: signature ok but sha256 is not the pinned one (a new release?): $(sha256sum "$bin/repo.new" | cut -d' ' -f1); review and move REPO_SHA256"
+    chmod 0755 "$bin/repo.new" && mv "$bin/repo.new" "$bin/repo"
+    echo "repo $REPO_VERSION installed in $bin (signature + sha256 ok)"
+}
+
+# build.sh with this host's paths; its preflight checks disk and that no signing key is readable.
+bsh() { env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$1" "$HERE/build.sh" "${@:2}"; }
+
+bootstrap() { scoped bootstrap env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$SYNC_JOBS" "$HERE/build.sh" bootstrap; }
+sync_() { scoped sync env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$SYNC_JOBS" "$HERE/build.sh" sync; }
+patch_() { bsh "$JOBS" patch; }
+
+# lunch inside the build scope; the commands that follow run with the product's environment.
+lunch_and() {
+    scoped "$1" bash -c "
+        set -eo pipefail
+        cd '$TOP'
+        source build/envsetup.sh >/dev/null
+        # Android 14+ lunch takes <product>-<release>-<variant>; LineageOS names its release config here.
+        source vendor/lineage/vars/aosp_target_release
+        lunch $PRODUCT-\$aosp_target_release-$VARIANT >/dev/null
+        # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
+        # lineage_*; ours is not, so say it is a Lineage build of this device.
+        export LINEAGE_BUILD=lordos_android_x86_64
+        echo \"OUT=\$OUT\" > '$STATE/out.env'
+        $2
+    "
+}
+
+build_() {
+    [ "$VARIANT" = userdebug ] || die "build-host.sh builds TEST images only (VARIANT=userdebug); release builds use build.sh + sign.sh"
+    [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host never uses signing keys"
+    "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
+    bsh "$JOBS" copy-device       # after the art: the overlay's wallpaper is generated into device/
+    # 1. everything, plus the host tools that unpack APEX payloads
+    lunch_and build "m -j$JOBS systemimage vendorimage simg2img deapexer debugfs_static fsck.erofs"
+    # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree,
+    #    then the images are packed again (their outputs are removed so ninja repacks them with the new files)
+    lunch_and flatten "python3 -I '$HERE/flatten-apex.py' \"\$OUT\" \"\$ANDROID_HOST_OUT\" &&
+        rm -f \"\$OUT/system.img\" \"\$OUT/vendor.img\" \"\$OUT/obj/PACKAGING/system_intermediates/system.img\" \"\$OUT/obj/PACKAGING/vendor_intermediates/vendor.img\" &&
+        m -j$JOBS systemimage vendorimage"
+    collect
+}
+
+# Any make targets in the build scope, for a quick check of one module: build-host.sh make apexd
+make_() { lunch_and make "m -j$JOBS $*"; }
+
+# Raw ext4 images (lord-droid loop-mounts them), the TEST label and the build record next to them.
+collect() {
+    local OUT out f
+    OUT=$(sed -n 's/^OUT=//p' "$STATE/out.env")
+    out=$DIST/$BASE-$VARIANT-$(date +%Y%m%d)-TEST
+    mkdir -p "$out"
+    for f in system vendor; do
+        if file -b "$OUT/$f.img" | grep -qi "android sparse"; then
+            "$TOP/out/host/linux-x86/bin/simg2img" "$OUT/$f.img" "$out/lordos-android-TEST-$f.img"
+        else
+            cp --sparse=always "$OUT/$f.img" "$out/lordos-android-TEST-$f.img"
+        fi
+        # ext4 superblock magic 0xEF53 at byte 1080, with extents (Android's ext4 has no journal, so file(1)
+        # names it "ext2 ... (extents)"; lord-droid mounts it as ext4)
+        [ "$(od -A n -t x2 -j 1080 -N 2 "$out/lordos-android-TEST-$f.img" | tr -d ' ')" = ef53 ] \
+            && file -b "$out/lordos-android-TEST-$f.img" | grep -q extents || die "$f.img is not ext4 (lord-droid needs ext4)"
+    done
+    check_flattened "$OUT" "$out"
+    echo "$LABEL: $PRODUCT-$VARIANT, test-keys, built on a shared host by build-host.sh" > "$out/README-TEST.txt"
+    record "$out" "$OUT"
+    ln -sfn "$out" "$DIST/latest-$BASE-TEST"
+    echo "images in $out"
+}
+
+# Every APEX that flatten-apex.py unpacked must be inside the image (the build packs only the files named in
+# its file list; a stale list would leave them out and apexd would find no payload at boot).
+check_flattened() {
+    local OUT=$1 out=$2 dfs=$TOP/out/host/linux-x86/bin/debugfs_static d rel img inimg n=0
+    for d in "$OUT"/system/apex/*/ "$OUT"/system/system_ext/apex/*/ "$OUT"/system/product/apex/*/ "$OUT"/vendor/apex/*/; do
+        [ -f "$d/lordos-apex-file" ] || continue
+        rel=${d#"$OUT"/}; rel=${rel%/}
+        case $rel in
+            system/*) img=system; inimg=/$rel ;;          # system-as-root: the image holds /system
+            vendor/*) img=vendor; inimg=/${rel#vendor/} ;;
+            *) continue ;;
+        esac
+        "$dfs" -R "stat $inimg/apex_manifest.pb" "$out/lordos-android-TEST-$img.img" 2>/dev/null | grep -q '^Inode:' \
+            || die "$img.img has no $inimg/apex_manifest.pb (flattened APEX left out of the image file list)"
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || die "no flattened APEX in $OUT (did flatten-apex.py run?)"
+    echo "flattened APEXes in the images: $n"
+}
+
+record() {
+    local out=$1 OUT=$2 r=$1/BUILD-RECORD.txt s
+    {
+        echo "# lordos-android build record — $LABEL"
+        echo "date: $(date -Is)"
+        echo "product: $PRODUCT-$VARIANT  base: $BASE  keys: AOSP/LineageOS test-keys"
+        echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$(git -C "$REPO_TOP" diff --quiet || echo ' +uncommitted changes')"
+        echo "pinned manifest: $(sha256sum "$HERE/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
+        echo "waydroid.lock: $(sha256sum "$HERE/manifests/waydroid.lock" | cut -d' ' -f1)"
+        echo "patches/$BASE: $( (cd "$HERE/patches/$BASE" 2>/dev/null && find . -name '*.patch' | sort | xargs -r sha256sum) | sha256sum | cut -d' ' -f1)"
+        echo "build fingerprint: $(grep -h '^ro.system.build.fingerprint=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
+        echo "security patch: $(grep -h '^ro.build.version.security_patch=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
+        echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"
+        echo "limits budget: up to 80 % of the machine for the build, 20 % for the OS (maintainer, 2026-12-07; before: 12 CPUs, 1200 %, -j12, 56G/64G)"
+        echo "limits: CPUs $CPUSET, CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard $GUARD_METRIC (psi>$PSI_MAX% / load>$MAX_LOAD) or avail<${MIN_AVAIL_GB}G"
+        echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
+        echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
+        echo "durations (min):"
+        # last run of each step (a build whose collect failed has no .done but did build the images)
+        for s in "$STATE"/*.last; do
+            [ -f "$s" ] || continue
+            . <(sed 's/ /\n/g' "$s" | grep -E '^(start|end|rc)=')
+            echo "  $(basename "$s" .last): $(( (end - start) / 60 )) (rc=$rc)"
+        done
+        echo "source tree: $(du -sh --exclude=out "$TOP" 2>/dev/null | cut -f1); out/: $(du -sh "$TOP/out" 2>/dev/null | cut -f1)"
+        echo "outputs:"
+        (cd "$out" && for f in *.img; do echo "  $f  $(stat -c %s "$f") bytes  $(du -h "$f" | cut -f1) on disk"; done)
+    } > "$r"
+    (cd "$out" && sha256sum *.img > SHA256SUMS)
+    cat "$r" "$out/SHA256SUMS"
+}
+
+# F-Droid's own APK, accepted only with a valid signature by F-Droid's release key (primary fingerprint).
+FDROID_KEY_FPR=37D2C98789D8311948394E3E41E7044E1DBA2E89
+fdroid_apk() {
+    local d=$BUILD_ROOT/fdroid gh=$BUILD_ROOT/gnupg
+    mkdir -p "$d" && install -d -m 0700 "$gh"
+    curl -fsSL https://f-droid.org/F-Droid.apk -o "$d/F-Droid.apk.new"
+    curl -fsSL https://f-droid.org/F-Droid.apk.asc -o "$d/F-Droid.apk.asc"
+    curl -fsSL "https://keys.openpgp.org/vks/v1/by-fingerprint/$FDROID_KEY_FPR" | GNUPGHOME=$gh gpg -q --import 2>/dev/null
+    GNUPGHOME=$gh gpg --status-fd 1 --verify "$d/F-Droid.apk.asc" "$d/F-Droid.apk.new" 2>/dev/null \
+        | grep -qE "VALIDSIG .* $FDROID_KEY_FPR\$" || die "F-Droid.apk: no valid signature by $FDROID_KEY_FPR"
+    mv "$d/F-Droid.apk.new" "$d/F-Droid.apk"
+}
+
+# Hot swap for TEST iterations: copy the latest TEST images to $DIST/hotswap-$BASE-TEST (once, or again with
+# SWAP_FRESH=1) and replace files in that copy with the ones the last `make <module>` left in $OUT, keeping each
+# file's mode, owner and extended attributes (SELinux label, file capabilities). debugfs edits the ext4 image as a
+# file: no root, no loop device. Then: IMAGES=$DIST/hotswap-$BASE-TEST build-host.sh test-boot. TEST images only;
+# the full build stays the confirmation.
+#   build-host.sh swap system/bin/netd vendor/lib64/foo.so ...     (paths as under $OUT; PATH=FILE for another source;
+#   a new file takes its attributes from another file of its directory)
+swap_() {
+    local OUT dfs=$TOP/out/host/linux-x86/bin/debugfs_static src=$DIST/latest-$BASE-TEST hs=${SWAP_DIR:-$DIST/hotswap-$BASE-TEST}
+    local p f img inimg st mode uid gid ea cmds tmp srcattr
+    [ $# -gt 0 ] || die "swap: name the files, as paths under the product out dir (system/bin/netd ...)"
+    OUT=$(sed -n 's/^OUT=//p' "$STATE/out.env")
+    [ -x "$dfs" ] || die "no $dfs (build debugfs_static first)"
+    if [ ! -f "$hs/lordos-android-TEST-system.img" ] || [ "${SWAP_FRESH:-0}" = 1 ]; then
+        mkdir -p "$hs"
+        for f in system vendor; do cp --sparse=always --reflink=auto "$src/lordos-android-TEST-$f.img" "$hs/"; done
+        cp "$src/SHA256SUMS" "$hs/" 2>/dev/null || true
+        echo "TEST — not for release (hot-swapped copy of $(readlink -f "$src"))" > "$hs/TEST-NOT-FOR-RELEASE.txt"
+    fi
+    tmp=$(mktemp -d)
+    for p in "$@"; do
+        f=$OUT/$p; srcattr=
+        case $p in *=*) f=${p#*=}; p=${p%%=*} ;; esac     # PATH=FILE: put a given file at PATH (still under system/ or vendor/)
+        [ -f "$f" ] || die "swap: $f is not a file"
+        case $p in
+            system/*) img=system; inimg=/$p ;;
+            vendor/*) img=vendor; inimg=/${p#vendor/} ;;
+            *) die "swap: $p is neither under system/ nor vendor/" ;;
+        esac
+        img=$hs/lordos-android-TEST-$img.img
+        st=$("$dfs" -R "stat $inimg" "$img" 2>/dev/null) || true
+        local rmcmd="rm $inimg"
+        if ! echo "$st" | grep -q '^Inode:'; then
+            # a new file: it takes mode, owner and labels from another file of its directory (same kind of file)
+            local sib
+            sib=$("$dfs" -R "ls -p $(dirname "$inimg")" "$img" 2>/dev/null | awk -F/ '$3 ~ /^100/ {print $6; exit}')
+            [ -n "$sib" ] || die "swap: $inimg is new and $(dirname "$inimg") has no file to take its attributes from"
+            st=$("$dfs" -R "stat $(dirname "$inimg")/$sib" "$img" 2>/dev/null)
+            "$dfs" -R "ea_list $(dirname "$inimg")/$sib" "$img" >/dev/null 2>&1 || true
+            rmcmd=""
+            echo "swap: $inimg is new; attributes from $(dirname "$inimg")/$sib"
+            local srcattr="$(dirname "$inimg")/$sib"
+        fi
+        mode=$(echo "$st" | sed -n 's/.*Mode: *\([0-7]*\).*/\1/p' | head -1)
+        uid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\1/p')
+        gid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\) *Group: *\([0-9]*\).*/\2/p')
+        cmds=$tmp/cmds; : > "$cmds"
+        [ -n "$rmcmd" ] && echo "$rmcmd" >> "$cmds"
+        echo "write $f $inimg" >> "$cmds"
+        echo "sif $inimg mode 0100$mode" >> "$cmds"
+        echo "sif $inimg uid $uid" >> "$cmds"
+        echo "sif $inimg gid $gid" >> "$cmds"
+        for ea in $(echo "$st" | sed -n 's/^  \([a-z.]*\) (.*/\1/p'); do
+            "$dfs" -R "ea_get -f $tmp/$ea ${srcattr:-$inimg} $ea" "$img" >/dev/null 2>&1 || die "swap: cannot read $ea of ${srcattr:-$inimg}"
+            echo "ea_set -f $tmp/$ea $inimg $ea" >> "$cmds"
+        done
+        "$dfs" -w -f "$cmds" "$img" >/dev/null 2>"$tmp/err" || die "swap: debugfs failed on $inimg: $(cat "$tmp/err")"
+        st=$("$dfs" -R "stat $inimg" "$img" 2>/dev/null)
+        echo "$st" | grep -q "Size: *$(stat -c %s "$f")\$" || die "swap: $inimg has the wrong size after the write (image full?)"
+        echo "swapped $inimg in $(basename "$img") (mode $mode, $uid:$gid, $(echo "$st" | grep -c '^  [a-z]') xattrs)"
+    done
+    ( cd "$hs" && sha256sum lordos-android-TEST-system.img lordos-android-TEST-vendor.img > SHA256SUMS )
+    echo "images: $hs (IMAGES=$hs build-host.sh test-boot)"
+}
+
+# The test VM keeps Waydroid's images and /data for the other agents: boot-check.sh moves them aside under the
+# VM's lock and puts them back. lord-droid from this branch (it has --native-route) is installed beside the
+# others as /usr/local/sbin/lord-droid-image; the shared /usr/local/sbin/lord-droid is not touched.
+test_boot() {
+    local img=${IMAGES:-$DIST/latest-$BASE-TEST}
+    if [ "${TEST_SSH_OPTS[*]}" != "" ]; then
+        vm_running || die "the local test VM is not running (build-host.sh vm-start)"
+        vm_port_ours || die "port $VM_SSH_PORT is not the local test VM's (another process listens on it)"
+    fi
+    [ -f "$img/lordos-android-TEST-system.img" ] || die "no TEST images in $img"
+    fdroid_apk
+    local need
+    need=$(( ( $(stat -c %s "$img/lordos-android-TEST-system.img") + $(stat -c %s "$img/lordos-android-TEST-vendor.img") ) * 2 / 1073741824 + 2 ))
+    tssh "$TEST_VM" "mkdir -p ~/lordos-android-test ~/lbr-image && a=\$(df -BG --output=avail / | tail -1 | tr -dc 0-9) && [ \$a -ge $need ] || { echo \"test VM: \${a} GB free, need $need GB (images in ~ and in the images dir)\" >&2; exit 1; }"
+    trsync -a --delete --exclude build --exclude .git "$REPO_TOP/" "$TEST_VM:lbr-image/"
+    tssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image && sudo install -D -m 0644 image/lordos-android/tests/lordos-ui.py /usr/local/lib/lordos-android-test/lordos-ui.py'
+    trsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
+        "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
+    # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure
+    # does not hide the other results, the same image with the supervisor's route (second boot). TEST_ARGS
+    # replaces both with one run.
+    local runs=${TEST_ARGS:-"|--warm --route-fixup"} r rc=0
+    local IFS_=$IFS; IFS='|'
+    for r in $runs; do
+        IFS=$IFS_
+        echo "== boot-check $r"
+        tssh "$TEST_VM" "cd ~/lordos-android-test && sha256sum -c --quiet SHA256SUMS && flock /tmp/lbr-droid.lock sudo sh boot-check.sh $TEST_UID $r" \
+            | tee "$img/boot-check-$(date +%Y%m%d-%H%M%S).txt" || rc=1
+        IFS='|'
+    done
+    IFS=$IFS_
+    trsync -a "$TEST_VM:lordos-android-test/results-*" "$img/" || true
+    return $rc
+}
+
+status() {
+    echo "base $BASE  tree $TOP  dist $DIST"
+    for s in "$STATE"/*.last; do [ -f "$s" ] && echo "  $(basename "$s" .last): $(cat "$s")"; done
+    df -h --output=used,avail "$BUILD_ROOT" | tail -1 | sed 's/^/  disk used\/free: /'
+    du -sh "$BUILD_ROOT" 2>/dev/null | sed 's/^/  build root: /'
+    systemctl --user list-units --no-legend 'lordos-android-*' 2>/dev/null | sed 's/^/  running: /'
+    echo "  load: $(cut -d' ' -f1-3 /proc/loadavg); available RAM: $(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo) GB"
+}
+
+# Stop a running heavy step: thaw first (systemd refuses to stop a frozen unit), then stop the scope.
+stop_() {
+    local u
+    for u in $(systemctl --user list-units --no-legend --plain 'lordos-android-*' | awk '{print $1}'); do
+        systemctl --user thaw "$u" 2>/dev/null || true
+        systemctl --user stop "$u" && echo "stopped $u"
+    done
+}
+
+clean() {
+    rm -rf "$TOP/out" "$STATE"/build.* "$STATE/out.env"
+    if [ "${CLEAN_ALL:-0}" = 1 ]; then rm -rf "$TOP" "$DIST" "$STATE"; fi
+    status
+}
+
+# ---- local test VM: a copy of the reference VM, headless on this machine ----
+# The copy keeps the reference VM's system, its person (uid 1000, autologin desktop), lord-droid and the
+# binder module setup; it runs with no display and user-mode networking (no bridge, nothing changes in the
+# host's network), ssh forwarded on 127.0.0.1 only. Its files stay in $VM_DIR (sparse raw disk).
+vm_import() {
+    local snap=lordos_local_copy
+    mkdir -p "$VM_DIR"
+    [ ! -e "$VM_DIR/disk.raw" ] || die "$VM_DIR/disk.raw exists (move it away to import again)"
+    ssh "$VM_SRC" "qm snapshot $VM_SRC_ID $snap --description 'temporary: disk copy for a local test VM (build-host.sh vm-import), removed after the copy' && lvchange -ay -K pve/snap_vm-$VM_SRC_ID-disk-0_$snap pve/snap_vm-$VM_SRC_ID-disk-1_$snap"
+    ssh "$VM_SRC" "dd if=/dev/pve/snap_vm-$VM_SRC_ID-disk-0_$snap bs=1M status=none" > "$VM_DIR/efivars.raw"
+    ssh "$VM_SRC" "dd if=/dev/pve/snap_vm-$VM_SRC_ID-disk-1_$snap bs=4M status=none" \
+        | dd of="$VM_DIR/disk.raw" bs=4M conv=sparse iflag=fullblock status=none
+    ssh "$VM_SRC" "qm delsnapshot $VM_SRC_ID $snap"
+    vm_pin_keys
+    echo "imported VM $VM_SRC_ID from $VM_SRC into $VM_DIR"
+}
+
+# Narrow (or widen back) a build that is already running, live: its scope's CPUs, quota and memory
+retune_build() {
+    local s
+    for s in $(systemctl --user list-units --type=scope --state=active --no-legend 'lordos-android-*' | awk '{print $1}'); do
+        systemctl --user set-property --runtime "$s" AllowedCPUs="$1" CPUQuota="$2" MemoryHigh="$3" MemoryMax="$4" \
+            && echo "build scope $s: CPUs $1, CPUQuota $2, MemoryHigh $3, MemoryMax $4"
+    done
+}
+
+vm_start() {
+    [ -f "$VM_DIR/disk.raw" ] && [ -f "$VM_DIR/efivars.raw" ] || die "no VM in $VM_DIR (build-host.sh vm-import)"
+    if vm_running; then vm_status; return 0; fi
+    [ -c /dev/kvm ] && [ -w /dev/kvm ] || die "/dev/kvm is not usable by $(id -un)"
+    retune_build "$CPUSET_VM" "$CPU_QUOTA_VM" "$MEM_HIGH_VM" "$MEM_MAX_VM"
+    systemctl --user reset-failed "$VM_UNIT.service" 2>/dev/null || true
+    systemd-run --user -q --unit="$VM_UNIT" -p CPUQuota=$((VM_CPUS * 100))% -p MemoryMax=$(( ${VM_MEM%G} + 2 ))G \
+        -p IOWeight=20 -p Nice=5 \
+        taskset -c "$VM_CPUSET" qemu-system-x86_64 -name lordos-android-testvm -enable-kvm -machine q35 -cpu host \
+        -smp "$VM_CPUS" -m "$VM_MEM" \
+        -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+        -drive if=pflash,format=raw,file="$VM_DIR/efivars.raw" \
+        -device virtio-scsi-pci,id=scsi0 \
+        -drive file="$VM_DIR/disk.raw",if=none,id=d0,format=raw,cache=writeback,discard=unmap \
+        -device scsi-hd,drive=d0,bus=scsi0.0 \
+        -netdev user,id=n0,hostfwd=tcp:127.0.0.1:"$VM_SSH_PORT"-:22 -device virtio-net-pci,netdev=n0 \
+        -vga std -display none -audio none -serial file:"$VM_DIR/serial.log" \
+        -qmp unix:"$VM_DIR/qmp.sock",server=on,wait=off
+    local i
+    [ -s "$VM_DIR/known_hosts" ] || vm_pin_keys
+    for i in $(seq 1 60); do
+        vm_port_ours && ssh "${VM_SSH[@]}" prueba@127.0.0.1 true 2>/dev/null && break
+        sleep 3
+    done
+    vm_port_ours || die "port $VM_SSH_PORT is not the local test VM's (another process listens on it)"
+    # once per guest boot, as on the reference VM (docs/proto/droid-howto.md): binder devices, loop for the images
+    ssh "${VM_SSH[@]}" prueba@127.0.0.1 'sudo -n modprobe loop && sudo -n modprobe binder_linux devices=binder,hwbinder,vndbinder' \
+        || echo "guest: could not load loop/binder_linux" >&2
+    vm_status
+}
+
+vm_stop() {
+    if vm_running; then
+        local i
+        python3 -I - "$VM_DIR/qmp.sock" <<'PY' || true
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.recv(4096)
+for cmd in ("qmp_capabilities", "system_powerdown"):
+    s.sendall(json.dumps({"execute": cmd}).encode())
+    s.recv(4096)
+PY
+        for i in $(seq 1 60); do vm_running || break; sleep 2; done
+        if vm_running; then systemctl --user stop "$VM_UNIT.service"; fi
+        echo "local test VM stopped"
+    else echo "local test VM not running"; fi
+    systemctl --user reset-failed "$VM_UNIT.service" 2>/dev/null || true
+    # a build that was narrowed for the VM gets its own limits back
+    retune_build "$BASE_CPUSET" "$BASE_CPU_QUOTA" "$BASE_MEM_HIGH" "$BASE_MEM_MAX"
+}
+
+vm_status() {
+    if vm_running; then
+        echo "local test VM: running ($VM_CPUS vCPU on CPUs $VM_CPUSET, $VM_MEM, ssh -p $VM_SSH_PORT prueba@127.0.0.1)"
+        if vm_port_ours; then
+            ssh "${VM_SSH[@]}" prueba@127.0.0.1 'echo "  guest: $(uname -r), $(uptime -p)"' 2>/dev/null || echo "  (ssh not answering yet)"
+        else echo "  port $VM_SSH_PORT is not held by the VM's qemu"; fi
+    else echo "local test VM: stopped"; fi
+}
+
+case ${1:-} in
+    deps) deps ;;
+    repo-tool) step repo-tool repo_tool ;;
+    bootstrap) deps >/dev/null && step bootstrap bootstrap ;;
+    sync) deps >/dev/null && step sync sync_ ;;
+    patch) step patch patch_ ;;
+    build) deps >/dev/null && step build build_ ;;
+    collect) step collect collect ;;
+    make) shift; deps >/dev/null && step make make_ "$@" ;;
+    swap) shift; swap_ "$@" ;;
+    test-boot) step test-boot test_boot ;;
+    vm-import) step vm-import vm_import ;;
+    vm-start) vm_start ;;
+    vm-stop) vm_stop ;;
+    vm-status) vm_status ;;
+    vm-pin-keys) mkdir -p "$VM_DIR" && vm_pin_keys ;;
+    status) status ;;
+    stop) stop_ ;;
+    clean) clean ;;
+    *) sed -n '2,30p' "$0" >&2; exit 2 ;;
+esac

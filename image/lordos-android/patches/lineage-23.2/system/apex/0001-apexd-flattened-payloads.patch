@@ -1,0 +1,140 @@
+diff --git a/apexd/apex_database.cpp b/apexd/apex_database.cpp
+index 814ae7c..6174019 100644
+--- a/apexd/apex_database.cpp
++++ b/apexd/apex_database.cpp
+@@ -19,6 +19,7 @@
+ #include <android-base/file.h>
+ #include <android-base/logging.h>
+ #include <android-base/parseint.h>
++#include <android-base/properties.h>
+ #include <android-base/result.h>
+ #include <android-base/strings.h>
+ #include <libdm/dm.h>
+@@ -263,6 +264,31 @@ Result<MountedApexData> ResolveMountInfo(const BlockDevice& block,
+ //
+ // Need to read /proc/mounts on startup since apexd can start
+ // at any time (It's a lazy service).
++// lordos-android: with ro.lordos.apex.flattened, /apex/<name>@<version> is a bind mount of the payload
++// directory unpacked at build time (<partition>/apex/<name>/, next to the .apex), not a loop or dm device. The
++// build writes the .apex file name into <dir>/lordos-apex-file so the mount can be tied back to its package.
++static std::optional<MountedApexData> LordosResolveFlattened(
++    const std::string& package, const std::string& mount_point) {
++  static const bool flattened =
++      android::base::GetBoolProperty("ro.lordos.apex.flattened", false);
++  if (!flattened) return std::nullopt;
++  for (const char* dir : {"/system/apex", "/system_ext/apex", "/product/apex",
++                          "/vendor/apex", "/odm/apex"}) {
++    std::string flat = std::string(dir) + "/" + package;
++    std::string file;
++    if (!android::base::ReadFileToString(flat + "/lordos-apex-file", &file)) {
++      continue;
++    }
++    file = android::base::Trim(file);
++    if (file.empty() || file.find('/') != std::string::npos) continue;
++    MountedApexData data;
++    data.mount_point = mount_point;
++    data.full_path = std::string(dir) + "/" + file;
++    return data;
++  }
++  return std::nullopt;
++}
++
+ void MountedApexDatabase::PopulateFromMounts()
+     REQUIRES(!mounted_apexes_mutex_) {
+   LOG(INFO) << "Populating APEX database from mounts...";
+@@ -282,6 +308,16 @@ void MountedApexDatabase::PopulateFromMounts()
+     if (IsTempMountPoint(mount_point)) {
+       continue;
+     }
++    if (auto flat = LordosResolveFlattened(
++            ParseMountPoint(mount_point).first, mount_point);
++        flat.has_value()) {
++      auto [package, version] = ParseMountPoint(mount_point);
++      flat->version = version;
++      LOG(INFO) << "Found " << mount_point << " (flattened payload) for file "
++                << flat->full_path;
++      AddMountedApexLocked(package, std::move(*flat));
++      continue;
++    }
+     auto mount_data = ResolveMountInfo(BlockDevice(block), mount_point);
+     if (!mount_data.ok()) {
+       LOG(WARNING) << "Can't resolve mount info " << mount_data.error();
+diff --git a/apexd/apexd.cpp b/apexd/apexd.cpp
+index 3a877ac..32079f3 100644
+--- a/apexd/apexd.cpp
++++ b/apexd/apexd.cpp
+@@ -398,6 +398,36 @@ Result<DmDevice> CreateDmLinearForPayload(const ApexFile& apex) {
+   return std::move(dev);
+ }
+ 
++// lordos-android: flattened payloads. lord-droid runs Android in an unprivileged user namespace, where loop
++// and device-mapper devices cannot be set up, so a pre-installed APEX cannot be mounted from its payload image.
++// When ro.lordos.apex.flattened is true, the image carries each pre-installed APEX's payload already unpacked
++// in <partition>/apex/<apex name>/ next to the .apex file (done at build time), and apexd bind-mounts that
++// directory instead. The .apex itself stays and is still opened and checked (manifest, key) as usual; the
++// payload directory sits on the same read-only, verified system or vendor image.
++static bool LordosFlattenedApex() {
++  static const bool flattened =
++      android::base::GetBoolProperty("ro.lordos.apex.flattened", false);
++  return flattened;
++}
++
++static std::optional<std::string> LordosFlattenedPayloadDir(
++    const ApexFile& apex) {
++  if (!LordosFlattenedApex()) return std::nullopt;
++  auto& instance = ApexFileRepository::GetInstance();
++  if (!instance.IsPreInstalledApex(apex) || instance.IsDecompressedApex(apex) ||
++      instance.IsBlockApex(apex)) {
++    return std::nullopt;
++  }
++  const std::string& path = apex.GetPath();
++  auto slash = path.rfind('/');
++  if (slash == std::string::npos) return std::nullopt;
++  std::string dir =
++      path.substr(0, slash) + "/" + apex.GetManifest().name();
++  std::string manifest = dir + "/" + kManifestFilenamePb;
++  if (access(manifest.c_str(), F_OK) != 0) return std::nullopt;
++  return dir;
++}
++
+ Result<MountedApexData> MountPackageImpl(const ApexFile& apex,
+                                          const std::string& mount_point,
+                                          int32_t loop_id,
+@@ -450,6 +480,26 @@ Result<MountedApexData> MountPackageImpl(const ApexFile& apex,
+ 
+   const std::string& full_path = apex.GetPath();
+ 
++  if (auto flat = LordosFlattenedPayloadDir(apex); flat.has_value()) {
++    if (mount(flat->c_str(), mount_point.c_str(), nullptr, MS_BIND, nullptr) !=
++        0) {
++      return ErrnoError() << "Bind-mounting flattened payload " << *flat
++                          << " for " << full_path << " failed";
++    }
++    if (auto status = VerifyMountedImage(apex, mount_point); !status.ok()) {
++      if (umount2(mount_point.c_str(), UMOUNT_NOFOLLOW) != 0) {
++        PLOG(ERROR) << "Failed to umount " << mount_point;
++      }
++      return Error() << "Failed to verify " << *flat << ": " << status.error();
++    }
++    scope_guard.Disable();
++    LOG(INFO) << "Bind-mounted flattened payload " << *flat << " on "
++              << mount_point;
++    return MountedApexData(apex.GetManifest().version(), /*loop_name=*/"",
++                           full_path, mount_point, /*device_name=*/"",
++                           /*linear_device_name=*/"");
++  }
++
+   // Step 2. Create a block device for the payload
+ 
+   std::string block_device;
+@@ -2233,6 +2283,10 @@ Result<void> RevertActiveSessionsAndReboot(
+ 
+ void PrepareResources(size_t loop_device_cnt,
+                       const std::vector<std::string>& apex_names) {
++  if (LordosFlattenedApex()) {
++    LOG(INFO) << "Flattened APEX payloads: no loop or dm devices to prepare";
++    return;
++  }
+   LOG(INFO) << "Need to pre-allocate " << loop_device_cnt << " loop devices";
+   if (auto res = loop::PreAllocateLoopDevices(loop_device_cnt); !res.ok()) {
+     LOG(ERROR) << "Failed to pre-allocate loop devices : " << res.error();

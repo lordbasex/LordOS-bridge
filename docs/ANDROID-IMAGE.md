@@ -113,11 +113,50 @@ each is noise in the log), keep `SYS_MODULE`/`SYS_TIME`/`SYSLOG` requests unchan
 them inert), and teach ART to treat `userfaultfd` ENOSYS as "no uffd GC" (already the case; the launcher's seccomp
 answer stays ENOSYS).
 
+### 3.5 APEX activation (found on the first 23.2 boot, 2026-12-07)
+
+**Observed** on VM 148, in both runs (with and without `--native-route`). `apexd-bootstrap` waited 20 s for
+`/dev/loop-control` (`No such file or directory`), and then every APEX failed with
+`DM_DEV_CREATE failed for [...]: Bad file descriptor`, because there is no `/dev/device-mapper` either.
+`apexd-bootstrap` is `reboot_on_failure`, so init shut Android down
+(`reboot,bootloader,bootstrap-apexd-failed`). lord-droid's `/dev` holds neither node; it creates only null, zero,
+full, random, urandom, tty, fuse, the binder nodes, kmsg and an optional render node. The boot never reached
+netd, HOME or the network.
+
+**From the 16 tree** (`system/apex/apexd/apexd.cpp`). A pre-installed APEX is mounted from a loop device over
+the `.apex` payload. The dm-verity wrapper is skipped for pre-installed APEXes (they sit on the verified
+system partition), but loop is always used. There is no flattened-APEX code left in apexd or the build system:
+no `flatten` anywhere under `system/apex/apexd`. Android 13 images (Waydroid's lineage-20) ship flattened
+APEXes as plain directories, which is why they boot in lord-droid.
+
+**Inferred, not tested.** Even with the nodes added, a user namespace cannot configure loop devices (loop and
+device-mapper ioctls need CAP_SYS_ADMIN in the host's namespace), and Waydroid works only because its LXC
+container is privileged. Adding the nodes to the container would be a security change that needs the
+maintainer's review, so it was not tried. If this holds, it applies to every Android 14+ base, 17 included.
+
+Options:
+1. **Host-side activation in lord-droid.** This is a new privileged step and needs the maintainer's review
+   (admin.c/X3 exception). Before starting Android, the root side reads each `/system/apex/*.apex` of the
+   verified image. It loop-mounts the payload read-only and idmapped, like `system.img`, at
+   `/apex/<name>@<version>` and `/apex/<name>`, writes `/apex/apex-info-list.xml`, and apexd's bootstrap is
+   patched to accept that tree. dm-verity is not needed, because apexd itself skips it for pre-installed APEXes.
+   Cost: about 40 more loop devices per start, and root-side parsing of the APEX zip header (fixed-format data
+   from the verified image).
+2. **Image-only flattened mode (no host change).** At build time the payloads are unpacked into
+   `/system/apex/<name>/` directories, and apexd gets a flattened activation (bind mounts, no loop) ported from
+   Android 13's apexd, which still had one. This is a port, not a revert, and the patch must be carried on every
+   base. Updatable-APEX features are lost, and we do not use them: LordOS updates the image as a whole (§8).
+3. Not recommended: a privileged container (Waydroid's model).
+
+Recommendation: (2), because it keeps the container unprivileged with no new exception. Estimate at agent pace:
+1–2 days (port the flattened path into apexd 16, build-time unpacking, 3–5 incremental builds of 30–60 min).
+(1) is smaller in code but adds a root-side step.
+
 ## 4. What is removed, and why
 
 Removed by `LordOSSlim` (`device/lordos/lordos_android_x86_64/Android.mk`, `LOCAL_OVERRIDES_PACKAGES`). To re-add one,
-delete its name there and rebuild. Module names are LineageOS 20's; they are re-checked against `module-info.json`
-on each base move.
+delete its name there and rebuild. Module names were re-checked against LineageOS 23.2's `installed-files.txt`
+(2026-12-07) and are checked again on each base move. Names that 23.2 no longer builds stay in the list (harmless).
 
 | Removed | Why | Re-add when |
 |---|---|---|
@@ -131,6 +170,9 @@ on each base move.
 | PrintSpooler, PrintRecommendationService, BuiltInPrintService | printing goes through LordOS; Android's print stack is idle code | an app that must print from Android (first check that PrintManager tolerates its absence on the first boot) |
 | LatinIME | LordOS provides input (hardware keyboard and the LordOS IME); the MVP already had to disable it | if an Android app needs an on-screen IME before the LordOS IME bridge exists |
 | LineageCustomizer, Profiles, Seedvault, SpareParts, Terminal | setup wizard, profiles, backup and debug tools not used in a container | never (backup is LordOS's) |
+| LineageSetupWizard (overridden by `LordOSHome`, which marks the device set up on its first start; AOSP's `Provision` cannot stand in, the wizard's own overrides remove it too) | LordOS sets the device up; the wizard's "Welcome to LineageOS" blocked HOME and every app start | never |
+| DeskClock, ExactCalculator, Twelve (music), Camelot (PDF), PhotoTable, BasicDreams, EasterEgg, AvatarPicker | LineageOS 23.2 user apps and screensavers; LordOS has its own clock, calculator, music, PDF and photo apps | an app that needs the stock intent handler |
+| WaydroidUpdater, DeviceAsWebcam (overridden by `LordOSHome`: a Soong module LordOSSlim's Make overrides do not reach) | the image is updated by LordOS (§8); a container has no USB gadget to act as a webcam | never |
 
 Kept: framework, SystemUI (needed for windows and notifications), Settings, PackageInstaller and
 PermissionController, WebView, DocumentsUI and the external storage provider, MediaProvider, Calendar/Contacts
@@ -138,6 +180,11 @@ providers, LineageParts (LineageSettingsProvider depends on it; LiveDisplay and 
 nothing), the audio, graphics (gralloc/mesa/swiftshader) and Wayland HALs we bridge, the camera and sensor HAL stubs
 (feature XMLs stay until our bridge exists, then they are replaced). **Fonts and locales are kept**: apps render text
 in any language, and the CJK fonts are the main size cost but removing them breaks content, not chrome.
+
+Added: `LordOSIconExport` (`device/.../apps/LordOSIconExport`), a persistent platform-signed app with no activity
+that writes each launchable app's icon (256x256 RGBA PNG, drawn as in ANDROID.md §3.2) and `apps.list` into
+`/data/lordos/icons` for `lord-droid-wm` (`--list`). It runs as the system uid only to write under `/data`, requests
+no permission and opens no socket. Lineage's own `WayDroidService` keeps writing `/data/icons`; we do not read it.
 
 Measurements to fill on the first build (target: smaller and faster than Waydroid VANILLA):
 
@@ -166,6 +213,63 @@ corrupts every VM on it; and there is no RAM for a 16–32 GB VM. **The build ca
 2. A separate build machine (bare metal or cloud): 16–32 cores, 64 GB RAM, 500 GB SSD. The signing keys then live
    on that machine only (§6); the maintainer decides which machine holds them.
 3. Not recommended: stopping most test VMs and building on `local-lvm`; the thin pool stays the problem.
+
+### 5.1 Test builds on a shared machine (`build-host.sh`)
+
+Approved 2026-12-06: TEST images (`userdebug`, AOSP/LineageOS test-keys, labelled "TEST — not for release") may be
+built on the maintainer's desktop, under hard limits, until the build host above exists. Release builds keep the
+build.sh + sign.sh path. `image/lordos-android/build-host.sh` is the one entry point, and every step is idempotent:
+
+```sh
+cd image/lordos-android
+./build-host.sh deps          # checks tools; prints `sudo apt install …` for what is missing (never runs sudo)
+./build-host.sh repo-tool     # Google's repo launcher: signature by 8BB9AD79…920F5C65 + pinned sha256
+./build-host.sh bootstrap     # repo init + Waydroid fragments (waydroid.lock) + sync, writes manifests/$BASE.pinned.xml
+git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remotes, new projects)
+./build-host.sh sync          # exactly the committed pin
+./build-host.sh patch         # Waydroid's patches + patches/$BASE/
+./build-host.sh build         # bootanimation, lunch lordos_android_x86_64-userdebug, system + vendor images,
+                              # raw ext4 copies + BUILD-RECORD.txt + SHA256SUMS in $DIST/<base>-userdebug-<date>-TEST
+./build-host.sh test-boot     # VM 148 lbr-droid: tests/boot-check.sh under /tmp/lbr-droid.lock
+./build-host.sh status        # steps, durations, disk, running scopes, load
+```
+
+- **Limits.** The maintainer's budget (2026-12-07) is up to 80 % of the machine for the build and 20 % for the
+  OS. Every heavy step runs in a transient systemd user scope (`CPUQuota=1600%`, `MemoryHigh=92G`,
+  `MemoryMax=100G` of 125 GB, `IOWeight=20`, nice 19, ionice idle) with `-j16`, pinned with `taskset` to CPUs
+  0-7,10-17. On the i9-10900, CPU n and n+10 share a core, so cores 8-9 (CPUs 8, 9, 18, 19) stay entirely free
+  for the person. The first runs on 2026-12-06 used 12 CPUs (0-5,10-15), 1200 %, `-j12` and 56G/64G. A quota alone
+  is not enough: soong (Go) and the JVM start one thread per host CPU, and the throttled threads pile up. A guard
+  freezes the scope (`systemctl --user freeze`) when the CPU pressure of everything except the build stays above
+  20 % for 60 s, and thaws it under 10 %. That pressure is the highest PSI `cpu some avg60` among `system.slice`
+  (the LordOS session: lordos.service, lord-server) and the person's user and session cgroups, leaving out the
+  build's own scope. Available RAM below 24 GB freezes at once. These are env variables (`GUARD_METRIC`,
+  `PSI_MAX`, `PSI_RESUME`, `MIN_AVAIL_GB`, `CPUSET`; see the script header). `GUARD_METRIC=psi-system` uses the
+  whole system's PSI and `GUARD_METRIC=loadavg` the kernel's 1-minute load (above 16 freezes, under 12 thaws).
+  Both were tried first and replaced with the maintainer's OK (2026-12-07):
+  - The load average also counts tasks waiting on disk. Soong's scan of the tree on the build HDD put about 200
+    threads in D state and the load at 73 while CPU pressure was 0.4 %.
+  - The whole-system PSI is mostly the build's own threads queueing for its 12 pinned CPUs: 12–25 % for the
+    build against 0.00–0.17 % for the person's session, sampled once a minute.
+
+  Each rule froze a build that took no CPU from anyone.
+- **Logs and record.** Each step writes `$BUILD_ROOT/logs/<time>-<step>.log` with a timestamp on every line and a
+  `state/<base>/<step>.done` marker. The build record next to the images lists the recipe commit, the pinned
+  manifest's and patches' hashes, the fingerprint and security patch, host, limits, tool and package versions,
+  per-step durations, output sizes and sha256s.
+- **Host packages** (Debian 13): `git git-lfs python3 curl zip unzip rsync gnupg imagemagick librsvg2-bin
+  libxml2-utils openssh-client meson ninja-build python3-mako glslang-tools bison flex`. The tree brings its own
+  JDK, clang and make/ninja for soong. Waydroid's Mesa is the exception: it is built with the host's meson, ninja,
+  bison, flex, glslangValidator and python3-mako. On 2026-12-06 the maintainer's machine was missing `zip`,
+  `imagemagick` and `libxml2-utils`, which were installed with his OK. The Mesa tools were found missing on
+  2026-12-07, at 49 % of the first build. Mesa's NVIDIA Vulkan driver (NVK) would also need a Rust toolchain
+  with Android targets, so the TEST image leaves it out (`BoardConfig.mk`).
+- **test-boot** moves Waydroid's images and the VM person's Android `/data` aside and always puts them back (also
+  on failure). If Android was running, it is restarted with `--multiwin`. The step writes to `~/COORD-droid.txt` and
+  refuses to run while `~/COORD-droid-busy` exists. It installs this branch's lord-droid as
+  `/usr/local/sbin/lord-droid-image` and starts it with `--native-route` (no supervisor route fixup). It checks
+  boot, HOME, netd's own routing, ping/DNS, F-Droid (its APK is gpg-checked against F-Droid's key
+  37D2C987…1DBA2E89) and idle RAM.
 
 ## 6. Signing keys and the signing step
 
@@ -274,13 +378,20 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
 
 ## 7. Branding and the Android trademark
 
+The target experience, with the approved mockups, is docs/ANDROID.md §3.1.
+
 - Boot animation: `bootanimation/make-bootanimation.sh` renders LordOS's crown (`assets/brand/crown.svg`, original
   LordOS art) on the LordOS dark background, fade-in + glow loop. No Android robot, no Google or LineageOS marks.
 - Settings → About: `PRODUCT_BRAND`/`MANUFACTURER`/`MODEL` = "LordOS". The LineageOS version line and the licences
   screen stay (attribution).
 - Wallpaper: LordOS's "Royal Flow" signature wallpaper as the framework default (generated at build time, not
-  committed). Accent: LordOS's default accent `#0A84FF`, set by the first-boot agent through
-  `theme_customization_overlay_packages` so Material You does not derive it from the wallpaper.
+  committed). Accent: LordOS's default accent `#0A84FF`, set by `LordOSHome` on its first start through
+  `theme_customization_overlay_packages` (with the dark theme), so Material You does not derive it from the
+  wallpaper and Android's own dialogs, permission prompts and notifications use LordOS's accent. A choice already
+  saved is kept.
+- No setup wizard (LineageSetupWizard is overridden, LordOSHome marks the device set up) and no app client in
+  the image: no launcher, no F-Droid client. Apps come from the LordOS Store's "Apps de Android" section
+  (`store/`, docs/ANDROID.md §4); the boot test installs F-Droid's client only as a test app.
 - Trademark (Google's brand guidelines): "Android" is Google's trademark. `lordos-android` stays a technical name
   (package, image files, product id) and is not shown as a product name. User-facing text says "Apps de Android en
   LordOS" / "Android apps on LordOS" (the guidelines allow "for Android"/"runs Android apps" style descriptive use;
@@ -316,3 +427,50 @@ On VM 148 `lbr-droid`, honouring `/tmp/lbr-droid.lock`: replace the images under
 check `sys.boot_completed`, home focused, `ip rule`/`ip route` from netd (no supervisor route), `ping` and F-Droid's
 index from inside, per-app blocking (`cmd connectivity` / netd firewall chain for one uid) and per-uid counters, the
 boot animation, About, wallpaper and accent; then measure §4's table with `prototype/android/measure.sh`.
+
+## 10. Troubleshooting
+
+These are the failures hit on the first lineage-23.2 build (2026-12-06, `build-host.sh`) and how each was fixed.
+Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `repo` prints "A new version of repo (2.74) is available" | the launcher in `$BUILD_ROOT/bin` is pinned at 2.71; `repo` itself (in `.repo/repo`) is the current one | harmless. To move the pin, fetch the new launcher, check that its signature is by the Repo Maintainer key, and update `REPO_SHA256` in a reviewed commit |
+| Google's download page publishes no sha256 for `repo` any more | — | `repo-tool` checks `repo.asc` against the Repo Maintainer key (fingerprint `8BB9AD79…920F5C65`, carried by the launcher itself) and our recorded sha256 |
+| `apply-waydroid-patches`: `error: project external/libva-utils not found` (also llvm-project, gmmlib, media-driver) | `repo sync -m <pin>` uses the pin for that run only; `repo info` in Waydroid's script then reads LineageOS's default manifest, which lacks Waydroid's projects | `build.sh sync` installs the pin as the active manifest (`.repo/manifests/lordos-pinned-$BASE.xml` + `repo init -m`) |
+| Waydroid `system/core/0020-ashmem-Fallback-...` "Conflicts" | LineageOS's `libcutils/ashmem-dev.cpp` gained memfd seal checks (b/498720726) after Waydroid's patch was written | ported in `patches/lineage-23.2/system/core/0002-ashmem-readlink-eperm-fallback.patch` and listed in `waydroid-replaced.txt`; `build.sh patch` fails on any other Waydroid conflict |
+| A second `build-host.sh patch` re-applies Waydroid's patches on top of themselves ("Applying" for patches already in, then "does not apply" for the rest) | `apply-waydroid-patches` detects an applied patch by author date + subject in the git log, and that check misses on a second run | `build.sh` runs Waydroid's patches once per sync (marker `.lordos-waydroid-patched`, removed by `sync`). `sync` first resets every project (`git reset --hard`) and then checks out the pin. To recover a double-patched tree, run `sync` and then `patch` |
+| `Invalid lunch combo: lordos_android_x86_64-userdebug` | Android 14+ lunch takes `<product>-<release>-<variant>` | the release comes from `vendor/lineage/vars/aosp_target_release` (`bp4a`) |
+| `Cannot locate config makefile for product "lordos_android_x86_64"` | the product lookup does not follow a symlinked `device/lordos` | `build.sh copy-device` rsyncs the device tree into the source tree (run by `patch` and before each build) |
+| `unknown variable '$(TARGET_KERNEL_PLATFORM_TARGET)'` in `vendor/lineage/build/soong/Android.bp` | LineageOS includes `BoardConfigLineage.mk` only when lunch sees a `lineage_*` product (`LINEAGE_BUILD`) | `export LINEAGE_BUILD=lordos_android_x86_64` after lunch |
+| kati: `includes non-existent modules in PRODUCT_PACKAGES: RemovePackages` | Waydroid's `device/waydroid/waydroid/Android.mk` includes its module makefiles only for `TARGET_DEVICE` `waydroid_*` | our device `Android.mk` includes `device/waydroid/waydroid/*/Android.mk` |
+| The guard freezes the build while the CPU is idle (load 73, CPU PSI 0.4 %) | the load average counts tasks waiting on disk; soong's scan of the tree on the HDD had about 200 threads in D state | the guard watches the CPU pressure (PSI) of everything but the build, and RAM, with the maintainer's OK; `GUARD_METRIC=psi-system` / `loadavg` keep the earlier rules |
+| whole-system PSI 12–25 % while the person's session is at 0 %, so the guard froze the build | the build's own threads queue for its 12 pinned CPUs | `psi-others`: the PSI of every cgroup except the build's scope |
+| 1-minute load near 70 with `CPUQuota` alone | soong (Go) and the JVM start one thread per host CPU; throttled threads stay runnable | heavy steps run under `taskset -c 0-5,10-15` (`CPUSET`) |
+| `systemctl --user stop`: "Cannot perform operation on frozen unit" | a step was stopped while the guard had its scope frozen | `systemctl --user thaw <unit>` first; the guard now thaws on exit |
+| `llvm22-min-tblgen: error while loading shared libraries: libncurses.so.5` | Waydroid's `external/llvm-project` (android-generic, for Mesa) links host tools with `-lncurses`, which resolves to ncurses 5 from the prebuilt glibc 2.17 sysroot. Debian 13 has no libncurses5 | `patches/lineage-23.2/external/llvm-project/0001-host-tools-without-ncurses.patch` drops `-lncurses`, which is unused since LLVM 19 no longer calls `setupterm()` |
+| `meson: command not found` at `MESON_MESA3D/.build.timestamp` (49 % of the build) | Waydroid's Mesa is built by `external/mesa3d/android/mesa3d_cross.mk` with the host's meson, ninja, bison, flex, glslangValidator and python3-mako, outside soong's hermetic tools | `build-host.sh deps` now lists these packages. NVK (nouveau Vulkan, Rust) is dropped so that no Rust toolchain is needed: it is removed from `BOARD_MESA3D_VULKAN_DRIVERS`, and `vulkan.nouveau` from Waydroid's `device.mk` (`patches/lineage-23.2/device/waydroid/waydroid/0001-no-nvk.patch`; kati otherwise fails with "non-existent modules in PRODUCT_PACKAGES: vulkan.nouveau") |
+| Mesa's meson: `Unable to detect linker` / `ld.lld: not found` | `mesa3d_cross.mk` writes an `ld.lld` wrapper that runs `ld.lld` from PATH, i.e. a host lld | `patches/lineage-23.2/external/mesa3d/0001-prebuilt-ld-lld.patch` runs the prebuilt clang's own `ld.lld` |
+| First boot: `apexd-bootstrap: Failed to pre-allocate loop devices ... /dev/loop-control`, then `DM_DEV_CREATE failed for [com.android.crashrecovery]: Bad file descriptor`, then `reboot,bootloader,bootstrap-apexd-failed` | the container has no `/dev/loop-control` or `/dev/device-mapper`; Android 14+ (no flattened APEXes) needs loop devices to mount APEXes, which (inferred) a user namespace cannot configure anyway | flattened APEXes in the image (§3.5): `flatten-apex.py` unpacks the payloads and our apexd patch bind-mounts them (`ro.lordos.apex.flattened=true`) |
+| Waydroid's 23.2 board builds `system.img` as erofs | — | our `BoardConfig.mk` sets ext4, because lord-droid and `sign.sh` accept ext4 only |
+| Android 16 has no `system/etc/init/bpfloader.rc`; lord-droid's edit of it failed | netbpfload runs from the Tethering APEX | lord-droid edits that file only when it exists. Waydroid's base-patches-36 already let netbpfload/netd run without `bpf(2)` |
+| The images built after `flatten-apex.py` are the same size and have no `/system/apex/<name>/` folders | `build_image.py` packs only the files named in `obj/PACKAGING/<image>_intermediates/file_list.txt` (`--input-directory-filter-file`), so files added to the staging tree by hand are left out. system_ext sits in the system image here (`out/system/system_ext`), so `out/system_ext/apex` does not exist | `flatten-apex.py` adds every unpacked entry to the system or vendor file list and also scans `system/system_ext` and `system/product`. `collect` checks with `debugfs_static` that each unpacked APEX's `apex_manifest.pb` is in the image, and fails otherwise |
+| init: `cannot set attribute for keystore2: setrlimit(8, {rlim_cur=18446744073709551615, ...}) failed: Operation not permitted`, then `critical process 'keystore2' exited 4 times before boot completed` | init.rc lowers init's own memlock limit to 64 KiB (soft and hard); in lord-droid's user namespace init has no CAP_SYS_RESOURCE over the host, so a service's `rlimit memlock` above that (keystore2: unlimited, netd: 1 GiB) fails, and init aborts the service before it runs (exit status 6, no log line of its own) | `patches/lineage-23.2/system/core/0003-init-rlimit-clamp-in-userns.patch`: on EPERM init clamps the service's limit to the hard limit it has and logs `setrlimit(8) clamped to the hard limit 65536`. The hard limit is not widened |
+| `lord-droid shell` early in boot: `nsenter: failed to execute /system/bin/sh: No such file or directory`, and an empty `logcat` | Android 16's apexd-bootstrap mounts the bootstrap APEXes on `/bootstrap-apex`, which only the bootstrap mount namespace sees as `/apex`; init's own namespace has an empty `/apex` until apexd's second stage, so nothing that needs the runtime APEX's linker runs there | not a fault. `tests/boot-check.sh` reads logcat from inside logd's namespaces (`live_logcat`) every 3 s during boot and keeps the last copy as `logcat-live.txt` |
+| `reboot,bpfloader-failed` after `Error when loading /system/etc/bpf/bpfRingbufProg.bpf: Operation not permitted` | the platform loader (`system/bpf/loader/bpfloader.rs`) panics on a `critical` program and on `mkdir /sys/fs/bpf/vendor`; in the user namespace `bpf(2)` is refused and no bpffs can be mounted. Waydroid's no-bpf patch covers only the legacy C++ part | `patches/lineage-23.2/system/bpf/0001-bpfloader-no-bpffs-in-container.patch`: when `/sys/fs/bpf` is not a bpffs, the loader logs and goes on without the programs |
+| netd crashes in a loop (`sys.init.updatable_crashing=1`); tombstone in `DnsProxyListener::DnsProxyListener()`, `resolveIsUidNetworkingBlockedFn: ADnsHelper_init failed No such file or directory` | the resolver aborts when the tethering module's BPF maps are missing; there are none without bpf | `patches/lineage-23.2/packages/modules/DnsResolver/0001-no-bpf-maps-no-uid-blocking.patch`: on ENOENT, DNS runs without per-uid networking blocks (that firewall needs the same BPF maps, so it does not exist in the container anyway) |
+| aconfigd: `Failed to initialize platform storage in post-fs: failed to copy file ... to /metadata/aconfig/maps/system.package.map` | `/metadata` is part of the read-only system image in the container | open: flags fall back to their built-in values; not a boot blocker so far |
+| boot-check: `rm: cannot remove .../data.lordos-image-test/user/0: Device or resource busy` | Android's `/data/data` → `/data/user/0` bind reached the host's mount namespace (lord-droid bug, fixed on fix/droid-mount-propagation 42979c6: container binds are made private) | merged into image/build-23.2; `boot-check.sh` also lazily unmounts anything left under its own TEST data directory and moves directories with `mv -T` |
+| Native routing: no internet for apps (ping and DNS fail) while ConnectivityService shows eth0 validated as the default network; netd logs `Error adding IPv4 rule: Invalid argument` and `failed to add users on interface eth0 of netId 100` | lord-droid's user namespace maps only uids 0..1048575, and the kernel refuses a fib rule whose uid range names an unmapped uid; netd's per-app default-network rules cover 0-4294967294, so they are never created and every unmarked socket falls through to `unreachable` | `patches/lineage-23.2/system/netd/0001-uid-rules-clamped-to-userns-map.patch`: `modifyIpRule` clamps uid ranges to the highest uid in `/proc/self/uid_map` (a range wholly outside it matches nobody and is skipped). Checked on the local test VM: ping and DNS work with `--native-route`, no supervisor route |
+| system_server aborts at `systemReady`: `Signature\|privileged permissions not in privileged permission allowlist: {org.lordos.home ...}` | a privileged app's signature\|privileged permissions must be allowlisted | `privapp-permissions-org.lordos.home.xml` (prebuilt_etc, required by LordOSHome) |
+| AOSP `Provision` in `PRODUCT_PACKAGES` but not installed | LineageSetupWizard's `overrides` still remove it, even though the wizard is itself overridden by LordOSHome | LordOSHome marks the device set up itself (`device_provisioned`, `user_setup_complete`) |
+| Multi-window: no Android window ever appears in the LordOS session although the app runs (`waydroid.open_windows=0`) | Waydroid's hwcomposer stays in closed mode until `waydroid.active_apps` names an app | `lord-droid app <uid> launch <package>` sets it and starts the app (boot-check uses it) |
+| Multi-window: LordOSHome shows as a full-screen "Home" window over the apps | the hwcomposer reads `waydroid.blacklist_apps` once, when it opens; a value set later is ignored | `waydroid.blacklist_apps=org.lordos.home` in the product's properties |
+| Multi-window: an app opens as a window the size of the whole display, although `display_settings.xml` makes the display freeform (`cmd window get-display-windowing-mode` = freeform) | Android 16 keeps the DefaultTaskDisplayArea fullscreen and puts freeform tasks in a "Desk" root task; a plain `am start` lands fullscreen while no desk is active, and entering the desk by default needs desktop-experience aconfig flags that are off | `lord-droid app launch` starts the app with `am start --windowingMode 5`: it joins the desk with its own size (921x576 on a 1280x800 display) and windows it opens follow it; no settings or flags needed (checked on a fresh /data) |
+| Multi-window: right after a boot, an app runs but gets no LordOS window (a relaunch later works) | `android.software.print` was still declared with PrintSpooler trimmed away, so PrintManagerService waited for a spooler bind on system_server's shared `android.bg` thread, and WayDroidService queued its task events there behind it: the hwcomposer heard of no task for 20 s or more | `lordos-no-printing.xml` (`<unavailable-feature name="android.software.print"/>`, product/etc/permissions) and lineage-sdk 0001: WayDroidService's task events, HAL resync and window-mode work run on their own `WayDroidTasks` thread |
+| Multi-window: a second app opens as a window bigger than the screen | an app whose launcher activity opens its real activity in a new task (a trampoline, e.g. DocumentsUI): the task first draws at the desk's placement, then Android gives it the display's bounds, or nearly | hwcomposer 0008: a new card's frames are watched for 5 s, and the first wider or taller than 90 % of the display, or past it, gets one resize to 72 % of the display, centred; never again, so a window the person maximizes later stays maximized. boot-check opens DocumentsUI and fails on any freeform window past the display or over 90 % of it |
+| Multi-window: the first click on a window that is not in front only raises it; the app shows the press but never the click | the press made the hwcomposer move Android's focus (setFocusedTask), and a gesture that starts during the TO_FRONT transition that follows is lost; besides, `wl_pointer.enter`'s position was ignored, so a click with no motion before it went to where the pointer last was | hwcomposer 0008: such a press waits until Android reports the task focused (at most 300 ms) plus 150 ms, then goes in; the enter position goes to Android as a motion. Checked both ways between F-Droid and DocumentsUI: one click raises the window and acts |
+| Multi-window: after a warm boot no new window ever appears and every card freezes (about 1 boot in 5) | lock inversion: hwc_set held windowsMutex while window::create waited (roundtrip on 0001's private queue) for a card's initial configure, which only the Wayland thread dispatches; with two cards created in one hwc_set (a restored task and a launched one), the first card's configure handler parked on windowsMutex and the second card's configure sat queued behind it | hwcomposer 0008: hwc_set creates task cards without waiting; a card takes no buffer (layers or its background) until its configure is acked, and the configure handler asks for a frame (want_frame). The full-UI window, created without the lock, still waits. 10 warm boots: F-Droid's own window every time, 9 of them with two cards created in one hwc_set, no hwc_set stuck in two stack dumps 3 s apart |
+| Tests: the hwcomposer's lines are missing from logcat a minute after boot | logd's 256 KiB buffer; logd ignores `ro.logd.size` on a debuggable build unless `ro.hardware.type` is automotive or desktop | TEST (userdebug) images run `logcat -G 8M` once logd is up (`lordos-test-logd.rc`, PRODUCT_PACKAGES_DEBUG); user builds keep the default |
+| LordOS's accent not used by Android's dialogs | SystemUI writes its own `theme_customization_overlay_packages` (colours from the wallpaper) before HOME runs | LordOSHome applies LordOS's look once, keyed on its own `lordos_look_applied` flag |
+| boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |

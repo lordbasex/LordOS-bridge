@@ -196,6 +196,47 @@ int main(void) {
         CHECK(droid_pasta_argv(pa, DROID_PASTA_ARGS, "", "b", "c") < 0);
         CHECK(droid_pasta_argv(pa, DROID_PASTA_ARGS, "a", NULL, "c") < 0);
     }
+    /* mount propagation: the container's mounts must all be private before Android runs (the gate), and what is
+     * left on the host under the person's directories is found by mount point */
+    {
+        /* the leak seen on the test VM: /data bound from the host's / and still in its peer group */
+        const char *leak = "617 607 8:3 /var/lib/lordos/android/1000/data /data rw,relatime shared:1 - ext4 /dev/sda3 rw\n";
+        const char *slave = "70 68 0:25 / /run rw,nosuid master:5 - tmpfs tmpfs rw\n";
+        const char *both = "71 68 0:25 / /run rw shared:9 master:5 propagate_from:2 - tmpfs tmpfs rw\n";
+        const char *priv = "607 68 7:0 / / ro,nodev,relatime,idmapped - ext4 /dev/loop0 ro\n";
+        const char *unb = "72 68 0:40 / /x rw unbindable - tmpfs tmpfs rw\n";
+        const char *fake = "73 68 0:40 / /shared:1 rw - tmpfs shared:1 rw\n";     /* the word elsewhere on the line */
+        CHECK(droid_mountinfo_propagates(leak) == 1);
+        CHECK(droid_mountinfo_propagates(slave) == 1);
+        CHECK(droid_mountinfo_propagates(both) == 1);
+        CHECK(droid_mountinfo_propagates(priv) == 0);
+        CHECK(droid_mountinfo_propagates(unb) == 0);
+        CHECK(droid_mountinfo_propagates(fake) == 0);
+        CHECK(droid_mountinfo_propagates("1 2 3:4 / /x rw shared:1\n") == -1);   /* no separator: malformed */
+        CHECK(droid_mountinfo_propagates("1 2 3:4\n") == -1);
+        CHECK(droid_mountinfo_propagates("") == -1);
+        CHECK(droid_mountinfo_propagates(NULL) == -1);
+        char mp[64];
+        CHECK(!droid_mountinfo_point(leak, mp, sizeof mp) && !strcmp(mp, "/data"));
+        CHECK(!droid_mountinfo_point("5 1 8:3 / /var/lib/lordos/android/1000/data/user/0 rw shared:1 - ext4 x rw\n",
+                                     mp, sizeof mp) && !strcmp(mp, "/var/lib/lordos/android/1000/data/user/0"));
+        CHECK(!droid_mountinfo_point("5 1 8:3 / /a\\040b\\134c rw - ext4 x rw\n", mp, sizeof mp) && !strcmp(mp, "/a b\\c"));
+        CHECK(droid_mountinfo_point("5 1 8:3 / /a\\000b rw - ext4 x rw\n", mp, sizeof mp) < 0);     /* NUL */
+        CHECK(droid_mountinfo_point("5 1 8:3 / /a\\09 rw - ext4 x rw\n", mp, sizeof mp) < 0);       /* bad escape */
+        CHECK(droid_mountinfo_point("5 1 8:3 / rel rw - ext4 x rw\n", mp, sizeof mp) < 0);
+        CHECK(droid_mountinfo_point("5 1 8:3 / /0123456789 rw - ext4 x rw\n", mp, 8) < 0);            /* too long */
+        const char *d = "/var/lib/lordos/android/1000/data";
+        CHECK(droid_path_beneath("/var/lib/lordos/android/1000/data", d));
+        CHECK(droid_path_beneath("/var/lib/lordos/android/1000/data/user/0", d));
+        CHECK(!droid_path_beneath("/var/lib/lordos/android/1000/database", d));
+        CHECK(!droid_path_beneath("/var/lib/lordos/android/1000", d));
+        CHECK(!droid_path_beneath("/var/lib/lordos/android/1000/data/../x", d));
+        CHECK(!droid_path_beneath("/var/lib/lordos/android/1000/data/x/..", d));
+        CHECK(droid_path_beneath("/var/lib/lordos/android/1000/data/..x", d));
+        CHECK(!droid_path_beneath("/x", "/"));
+        CHECK(!droid_path_beneath("/x/", "/x/"));
+        CHECK(!droid_path_beneath("/x", NULL) && !droid_path_beneath(NULL, "/x"));
+    }
     if (fails) return 1;
     puts("droid-test: ok");
     return 0;

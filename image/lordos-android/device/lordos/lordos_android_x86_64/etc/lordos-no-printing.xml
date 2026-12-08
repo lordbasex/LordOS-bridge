@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lordos-android has no print spooler (LordOSSlim removes PrintSpooler: printing goes through LordOS).
+     Declaring the feature anyway starts PrintManagerService, which then waits for a spooler that never
+     binds on system_server's shared background thread, and every job queued there after it (the task
+     events WayDroidService pushes to the hwcomposer among them) is held back. -->
+<permissions>
+    <unavailable-feature name="android.software.print" />
+</permissions>
