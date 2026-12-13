@@ -262,9 +262,10 @@ else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
 # null read on a 24.0 first boot)
 if [ -n "$LOCALE" ]; then
     PL=$(sh_ getprop persist.sys.locale | tr -d '\r') SL=$(sh_ settings get system system_locales | tr -d '\r')
-    CL=$(sh_ getprop ro.product.locale | tr -d '\r')
-    if [ "$PL" = "$LOCALE" ] && [ "${SL%%,*}" = "$LOCALE" ]; then log "PASS locale: system_locales=$SL persist.sys.locale=$PL"
-    else log "FAIL locale: system_locales=${SL:-?} persist.sys.locale=${PL:-?} (asked $LOCALE; ro.product.locale=$CL)"; fi
+    # the locale Android actually runs with (its global configuration, e.g. "es_AR" in "[es_AR]")
+    CL=$(sh_ dumpsys activity activities | sed -n 's/.*mGlobalConfig={[^[]*\[\([a-zA-Z_]*\).*/\1/p' | head -1 | tr _ -)
+    if [ "$PL" = "$LOCALE" ] && [ "${SL%%,*}" = "$LOCALE" ]; then log "PASS locale: system_locales=$SL persist.sys.locale=$PL configuration=$CL"
+    else log "FAIL locale: system_locales=${SL:-?} persist.sys.locale=${PL:-?} configuration=${CL:-?} (asked $LOCALE)"; fi
 fi
 # SystemUI must not crash in the first session (QA 2026-12-13: "Expected desk in display: 0" in wmshell.main on a
 # first boot); later cases kill the composer on purpose, so this looks only at the boot so far
