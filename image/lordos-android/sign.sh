@@ -180,10 +180,14 @@ done
 grep -qx 'ro.build.tags=release-keys' "$TF/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
 if grep -qs 'test-keys' "$TF/SYSTEM/build.prop" "$TF/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
 extract "$TF/SYSTEM/etc/security/otacerts.zip" "$SAFE/ota"
-for c in "$SAFE"/ota/*; do
+# (the releasetools store each certificate under its full source path, e.g. dev/shm/lordos-keys.*/releasekey.x509.pem)
+otan=0
+while IFS= read -r -d '' c; do
+    otan=$((otan + 1))
     d=$(openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1)
-    grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c##*/}" >&2; bad=1; }
-done
+    grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c#"$SAFE"/ota/}" >&2; bad=1; }
+done < <(find "$SAFE/ota" -type f -print0)
+[ "$otan" -gt 0 ] || { echo "no OTA certificate in otacerts.zip" >&2; bad=1; }
 [ "$bad" -eq 0 ] || die "verification failed; no image written"
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
 
