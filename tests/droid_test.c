@@ -1,10 +1,12 @@
 /* droid_test.c — lord-droid's pure logic: uid ranges, idmap lines, names, paths, properties. */
 #include "../android/launcher/droid.h"
+#include "../store/fdroid/crypto.h"
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/sysmacros.h>
@@ -16,7 +18,170 @@
 static int fails;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); fails++; } } while (0)
 
+/* droid_app_seal (the TOCTOU fix of 2026-12-08): pm only ever reads an immutable copy whose SHA-256 was checked */
+static int seal_tests(void) {
+    static const char data[] = "PK\3\4 not really an apk, only bytes to hash";
+    const unsigned long long n = sizeof data - 1;
+    char hex[65];
+    { /* a plain memfd with a hash that isn't its own */
+        int t = memfd_create("t", MFD_CLOEXEC);
+        if (t < 0 || write(t, data, n) != (ssize_t)n) return 1;
+        int why;
+        int fd = droid_app_seal(t, n, "0000000000000000000000000000000000000000000000000000000000000000", &why);
+        CHECK(fd < 0 && why == DROID_APP_MISMATCH);
+        close(t);
+    }
+    {
+        char path[] = "/tmp/droid-seal-XXXXXX";
+        int f = mkstemp(path);
+        if (f < 0 || write(f, data, n) != (ssize_t)n) return 1;
+        unlink(path);
+        uint8_t d[32];
+        sha256(data, n, d);
+        hex_encode(d, 32, hex);
+        int why = 0;
+        int fd = droid_app_seal(f, n, hex, &why);
+        CHECK(fd >= 0 && fd != f);
+        CHECK(fd >= 0 && droid_app_sealed(fd));
+        CHECK(fd >= 0 && (fcntl(fd, F_GET_SEALS) & F_SEAL_SEAL));
+        /* the source rewritten afterwards: the copy keeps the checked bytes */
+        CHECK(pwrite(f, "XXXX", 4, 0) == 4);
+        char back[sizeof data];
+        CHECK(fd >= 0 && pread(fd, back, n, 0) == (ssize_t)n && !memcmp(back, data, n));
+        CHECK(fd >= 0 && write(fd, "y", 1) < 0);                 /* sealed against writes */
+        CHECK(fd >= 0 && ftruncate(fd, 1) < 0);                  /* and shrinking */
+        /* wrong size, uppercase hash, a size changed under us */
+        CHECK(droid_app_seal(f, n - 1, hex, &why) < 0 && why == DROID_APP_ARGS);
+        char up[65];
+        for (int i = 0; i < 65; i++) up[i] = (char)(hex[i] >= 'a' && hex[i] <= 'f' ? hex[i] - 32 : hex[i]);
+        CHECK(droid_app_seal(f, n, up, &why) < 0 && why == DROID_APP_ARGS);
+        /* a memfd already sealed (admin.c's) is used as it is, after its hash is checked */
+        int m = fd >= 0 ? fd : -1;
+        int fd2 = m >= 0 ? droid_app_seal(m, n, hex, &why) : -1;
+        CHECK(fd2 == m);
+        /* a sealed memfd with other bytes than the hash: refused */
+        CHECK(m >= 0 && droid_app_seal(m, n, "0000000000000000000000000000000000000000000000000000000000000000", &why) < 0 && why == DROID_APP_MISMATCH);
+        /* a pipe isn't a regular file */
+        int pp[2];
+        CHECK(!pipe(pp) && droid_app_seal(pp[0], n, hex, &why) < 0 && why == DROID_APP_ARGS);
+        close(pp[0]); close(pp[1]);
+        if (fd >= 0) close(fd);
+        close(f);
+    }
+    return 0;
+}
+
+/* a scripted loop device: each call takes the next errno from its list (0: success) */
+typedef struct { const int *gf, *op, *cf; int igf, iop, icf, slept, sleeps, closed; } FakeLoop;
+static int fl_next(const int *l, int *i) { int e = l[*i]; if (e != -2) (*i)++; return e; }   /* -2: repeat forever */
+static int fl_get_free(void *u) { FakeLoop *f = u; int e = fl_next(f->gf, &f->igf); if (e == -2) e = f->gf[f->igf]; if (e > 0) { errno = e; return -1; } return 7; }
+static int fl_open(void *u, const char *d) { FakeLoop *f = u; (void)d; int e = fl_next(f->op, &f->iop); if (e > 0) { errno = e; return -1; } return 42; }
+static int fl_conf(void *u, int fd) { FakeLoop *f = u; (void)fd; int e = fl_next(f->cf, &f->icf); if (e > 0) { errno = e; return -1; } return 0; }
+static void fl_close(void *u, int fd) { (void)fd; ((FakeLoop *)u)->closed++; }
+static void fl_sleep(void *u, int ms) { ((FakeLoop *)u)->slept += ms; ((FakeLoop *)u)->sleeps++; }
+static const DroidLoopOps fl_ops = { fl_get_free, fl_open, fl_conf, fl_close, fl_sleep };
+
+static void t_loop(void) {
+    char dev[32];
+    int err;
+    /* udev not settled: the node is missing twice, then there */
+    static const int g1[] = { 0, 0, 0, 0 }, o1[] = { ENOENT, ENOENT, 0 }, c1[] = { 0 };
+    FakeLoop f = { g1, o1, c1, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f, dev, sizeof dev, &err) == 42 && !strcmp(dev, "/dev/loop7") && f.sleeps == 2 && f.slept == 30);
+    /* another process took the device (EBUSY at configure), then loop-control answered EBUSY once */
+    static const int g2[] = { 0, EBUSY, 0 }, o2[] = { 0, 0 }, c2[] = { EBUSY, 0 };
+    FakeLoop f2 = { g2, o2, c2, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f2, dev, sizeof dev, &err) == 42 && f2.closed == 1 && f2.sleeps == 2);
+    /* never ready: bounded, the last errno reported, about 3 s of waiting in all */
+    static const int g3[] = { 0, -2 }, o3[] = { ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO }, c3[] = { 0 };
+    FakeLoop f3 = { g3, o3, c3, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f3, dev, sizeof dev, &err) == -1 && err == ENXIO && f3.sleeps == DROID_LOOP_TRIES - 1 &&
+          f3.slept >= 2000 && f3.slept <= 5000);
+    /* any other error: no retry */
+    static const int g4[] = { EPERM }, o4[] = { 0 }, c4[] = { 0 };
+    FakeLoop f4 = { g4, o4, c4, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f4, dev, sizeof dev, &err) == -1 && err == EPERM && f4.sleeps == 0);
+    static const int g5[] = { 0 }, o5[] = { 0 }, c5[] = { EINVAL };
+    FakeLoop f5 = { g5, o5, c5, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f5, dev, sizeof dev, &err) == -1 && err == EINVAL && f5.closed == 1 && f5.sleeps == 0);
+    static const char PD[] = "Character devices:\n  1 mem\n  7 vcs\n 10 misc\n\nBlock devices:\n  7 loop\n  8 sd\n";
+    static const char PD2[] = "Character devices:\n  7 loop\n\nBlock devices:\n  8 sd\n259 blkext\n";
+    CHECK(droid_devices_has_loop(PD, sizeof PD - 1) && !droid_devices_has_loop(PD2, sizeof PD2 - 1) && !droid_devices_has_loop("", 0));
+    CHECK(droid_loop_backoff_ms(0) == 10 && droid_loop_backoff_ms(1) == 20 && droid_loop_backoff_ms(6) == 640 && droid_loop_backoff_ms(20) == 640);
+}
+
 int main(void) {
+    /* readiness: dropped while Android restarts its system services, set again once they and the launcher are back */
+    CHECK(droid_ready_next(1, 1, 0, 0) == 1);
+    CHECK(droid_ready_next(1, 0, 0, 0) == 0);
+    CHECK(droid_ready_next(1, 0, 4242, 0) == 0);
+    CHECK(droid_ready_next(0, 1, 4242, 0) == 1);
+    CHECK(droid_ready_next(0, 1, 4242, 4242) == 0);       /* the old launcher, still dying */
+    CHECK(droid_ready_next(0, 1, 4343, 4242) == 1);
+    CHECK(droid_ready_next(0, 0, 4343, 4242) == 0);       /* launcher found but system_server not back */
+    CHECK(droid_ready_next(0, 1, 0, 0) == 0);
+    {   /* droid_proc_role_ok: the uids, not the self-written name, say which process is Android's */
+        const uid_t B = 0x40000000u;
+        char ss[256], ln[256];
+        snprintf(ss, sizeof ss, "Name:\tsystem_server\nUmask:\t0077\nUid:\t%u\t%u\t%u\t%u\nGid:\t%u\t%u\t%u\t%u\n",
+                 B + 1000, B + 1000, B + 1000, B + 1000, B + 1000, B + 1000, B + 1000, B + 1000);
+        CHECK(droid_proc_role_ok(ss, strlen(ss), B, DROID_ROLE_SYSTEM_SERVER) == 1);
+        CHECK(droid_proc_role_ok(ss, strlen(ss), B, DROID_ROLE_LAUNCHER) == 0);
+        CHECK(droid_proc_role_ok(ss, strlen(ss), B + 0x100000u, DROID_ROLE_SYSTEM_SERVER) == 0);   /* another person's */
+        CHECK(droid_proc_role_ok(ss, strlen("Name:\tsystem_server\nUmask:\t0077\nUid:\t"), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Name:\tx\nUid:\t%u\t%u\t%u\t%u\n", B + 10123, B + 10123, B + 10123, B + 10123);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 1);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u", B + 110123, B + 110123, B + 110123, B + 110123);   /* user 1, no \n */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 1);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 2000, B + 2000, B + 2000, B + 2000);         /* shell */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 9999, B + 9999, B + 9999, B + 9999);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 20000, B + 20000, B + 20000, B + 20000);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 0x100000u + 10123, B + 0x100000u + 10123,
+                 B + 0x100000u + 10123, B + 0x100000u + 10123);                                         /* past the map */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", 10123, 10123, 10123, 10123);                  /* below base */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 1000, B, B + 1000, B + 1000);             /* uids differ */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\n", B + 1000, B + 1000, B + 1000);                    /* three ids */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\t5\n", B + 1000, B + 1000, B + 1000, B + 1000);    /* five ids */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("Uid:\t99999999999\t99999999999\t99999999999\t99999999999\n", 53, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("Uid:\t-1\t-1\t-1\t-1\n", 17, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("Name:\tx\n", 8, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("", 0, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok(NULL, 10, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "XUid:\t%u\t%u\t%u\t%u\n", B + 1000, B + 1000, B + 1000, B + 1000);     /* not the line's start */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 1000, B + 1000, B + 1000, B + 1000);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, 7) == 0);
+        /* droid_stale_next: the old launcher's pid is skipped for DROID_STALE_S after the drop, then forgotten */
+        CHECK(droid_stale_next(4242, 100.0, 100.5) == 4242);
+        CHECK(droid_stale_next(4242, 100.0, 100.0 + DROID_STALE_S - 0.1) == 4242);
+        CHECK(droid_stale_next(4242, 100.0, 100.0 + DROID_STALE_S) == 0);
+        CHECK(droid_stale_next(4242, 100.0, 1e6) == 0);
+        CHECK(droid_stale_next(0, 100.0, 100.5) == 0);
+        /* a new launcher that reuses the old host pid becomes ready once the skip has expired */
+        int st = droid_stale_next(4242, 100.0, 161.0);
+        CHECK(droid_ready_next(0, 1, 4242, st) == 1);
+    }
+    CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
+    CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android/x\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
+    CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/system.slice/lordos-android-10000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/user.slice/x\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("1:name=systemd:/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "android"));
+    CHECK(!droid_cgroup_owns("0::/a\n", "/sys/fs/cgroup/android"));
+    CHECK(!droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroupx/system.slice/lordos-android-1000.service/android"));
+    CHECK(!droid_cgroup_owns("0::/\n", "/sys/fs/cgroup"));
+    if (seal_tests()) fails++;
     CHECK(!droid_uid_ok(0));
     CHECK(!droid_uid_ok(999));
     CHECK(droid_uid_ok(1000));
@@ -319,6 +484,123 @@ int main(void) {
         CHECK(!droid_gid_private(0, 1000, "ana", none, NULL, 0));
         CHECK(!strcmp(DROID_SHARED_IN, "media/0/LordOS"));
     }
+    {   /* app install | remove (appinst.c) */
+        unsigned long long v = 0;
+        CHECK(droid_app_pkg_ok("org.example.hello"));
+        CHECK(droid_app_pkg_ok("a.b"));
+        CHECK(droid_app_pkg_ok("Org.Ex_1.z9"));
+        CHECK(!droid_app_pkg_ok("hello"));                 /* one segment */
+        CHECK(!droid_app_pkg_ok("android"));
+        CHECK(!droid_app_pkg_ok("org..x"));
+        CHECK(!droid_app_pkg_ok(".org.x"));
+        CHECK(!droid_app_pkg_ok("org.x."));
+        CHECK(!droid_app_pkg_ok("org.1x"));
+        CHECK(!droid_app_pkg_ok("org.x;rm"));
+        CHECK(!droid_app_pkg_ok("org.x y"));
+        CHECK(!droid_app_pkg_ok("org.x\n"));
+        CHECK(!droid_app_pkg_ok("-i.x"));
+        CHECK(!droid_app_pkg_ok(""));
+        CHECK(!droid_app_pkg_ok(NULL));
+        char longp[260];
+        memset(longp, 'a', sizeof longp);
+        longp[1] = '.';
+        longp[200] = 0;
+        CHECK(droid_app_pkg_ok(longp));
+        longp[200] = 'a';
+        longp[201] = 0;
+        CHECK(!droid_app_pkg_ok(longp));                   /* 201 bytes */
+        CHECK(!droid_app_num("1", 100, &v) && v == 1);
+        CHECK(!droid_app_num("9223372036854775807", 9223372036854775807ull, &v) && v == 9223372036854775807ull);
+        CHECK(droid_app_num("9223372036854775808", 9223372036854775807ull, &v));
+        CHECK(droid_app_num("18446744073709551616", 18446744073709551615ull, &v));
+        CHECK(!droid_app_num("2147483648", DROID_APP_SIZE_MAX, &v) && v == 2147483648ull);
+        CHECK(droid_app_num("2147483649", DROID_APP_SIZE_MAX, &v));
+        CHECK(droid_app_num("0", 100, &v));
+        CHECK(droid_app_num("01", 100, &v));
+        CHECK(droid_app_num("-1", 100, &v));
+        CHECK(droid_app_num("+1", 100, &v));
+        CHECK(droid_app_num("1 ", 100, &v));
+        CHECK(droid_app_num("", 100, &v));
+        CHECK(droid_app_num("0x10", 100, &v));
+        CHECK(droid_app_removable("org.example.hello"));
+        CHECK(droid_app_removable("androidx.example"));
+        CHECK(!droid_app_removable("com.android.settings"));
+        CHECK(!droid_app_removable("org.lineageos.jelly"));
+        CHECK(!droid_app_removable("org.lordos.home"));
+        CHECK(!droid_app_removable("android"));
+        CHECK(!droid_app_removable("org.x;y"));
+        CHECK(droid_app_removable("com.androidx.y"));      /* only the "com.android." namespace */
+        CHECK(droid_pm_status("Success\n") == 0);
+        CHECK(droid_pm_status("Performing Streamed Install\r\nSuccess\r\n") == 0);
+        CHECK(droid_pm_status("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]\n") == 1);
+        CHECK(droid_pm_status("Success\nFailure [X]\n") == 1);
+        CHECK(droid_pm_status("Error: Unknown option: -i\n") == 1);
+        CHECK(droid_pm_status("") == -1);
+        CHECK(droid_pm_status("Successful\n") == -1);
+        CHECK(droid_pm_status("cmd: Can't find service: package\n") == -1);
+        CHECK(droid_pkg_version("package:org.a.b versionCode:12\n", "org.a.b", &v) == 1 && v == 12);
+        CHECK(droid_pkg_version("package:org.a.bc versionCode:123\npackage:org.a.b versionCode:12\n", "org.a.b", &v) == 1 && v == 12);
+        CHECK(droid_pkg_version("package:org.a.bc versionCode:123\n", "org.a.b", &v) == 0);
+        CHECK(droid_pkg_version("", "org.a.b", &v) == 0);
+        CHECK(droid_pkg_version("package:org.a.b versionCode:4294967301\n", "org.a.b", &v) == 1 && v == 4294967301ull);
+        CHECK(droid_pkg_version("package:org.a.b versionCode:12\npackage:org.a.b versionCode:13\n", "org.a.b", &v) == -1);
+        CHECK(droid_pkg_version("package:org.a.b versionCode:12x\n", "org.a.b", &v) == -1);
+        CHECK(droid_pkg_version("package:org.a.b versionCode:012\n", "org.a.b", &v) == -1);
+        CHECK(droid_pkg_version("package:org.a.b\n", "org.a.b", &v) == -1);
+        CHECK(droid_pkg_version("Exception occurred\n", "org.a.b", &v) == -1);
+        CHECK(droid_pkg_version("package:org.a.b versionCode:12 uid:10050\n", "org.a.b", &v) == -1);
+        CHECK(droid_pkg_listed("package:org.a.b\n", "org.a.b") == 1);
+        CHECK(droid_pkg_listed("package:org.a.bc\npackage:xorg.a.b\n", "org.a.b") == 0);
+        CHECK(droid_pkg_listed("", "org.a.b") == 0);
+        CHECK(droid_pkg_listed("\n", "org.a.b") == 0);
+        CHECK(droid_pkg_listed("Error: no service\n", "org.a.b") == -1);
+        CHECK(droid_pkg_listed("package:org.a.b versionCode:1\n", "org.a.b") == -1);
+        char sb[256];
+        const char *s0 = "pid=9\nlauncher_s=1.00\nshared=on\n";
+        CHECK(droid_state_busy(s0, strlen(s0), 1, sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nlauncher_s=1.00\nshared=on\nbusy=install\n"));
+        const char *s1 = "pid=9\nbusy=install\nshared=on\nbusy=install";
+        CHECK(droid_state_busy(s1, strlen(s1), 1, sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nshared=on\nbusy=install\n"));
+        CHECK(droid_state_busy(s1, strlen(s1), 0, sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nshared=on\n"));
+        CHECK(droid_state_busy("", 0, 0, sb, sizeof sb) == 0 && !sb[0]);
+        CHECK(droid_state_busy(s0, strlen(s0), 1, sb, 20) == -1);
+        const char *av[24];
+        CHECK(droid_app_argv(DROID_APP_STEP_INSTALL, "42", "1000", av, 24) == 11);
+        CHECK(!strcmp(av[0], "/usr/bin/nsenter") && !strcmp(av[2], "42") && !strcmp(av[3], "-a") &&
+              !strcmp(av[4], "/system/bin/cmd") && !strcmp(av[5], "package") && !strcmp(av[6], "install") &&
+              !strcmp(av[7], "-S") && !strcmp(av[8], "1000") && !strcmp(av[9], "-i") && !strcmp(av[10], "org.lordos.store") && !av[11]);
+        CHECK(droid_app_argv(DROID_APP_STEP_VERSION, "42", "org.a.b", av, 24) == 10 && !strcmp(av[8], "--show-versioncode") && !strcmp(av[9], "org.a.b"));
+        CHECK(droid_app_argv(DROID_APP_STEP_SYSTEM, "42", "org.a.b", av, 24) == 10 && !strcmp(av[8], "-s"));
+        CHECK(droid_app_argv(DROID_APP_STEP_LISTED, "42", "org.a.b", av, 24) == 9 && !strcmp(av[8], "org.a.b"));
+        CHECK(droid_app_argv(DROID_APP_STEP_UNINSTALL, "42", "org.a.b", av, 24) == 8 && !strcmp(av[6], "uninstall"));
+        CHECK(droid_app_argv(99, "42", "x", av, 24) == -1);
+        CHECK(droid_app_argv(DROID_APP_STEP_INSTALL, "42", "1", av, 8) == -1);
+        for (int stp = 0; stp <= DROID_APP_STEP_UNINSTALL; stp++) {      /* never a shell */
+            int k = droid_app_argv(stp, "42", "org.a.b", av, 24);
+            for (int j = 0; j < k; j++) CHECK(!strstr(av[j], "/sh") && strcmp(av[j], "-c"));
+        }
+        /* the busy marker and the state lock */
+        char dir[] = "/tmp/droid-test-XXXXXX";
+        if (mkdtemp(dir)) {
+            char bp[128];
+            CHECK(!droid_busy_marker(dir));
+            snprintf(bp, sizeof bp, "%s/busy", dir);
+            FILE *f = fopen(bp, "w");
+            if (f) { fputs("install\n", f); fclose(f); }
+            CHECK(droid_busy_marker(dir));
+            f = fopen(bp, "w");
+            if (f) { fputs("rm -rf\n", f); fclose(f); }
+            CHECK(!droid_busy_marker(dir));
+            unlink(bp);
+            int lk = droid_state_lock(dir);
+            CHECK(lk >= 0);
+            if (lk >= 0) close(lk);
+            snprintf(bp, sizeof bp, "%s/state.lock", dir);
+            unlink(bp);
+            rmdir(dir);
+        }
+    }
+    if (fails) return 1;
+    t_loop();
     if (fails) return 1;
     puts("droid-test: ok");
     return 0;

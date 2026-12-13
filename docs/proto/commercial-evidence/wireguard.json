@@ -1,0 +1,62 @@
+{
+ "size": 16943472,
+ "sha256": "f92971bc804f4c448e8845ae97e426095eab06ec09a2473a3fa2cfe7288e3298",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127",
+     "subject": "O=WireGuard LLC,CN=WireGuard Android Infrastructure",
+     "key": "RSA-4096",
+     "notBefore": "2023-03-31"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127",
+     "subject": "O=WireGuard LLC,CN=WireGuard Android Infrastructure",
+     "key": "RSA-4096",
+     "notBefore": "2023-03-31"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 519,
+  "versionName": "1.0.20260315",
+  "package": "com.wireguard.android",
+  "minSdk": 24,
+  "targetSdk": 36
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127",
+  "lineage": []
+ }
+}

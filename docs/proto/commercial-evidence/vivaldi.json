@@ -1,0 +1,44 @@
+{
+ "size": 372483433,
+ "sha256": "4b78e7d4c3ba9c8ed8babe966386dfaeda59a4aee02bd6b0864fc2b5bf2085c9",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e",
+     "subject": "CN=Vivaldi browser,O=Vivaldi Technologies AS,L=Oslo,C=NO",
+     "key": "RSA-2048",
+     "notBefore": "2019-04-11"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ]
+ },
+ "abis": [
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 741920119,
+  "versionName": "8.3.4192.119",
+  "package": "com.vivaldi.browser",
+  "minSdk": 29,
+  "targetSdk": 37
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.permission.INTERNAL_BROADCAST",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e",
+  "lineage": []
+ }
+}
