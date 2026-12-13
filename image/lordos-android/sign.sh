@@ -96,6 +96,18 @@ for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
     for f in "$n.pk8" "$n.x509.pem" "$n.pem"; do [ -f "$KEYS/apex/$f" ] || missing+=("apex/$f"); done
 done
+# Mainline modules' own APKs: every APK whose certificate in META/apkcerts.txt is a module's
+# (packages/modules/..., tests excluded) gets the key named after that certificate (keys/apk/<name>).
+# An installed APK with any other non-base certificate makes sign_target_files_apks fail (fail closed).
+mapfile -t MODAPKS < <(unzip -p "$WORK/clean.zip" META/apkcerts.txt \
+    | sed -n 's/^name="\([^"]*\)" certificate="\(packages\/modules\/[^"]*\)\.x509\.pem".*/\1 \2/p' | grep -v '/tests\?/' || true)
+MODKEYS=()
+for e in "${MODAPKS[@]}"; do
+    a=${e%% *} n=${e##*/}
+    case $a$n in *[!A-Za-z0-9._-]*) die "odd module APK entry: $e" ;; esac
+    for f in "$n.pk8" "$n.x509.pem"; do [ -f "$KEYS/apk/$f" ] || missing+=("apk/$f"); done
+    MODKEYS+=("$n")
+done
 [ ${#missing[@]} -eq 0 ] || die "missing keys (keys/make-keys.sh base|apex): ${missing[*]}"
 
 extract "$TOOLDIR/otatools.zip" "$TOOLS"
@@ -109,6 +121,7 @@ read -rsp "lordos-android key passphrase: " PASS; echo
 {
     for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/$k"; done
     for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apex/$n"; done
+    for n in $(printf '%s\n' "${MODKEYS[@]}" | sort -u); do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apk/$n"; done
 } > "$PWDIR/pw"
 unset PASS
 
@@ -117,6 +130,7 @@ for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
     args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
 done
+for e in "${MODAPKS[@]}"; do args+=(--extra_apks "${e%% *}=$KEYS/apk/${e##*/}"); done
 # Signing itself needs the keys and the passphrase: sandboxed too, with only those read-only, no network.
 signing_sandbox "$KEYS" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
 rm -f "$PWDIR/pw"
@@ -129,7 +143,7 @@ SIGNED_SHA=$(sha256sum "$REF/signed.zip" | cut -d' ' -f1)
 
 # 3. Verify the signed copy: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed).
 ours=$SAFE/ours                       # never bound into a sandbox
-for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
+for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem "$KEYS"/apk/*.x509.pem; do
     openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
 done > "$ours"
 { grep -v '^#' "$HERE/signing/presigned-allow.txt" || true; } | awk 'NF{print $1}' >> "$ours"   # empty on purpose: grep finds nothing

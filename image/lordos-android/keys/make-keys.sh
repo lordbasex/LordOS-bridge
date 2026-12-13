@@ -50,9 +50,19 @@ case $mode in
             # should sit on an encrypted volume mounted only while signing (§6).
             [ -f "$KEYS/apex/$n.pem" ] || openssl genrsa -out "$KEYS/apex/$n.pem" 4096
         done
+        # Mainline modules' own APKs (inside their APEXes, e.g. AdServicesApk) are signed with a certificate of
+        # their module (packages/modules/<m>/.../<name>.x509.pem in META/apkcerts.txt), not with one of the
+        # base keys: one key each, named after that certificate (sign.sh maps every APK that uses it).
+        mkdir -p "$KEYS/apk" && chmod 700 "$KEYS/apk"
+        unzip -p "$TF" META/apkcerts.txt | sed -n 's/.*certificate="\(packages\/modules\/[^"]*\)\.x509\.pem".*/\1/p' \
+            | grep -v '/tests\?/' | sort -u | while read -r c; do
+            n=${c##*/}
+            case $n in *[!A-Za-z0-9._-]*) echo "odd certificate name: $n" >&2; exit 1 ;; esac
+            apk_key "$KEYS/apk/$n"
+        done
         ;;
     *) echo "usage: make-keys.sh base|apex <keydir> [target-files.zip]" >&2; exit 2 ;;
 esac
-for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
+for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem "$KEYS"/apk/*.x509.pem; do
     [ -f "$c" ] && echo "$(openssl x509 -in "$c" -noout -fingerprint -sha256 | cut -d= -f2)  ${c#$KEYS/}"
 done
