@@ -167,7 +167,11 @@ own private outbox; `lord-droid`'s supervisor moves each file to `~/Android/Rece
   refused, and its writes (its uid is not mapped) may fail with EOVERFLOW. prototype/android/share-e2e.sh checks both.
 - `lord-droid status` prints `shared=on`, or `shared=off limit` (the sweep hit its cap, depth or an error),
   `shared=off refused` (no ~/Android of the person's own, or a link), `shared=off mapfail` (the idmapped bind
-  failed), after the `launcher=` line; the state file carries the same `shared=` line.
+  failed), `shared=off firstboot` (Android's first boot: no packages.list yet, the next start shares it; by design,
+  not a failure) or `shared=off lost` (the bind was up and Android's restart of its system services unmounted it: vold's
+  reset unmounts its recursive copy of /data/media and the unmount propagates to ours; the supervisor looks every 3 s
+  and at once when the services are back; the next start shares it again), after the `launcher=` line; the state
+  file carries the same `shared=` line.
 
 ### 10.1 First run on the test VM (TEST image with LordOSShare hot-swapped, ShareProbe test app)
 

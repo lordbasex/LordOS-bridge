@@ -142,8 +142,18 @@ extern long droid_sweep_max_entries;
 int droid_shared_sweep(int dir);
 /* The state file's (and `lord-droid status`'s) shared= value: "on" (the bind is up), "on readonly" (up, but the
  * person's primary group is shared with others, so it stays unmapped and Android's writes fail), or "off limit" (the sweep hit
- * a limit), "off refused" (not the person's own folder, or a link), "off mapfail" (the idmapped bind failed). */
+ * a limit), "off refused" (not the person's own folder, or a link), "off mapfail" (the idmapped bind failed), "off firstboot"
+ * (Android's first boot: its /data has no packages.list yet to say MediaProvider's uid, so the bind waits for the next
+ * start; by design, nothing failed), "off lost" (the bind was up and is gone: Android restarted its system services and
+ * vold's reset unmounted it with its own copy; the supervisor's probe saw it, and the next start shares it again). */
 int droid_shared_state_ok(const char *v);
+/* why there is no bind when packages.list gives no MediaProvider uid: "firstboot" when the file isn't there yet,
+ * "mapfail" when it is and has no usable line */
+const char *droid_shared_nomap_why(int has_pkglist);
+/* The supervisor's probe of a bind that was up (state: run/shared's value, "on" or "on readonly"; anything else is never
+ * lost): gone when the folder in Android's /data isn't there or is on the same mount as its parent (the mount ids,
+ * statx STATX_MNT_ID; 0: not known, counted as gone only together with a folder that was opened). 1 lost, 0 not. */
+int droid_shared_lost(const char *state, int have_dir, unsigned long long parent_mnt, unsigned long long dir_mnt);
 /* droid_shared_dir_open + droid_shared_sweep (the whole folder, "From LordOS" included): the fd to bind, or -1 (the
  * folder is not shared; logged) */
 int droid_shared_prepare(const char *home, uid_t person);   /* -2 when the sweep hit a limit */
@@ -194,7 +204,8 @@ enum {
 int droid_app_pkg_ok(const char *p);
 /* decimal, no sign, no leading zero, 1..max → 0 with *v, or -1 */
 int droid_app_num(const char *s, unsigned long long max, unsigned long long *v);
-/* 0 for the image's own namespaces (com.android.*, org.lineageos.*, org.lordos.*) and the framework ("android") */
+/* 0 for the image's own namespaces (com.android.*, org.lineageos.*, org.lordos.*) and the framework ("android"); one
+ * exception, com.android.vending (microG Companion; a system copy is still refused by `list packages -s`) */
 int droid_app_removable(const char *pkg);
 /* pm's answer to install / uninstall: 0 a "Success" line, 1 a "Failure [...]" (or "Error:") line, -1 neither */
 int droid_pm_status(const char *out);

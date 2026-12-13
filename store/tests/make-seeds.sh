@@ -1,7 +1,7 @@
 #!/bin/sh
 # make-seeds.sh <dir> — fuzz seeds from the fixtures: the first byte picks the target in fdroid_fuzz.c
 # (0 entry.jar, 1 entry.json, 2 index-v2.json, 3 one line, 4 an APK, 5 a binary AndroidManifest.xml, 6 a proof-of-rotation
-# value). Run from the repository root.
+# value, 7 an APK through --apk-verify, 8 --apk-verify output). Run from the repository root.
 set -eu
 d=$1
 mkdir -p "$d"
@@ -18,6 +18,10 @@ for f in "$fx"/apks/*.apk; do
 done
 { printf '\003'; printf 'P\torg.a.b\t4294967301\t%s\t21\t%s' dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959 \
     66f96aae6d6eeaf3a3b4b380dd6fee49a2f4702480e96e1b94604760fea6c97c; } > "$d/line-p"
+for f in "$fx"/vapks/*.apk; do { printf '\007'; cat "$f"; } > "$d/vapk-$(basename "$f")"; done
+for f in v31-three v31-unverified-link v2-sha256 abis-all; do
+    { printf '\010'; ./build/lordos-bridge-fdroid --apk-verify < "$fx/vapks/$f.apk"; } > "$d/vout-$f"
+done
 # the proof-of-rotation values of the rotated fixtures (the attribute 0x3ba06f8c inside a v3 / v3.1 signer)
 python3 -I -c '
 import struct, sys

@@ -23,6 +23,8 @@
  *     is the certificate Android 16 verifies (v3.1, else v3, else v2, else v1); the lineage, empty or up to
  *     FD_LINEAGE_MAX certificates oldest first, the older certificates whose proof-of-rotation links up to the signer
  *     all verified. The index's signer matches when it equals the signer or one of the lineage's.)
+ *   (--apk-verify writes the same P line followed by L / A / E lines of its own grammar: those are read by apk.h's
+ *    apk_vparse, never by fdline_parse, whose A and E are other records.)
  * Text is in lang ("es-AR": es-AR, es, es-*, then en-US, en, en-*, then the first one). Empty fields stay empty. */
 #ifndef LB_FDINDEX_H
 #define LB_FDINDEX_H

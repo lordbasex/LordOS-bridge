@@ -11,5 +11,5 @@ code=$(curl -sS --proto '=https' -A 'Mozilla/5.0 (X11; Linux x86_64)' --max-file
 echo "HTTP $code, $(wc -c < "$d/b") bytes"
 src=$d/b
 if [ "${4:-}" = location ]; then grep -i '^location:' "$d/h" | sed 's/^[Ll]ocation: *//' | tr -d '\r' > "$d/loc"; src=$d/loc; cat "$d/loc"; fi
-cd /tmp && python3 -I "$HERE/rulecheck.py" "$src" "$2"
+cd /tmp && python3 -I "$HERE/../../../tools/commercial/rulecheck.py" "$src" "$2"
 rm -rf "$d"
