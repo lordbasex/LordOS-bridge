@@ -22,11 +22,12 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 EARLY=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
+KEEP=0 WARM=0 EARLY=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH= LOCALE=
 while [ $# -gt 0 ]; do
     case $1 in
         --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
         --microg-push) MGPUSH=1 ;;
+        --locale) shift; case ${1:-} in [a-z][a-z]-[A-Z][A-Z]|[a-z][a-z]) LOCALE=$1 ;; *) echo "--locale <ll[-CC]>" >&2; exit 2 ;; esac ;;   # lord-droid start --locale; checks system_locales
         --early) EARLY=1 ;;   # open DocumentsUI from the moment SystemUI runs (retried each second until it opens), before boot_completed (a session opening apps at once)
         --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
         *) echo "unknown $1" >&2; exit 2 ;;
@@ -192,8 +193,8 @@ live_logcat() {
 }
 
 T0=$(date +%s.%N)
-"$LD" start $NATIVE $MW $MICROG "$U"
-log "started: $LD start $NATIVE $MW $MICROG $U"
+"$LD" start $NATIVE $MW $MICROG ${LOCALE:+--locale "$LOCALE"} "$U"
+log "started: $LD start $NATIVE $MW $MICROG ${LOCALE:+--locale $LOCALE }$U"
 BOOT=""
 i=0 EARLY_DONE=0
 while [ $i -lt 300 ]; do
@@ -256,6 +257,15 @@ if home_up; then
     shot home
     lshot home
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+# --locale: lord-droid gives the person's language as persist.sys.locale; Android must take it as its locale list
+# (Settings.System system_locales, what apps and the Settings app read) from the first boot on (QA 2026-12-13:
+# null read on a 24.0 first boot)
+if [ -n "$LOCALE" ]; then
+    PL=$(sh_ getprop persist.sys.locale | tr -d '\r') SL=$(sh_ settings get system system_locales | tr -d '\r')
+    CL=$(sh_ getprop ro.product.locale | tr -d '\r')
+    if [ "$PL" = "$LOCALE" ] && [ "${SL%%,*}" = "$LOCALE" ]; then log "PASS locale: system_locales=$SL persist.sys.locale=$PL"
+    else log "FAIL locale: system_locales=${SL:-?} persist.sys.locale=${PL:-?} (asked $LOCALE; ro.product.locale=$CL)"; fi
+fi
 # SystemUI must not crash in the first session (QA 2026-12-13: "Expected desk in display: 0" in wmshell.main on a
 # first boot); later cases kill the composer on purpose, so this looks only at the boot so far
 if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.txt" ]; then
