@@ -126,6 +126,9 @@ read -rsp "lordos-android key passphrase: " PASS; echo
 unset PASS
 
 args=(-o -d "$KEYS")
+# -d maps only the fixed AOSP names (testkey/devkey, media, platform, shared, networkstack, sdk_sandbox, bluetooth);
+# the NFC APEX's APK uses the AOSP nfc key, mapped explicitly
+args+=(-k "build/make/target/product/security/nfc=$KEYS/nfc")
 for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
     args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
