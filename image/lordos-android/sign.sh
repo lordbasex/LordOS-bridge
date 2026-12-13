@@ -141,6 +141,7 @@ for e in "${MODAPKS[@]}"; do args+=(--extra_apks "${e%% *}=$SK/apk/${e##*/}"); d
 # Signing itself needs the keys and the passphrase: sandboxed too, with only those read-only, no network.
 signing_sandbox "$SK" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
 rm -f "$PWDIR/pw"; rm -rf -- "$SK"
+rm -f "$WORK/clean.zip"                # (disk: each copy of the target-files is about 2 GB)
 # The verified copy: moved out of WORK before any no-key sandbox runs; checked, extracted and finally installed
 # from REF, which those sandboxes see read-only at most.
 take_file "$WORK/signed.zip" || die "no signed target-files"
@@ -189,6 +190,8 @@ while IFS= read -r -d '' c; do
 done < <(find "$SAFE/ota" -type f -print0)
 [ "$otan" -gt 0 ] || { echo "no OTA certificate in otacerts.zip" >&2; bad=1; }
 [ "$bad" -eq 0 ] || die "verification failed; no image written"
+# The extracted tree served the checks above only (the image comparison reads the checked zip); about 6 GB back
+chmod -R u+w "$TF" 2>/dev/null; rm -rf -- "$TF"
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
 
 # 3b. Flattened APEXes (docs/ANDROID-IMAGE.md §3.5, §6). lord-droid cannot loop-mount an APEX payload, so each

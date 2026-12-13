@@ -722,7 +722,7 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 |---|---|
 | system/core 0001 ueventd, 0003 rlimit; netd 0001; Connectivity 0001; lineage-sdk 0001 | apply as is |
 | system/core 0002 ashmem readlink EPERM | rewritten: Android 17 has no `has_memfd_support()`; memfd is chosen by `use_memfd()` (`sys.use_memfd`). On EPERM with memfd in use, the name check is skipped and the new seal check (b/498720726: `F_GET_SEALS`, sealed against grow and shrink) decides, which is stricter than 23.2's "assume memfd" |
-| device/waydroid 0001–0002, hardware/waydroid 0001–0011, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
+| device/waydroid 0001–0002, hardware/waydroid 0001–0012, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
 | system/core 0004 metadata tmpfs | context moved; placement checked (first `on early-init` in init.rc) |
 | system/bpf 0001 | rewritten: `bpfloader.rs` builds its program list at run time (`get_file_vec`); same rule (no bpffs: no panic) |
 | DnsResolver 0001 | rewritten: Android 17 calls `ADnsHelper_init()` in the `DnsProxyListener` constructor and aborts on any error. On ENOENT (no BPF maps) it now logs once and `isUidNetworkingBlocked` answers "not blocked", as on 23.2. Fuzz had put the 23.2 hunk into the wrong function |
@@ -730,7 +730,8 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 | system/vold 0001 pass-through bind recursive (from 23.2, the ~/Android share) | applies unchanged; `BindMount`'s new `recursive` argument defaults to false, so 24.0's other callers are unchanged |
 | system/vold 0002 AppFuse without SELinux labels; hardware/interfaces 0001 camera provider 2.7 prefer32 (from 23.2) | apply to the 24.0 pin unchanged; 24.0 is 64-bit-only too (shared device tree, round 15), so the camera service needs prefer32 here as well |
 | frameworks/base 0002 no binder freezer, 0003 no recent tasks restored at boot (from 23.2, QA B1/B10) | apply unchanged on top of 0001 (microG); Android 17's only `BINDER_FREEZE`/`GET_FROZEN_INFO` callers are still `Freezer`'s three methods (its natives are private), so the freezer stays off for good |
-| device/waydroid 0003, hardware/waydroid 0012 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
+| external/wayland 0001 client waits for a full socket; hardware/waydroid 0012 display error wakes the reconnect (from 23.2, QA B9) | apply unchanged; the 24.0-only lights patch moves to hardware/waydroid 0013 |
+| device/waydroid 0003, hardware/waydroid 0013 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
 
 Device: `BoardConfig.mk` adds `prebuilts/mesa-tools` to `BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST`. Android 17's
 read-only source tree otherwise stops Mesa's meson build (WayDroid-ATV, "Suppress EROFS error when building Mesa on

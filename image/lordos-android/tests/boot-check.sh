@@ -366,6 +366,34 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 fi
                 sh_ am force-stop "$pkg" > /dev/null 2>&1 || true
             done
+            # A busy compositor must not break Android's windows: with 6-7 windows on a GPU-less VM lord-server paints
+            # 300-400 ms per frame without reading, the hwcomposer's socket filled, and the EAGAIN was fatal: every
+            # window recreated with a new id, or none served any more (LordOS QA B9; external/wayland 0001, hwcomposer
+            # 0012). Open 7 apps while the session's compositor is stopped for 2 s four times; then the hwcomposer must
+            # not have hit a send error or reconnected, and one more app must still get its window.
+            LS=$(pgrep -u "$PERSON" -x lord-server | head -1)
+            if [ -n "$LS" ]; then
+                APPS=$(sh_ cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+                    | tr -d '\r' | sed -n 's|/.*||p' | grep -vE '^(org\.lordos\.|com\.android\.settings$)' | sort -u | head -7)
+                TL0=$(sh_ logcat -d | grep -c 'creating toplevel' || true)
+                ( for n in 1 2 3 4; do kill -STOP "$LS"; sleep 2; kill -CONT "$LS"; sleep 1; done ) &
+                for pkg in $APPS; do "$LD" app "$U" launch "$pkg" >> "$RES/busy.txt" 2>&1 & sleep 1; done
+                wait
+                kill -CONT "$LS" 2>/dev/null || true
+                sleep 8
+                "$LD" app "$U" launch com.android.settings >> "$RES/busy.txt" 2>&1 || true
+                sleep 8
+                sh_ logcat -d > "$RES/logcat-busy.txt" 2>/dev/null || true
+                ERR=$(grep -cE 'Error sending request|Wayland client was disconnected|rebound wayland globals|display in error' "$RES/logcat-busy.txt" || true)
+                TL1=$(grep -c 'creating toplevel' "$RES/logcat-busy.txt" || true)
+                if [ "${ERR:-0}" = 0 ] && [ "${TL1:-0}" -gt "${TL0:-0}" ]; then
+                    log "PASS busy compositor: $(echo $APPS | wc -w) apps opened under a stopped compositor, no send error or reconnect, windows still made ($TL0 -> $TL1 toplevels)"
+                else
+                    log "FAIL busy compositor: $ERR send errors/reconnects, toplevels $TL0 -> $TL1"
+                    grep -E 'Error sending request|disconnected|rebound|display in error' "$RES/logcat-busy.txt" | head -5 | sed 's/^/  wl: /' | tee -a "$RES/summary.txt" || true
+                fi
+                for pkg in $APPS; do sh_ am force-stop "$pkg" > /dev/null 2>&1 || true; done
+            else log "SKIP busy compositor: no lord-server of $PERSON (headless session) on this VM"; fi
             # The cached-apps freezer must stay off whatever is asked of it: BINDER_FREEZE compares Android's pid with
             # host pids, and froze the host process of the same number (surfaceflinger in QA run 1; frameworks/base
             # 0002). Turn it on every way Android offers, put apps in the background past the freezer's debounce,

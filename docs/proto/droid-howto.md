@@ -16,6 +16,12 @@ For agents and people working on the test VM only. `lord-droid` is the prototype
   `lineage-20.0-20260927` system and MAINLINE `lineage-20.0-20261022` vendor, SHA-256 checked against
   `ota.waydro.id` (`prototype/android/fetch-images.sh`). No GApps, no ARM translator.
 
+### Packages added to our test VMs
+
+| VM | Added | Why |
+|---|---|---|
+| 151 `lbr-devices` (2026-12-13) | `openjdk-21-jre-headless` and `apksigner`, with apt's automatic dependencies: `default-jre`, `default-jre-headless`, `openjdk-21-jre`, `java-common`, `ca-certificates-java`, `libapksig-java`, `libatk-wrapper-java`, `libatk-wrapper-java-jni`, `fonts-dejavu-extra` | the end-to-end run of `image/lordos-android/sign.sh` with throwaway TEST keys (the releasetools' signapk needs a JRE; sign.sh checks for Debian's apksigner). The keys and the signing home were deleted after the run |
+
 ## Start, stop, look
 
 ```sh
