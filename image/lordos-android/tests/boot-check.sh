@@ -261,7 +261,9 @@ else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
 # (Settings.System system_locales, what apps and the Settings app read) from the first boot on (QA 2026-12-13:
 # null read on a 24.0 first boot)
 if [ -n "$LOCALE" ]; then
-    PL=$(sh_ getprop persist.sys.locale | tr -d '\r') SL=$(sh_ settings get system system_locales | tr -d '\r')
+    # (lord-droid writes system_locales once Android is ready: up to 30 s)
+    n=0; until SL=$(sh_ settings get system system_locales | tr -d '\r'); [ "${SL%%,*}" = "$LOCALE" ] || [ $n -ge 15 ]; do n=$((n + 1)); sleep 2; done
+    PL=$(sh_ getprop persist.sys.locale | tr -d '\r')
     # the locale Android actually runs with (its global configuration, e.g. "es_AR" in "[es_AR]")
     CL=$(sh_ dumpsys activity activities | sed -n 's/.*mGlobalConfig={[^[]*\[\([a-zA-Z_]*\).*/\1/p' | head -1 | tr _ -)
     if [ "$PL" = "$LOCALE" ] && [ "${SL%%,*}" = "$LOCALE" ]; then log "PASS locale: system_locales=$SL persist.sys.locale=$PL configuration=$CL"
