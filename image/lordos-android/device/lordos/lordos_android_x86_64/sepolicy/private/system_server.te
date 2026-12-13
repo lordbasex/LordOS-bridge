@@ -1,0 +1,2 @@
+# M1: ComputerEngine.isMicrogAllowed() reads the microG gate
+get_prop(system_server, lordos_microg_prop)

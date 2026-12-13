@@ -42,6 +42,9 @@ typedef struct {
     int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
     int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
     int mic;                    /* the microphone allowed at start (lord-droid mic-on/mic-off change it later) */
+    int microg;                 /* the person turned microG on (admin.c's saved choice, M7): ro.lordos.microg=1, the
+                                 * image's spoofing gate (M1); otherwise ro.lordos.microg=0, always written so that
+                                 * nothing inside Android can set the read-only key first */
     unsigned long mem_max_mb;   /* service MemoryMax */
 } DroidCfg;
 
