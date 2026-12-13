@@ -12,8 +12,8 @@ signed artifact, kept and run every time the list changes; docs/proto/commercial
 scripts that produced the draft and its evidence, left as they were.
 
 Per entry, in order (any failure drops the entry and is reported; nothing is guessed):
- 1. the static fields: id, one-line texts without control or bidi characters, a summary in every Store language
-    (LANGS, the LordOS assets/locales set), the package grammar, an exact https host, a printable path, the
+ 1. the static fields: id, one-line texts without control, bidi or invisible characters (lord-server's text_ok set), a
+    summary in every Store language (LANGS, the LordOS assets/locales set), the package grammar, an exact https host, a printable path, the
     latest-version rule (1-2 steps, the closed regex dialect, rulecheck.py); a github.com rule step only on the pinned
     repo's releases/latest, releases/expanded_assets/{{1}} or releases.atom of a redirect: "github" entry (other rule
     hosts are taken as written in sources.json: choosing them is the curator's review, not checked here);
@@ -57,7 +57,11 @@ HOST_RE = re.compile(r'(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 PATH_RE = re.compile(r'/[A-Za-z0-9._~!$&\'()*+,;=:@%/{}?-]{0,1023}')
 PKG_RE = re.compile(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+')
 HEX64 = re.compile(r'[0-9a-f]{64}')
-BAD_CHARS = re.compile('[\x00-\x1f\x7f‎‏‪-‮⁦-⁩]')
+# what lord-server's text_ok refuses (server/src/droidstore/acomm.c): C0, DEL, C1, the bidi marks, overrides and
+# isolates (and U+061C), and the invisible or line-breaking characters (line/paragraph separators, zero-width space and
+# joiners, word joiner and invisible operators, BOM, interlinear annotation, tags, Hangul fillers)
+BAD_CHARS = re.compile('[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069'
+                       '\u2028\u2029\u200b-\u200d\u2060-\u2064\ufeff\ufff9-\ufffb\U000e0000-\U000e007f\u115f\u3164]')
 ABIS = ('arm64-v8a', 'armeabi-v7a', 'armeabi', 'x86_64', 'x86', 'riscv64', 'mips', 'mips64')
 
 

@@ -97,5 +97,21 @@ try:
     check('a bidi control refused', False)
 except bl.Drop:
     pass
+# the characters lord-server's text_ok refuses (security review L4), in a name, a vendor and a summary; neighbours pass
+for cp in (0x85, 0x9f, 0x061c, 0x200e, 0x202e, 0x2066, 0x2028, 0x2029, 0x200b, 0x200c, 0x200d, 0x2060, 0x2064, 0xfeff,
+           0xfff9, 0xfffb, 0xe0000, 0xe0001, 0xe007f, 0x115f, 0x3164):
+    for field in ('name', 'vendor', 'summary'):
+        e = json.loads(json.dumps(src[0]))
+        if field == 'summary':
+            e['summary']['pt'] = 'Um' + chr(cp) + 'app'
+        else:
+            e[field] = 'Sig' + chr(cp) + 'nal'
+        try:
+            bl.check_static(e)
+            check('U+%04X in %s refused' % (cp, field), False)
+        except bl.Drop:
+            pass
+for cp in (0x2027, 0x202f, 0x200a, 0x2070, 0xfffc, 0xe0080, 0x3165, 0xf1):
+    check('U+%04X accepted' % cp, bl.text_ok('Sig' + chr(cp) + 'nal', 80))
 print('commercial selftest: %d failed' % fails)
 sys.exit(1 if fails else 0)

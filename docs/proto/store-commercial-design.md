@@ -34,7 +34,7 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 | Field | Rule |
 |---|---|
 | `id` | `[a-z][a-z0-9]{0,23}`, unique |
-| `name`, `vendor`, `trademark_owner` | one line ≤ 80, no control/bidi characters; `trademark_owner` may be null (no trademark line) |
+| `name`, `vendor`, `trademark_owner` | one line ≤ 80, no control, bidi or invisible characters (U+2028/2029, U+200B–200D, U+2060–2064, U+FEFF, U+FFF9–FFFB, tags U+E0000–E007F, U+115F, U+3164; the same in `summary`); `trademark_owner` may be null (no trademark line) |
 | `summary` | `{lang: text}` for every Store language (≤ 160 each); the list tool refuses a missing language (not in the draft yet) |
 | `package` | the package grammar (`droidicon_pkg_ok`), unique |
 | `signer.current` | 1–4 certificate SHA-256s: the certificate Android 16 binds (§4.1). Install is allowed when the APK's SDK-36 signer is one of these |
