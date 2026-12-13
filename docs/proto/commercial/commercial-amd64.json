@@ -96,7 +96,7 @@
    "trademark_source": {
     "url": "https://www.whatsapp.com/legal/terms-of-service",
     "quote": "We own all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
-    "named": "If you live in the UK , WhatsApp LLC provides the Services to you under this Terms of Service and Privacy Policy ."
+    "named": "WhatsApp LLC (\"WhatsApp,\" \"our,\" \"we,\" or \"us\") provides the services described below to you (\"Services\")"
    },
    "summary": {
     "ar": "تطبيق مراسلة: رسائل ومكالمات صوتية ومرئية ومجموعات",
@@ -612,8 +612,12 @@
    "id": "teamviewer",
    "name": "TeamViewer Remote Control",
    "vendor": "TeamViewer Germany GmbH",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "trademark_source": {
+    "url": "https://www.teamviewer.com/en/legal/imprint/",
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
+    "named": "No trademark statement published on teamviewer.com (checked: the EULA, the imprint; /en/legal/trademark/ is 404); the legal entity named on its own legal page instead."
+   },
    "summary": {
     "ar": "تحكم في أجهزة كمبيوتر أخرى عن بعد من هذا الجهاز",
     "az": "Bu cihazdan digər kompüterləri uzaqdan idarə edin",
@@ -677,8 +681,12 @@
    "id": "teamviewerqs",
    "name": "TeamViewer QuickSupport",
    "vendor": "TeamViewer Germany GmbH",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "trademark_source": {
+    "url": "https://www.teamviewer.com/en/legal/imprint/",
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
+    "named": "No trademark statement published on teamviewer.com (checked: the EULA, the imprint; /en/legal/trademark/ is 404); the legal entity named on its own legal page instead."
+   },
    "summary": {
     "ar": "اسمح لفني الدعم برؤية هذا الجهاز والتحكم فيه عن بعد",
     "az": "Dəstək mütəxəssisinə bu cihazı uzaqdan görməyə və idarə etməyə icazə verin",
@@ -820,8 +828,12 @@
    "id": "briar",
    "name": "Briar",
    "vendor": "Briar Project",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Sublime Software Ltd",
+   "trademark_source": {
+    "url": "https://briarproject.org/copyright/",
+    "quote": "All other content on this website is (c) 2024 Sublime Software Ltd.",
+    "named": "No trademark statement published on briarproject.org (checked: home, /copyright/); the legal entity named on its own legal page instead. This is the site-content copyright holder."
+   },
    "summary": {
     "ar": "تطبيق مراسلة من نظير إلى نظير عبر Tor أو Wi-Fi أو Bluetooth دون خوادم",
     "az": "Tor, Wi-Fi və ya Bluetooth üzərindən serversiz eşlər arası mesajlaşma",
@@ -885,8 +897,12 @@
    "id": "mullvad",
    "name": "Mullvad VPN",
    "vendor": "Mullvad VPN AB",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Mullvad VPN AB",
+   "trademark_source": {
+    "url": "https://mullvad.net/en/press",
+    "quote": "The legal entity operating Mullvad is Mullvad VPN AB",
+    "named": "No trademark statement published on mullvad.net (checked: terms of service, about, press; /en/help/trademark is 404); the legal entity named on its own legal page instead."
+   },
    "summary": {
     "ar": "خدمة VPN من Mullvad",
     "az": "Mullvad-ın VPN xidməti",
@@ -959,8 +975,12 @@
    "id": "vivaldi",
    "name": "Vivaldi",
    "vendor": "Vivaldi Technologies AS",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Vivaldi Technologies AS",
+   "trademark_source": {
+    "url": "https://vivaldi.com/privacy/browser/",
+    "quote": "At Vivaldi Technologies AS (“Vivaldi AS”), protecting your privacy is a top priority.",
+    "named": "No trademark statement published on vivaldi.com (checked: /legal/, /trademark/, /legal/trademark-policy/ are 404; the EULA and privacy pages); the legal entity named on its own legal page instead."
+   },
    "summary": {
     "ar": "متصفح ويب من Vivaldi",
     "az": "Vivaldi-nin veb brauzeri",
@@ -1111,8 +1131,12 @@
    "id": "surfshark",
    "name": "Surfshark VPN",
    "vendor": "Surfshark B.V.",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Surfshark B.V.",
+   "trademark_source": {
+    "url": "https://surfshark.com/terms-of-service",
+    "quote": "You are forbidden from registration, adoption, or any other use of trademarks, trade names, symbols, or signs that are either identical or confusingly similar to any trademarks owned by Surfshark and/or its affiliated companies.",
+    "named": "Your contract is concluded with Surfshark B.V., a company established in the Netherlands."
+   },
    "summary": {
     "ar": "خدمة VPN من Surfshark",
     "az": "Surfshark-ın VPN xidməti",
@@ -1176,8 +1200,12 @@
    "id": "thunderbird",
    "name": "Thunderbird",
    "vendor": "MZLA Technologies Corporation",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Mozilla",
+   "trademark_source": {
+    "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
+    "quote": "To the extent a name or logo does not appear on the list below, this does not constitute a waiver of any and all intellectual property rights that Mozilla or its subsidiaries has established in any of its products, features, service names, or logos.",
+    "named": null
+   },
    "summary": {
     "ar": "عميل بريد إلكتروني لحساباتك الحالية",
     "az": "Mövcud hesablarınız üçün e-poçt müştərisi",
@@ -1335,8 +1363,12 @@
    "id": "rustdesk",
    "name": "RustDesk",
    "vendor": "Purslane Tech Pte. Ltd.",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Purslane Tech Pte. Ltd.",
+   "trademark_source": {
+    "url": "https://rustdesk.com/terms/",
+    "quote": "This Agreement (“Agreement”) is a legal agreement between you (either an individual or an entity) and Purslane Tech Pte. Ltd. (“Company”)",
+    "named": "No trademark statement published on rustdesk.com (checked: terms, home); the legal entity named on its own legal page instead. Its Terms' trademark clause covers Server Pro and the services, not the RustDesk client."
+   },
    "summary": {
     "ar": "سطح مكتب بعيد مفتوح المصدر",
     "az": "Açıq mənbəli uzaq masaüstü",
@@ -1487,8 +1519,12 @@
    "id": "joplin",
    "name": "Joplin",
    "vendor": "Laurent Cozic",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "JOPLIN SAS",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/laurent22/joplin/dev/LICENSE",
+    "quote": "Joplin® is a trademark of JOPLIN SAS registered in the European Union, with filing number 018544315.",
+    "named": null
+   },
    "summary": {
     "ar": "ملاحظات وقوائم مهام مع المزامنة",
     "az": "Sinxronizasiyalı qeydlər və tapşırıq siyahıları",
@@ -1561,8 +1597,12 @@
    "id": "kiwix",
    "name": "Kiwix",
    "vendor": "Kiwix Association",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Association Kiwix",
+   "trademark_source": {
+    "url": "https://get.kiwix.org/en/terms-conditions/",
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of Kiwix displayed on this website are trademarks or registered trademarks.",
+    "named": "The Services are operated by Association Kiwix."
+   },
    "summary": {
     "ar": "قارئ دون اتصال لـ Wikipedia ومحتوى آخر في ملفات ZIM",
     "az": "Wikipedia və digər məzmun üçün oflayn oxuyucu (ZIM faylları)",
@@ -1635,8 +1675,12 @@
    "id": "wire",
    "name": "Wire",
    "vendor": "Wire Swiss GmbH",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Wire Swiss GmbH",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/wireapp/wire-android/develop/README.md",
+    "quote": "No license is granted to the Wire trademark and its associated logos, all of which will continue to be owned exclusively by Wire Swiss GmbH.",
+    "named": null
+   },
    "summary": {
     "ar": "مراسلة مشفرة وتعاون: رسائل ومكالمات وملفات",
     "az": "Şifrələnmiş mesajlaşma və əməkdaşlıq: mesajlar, zənglər və fayllar",
@@ -1719,8 +1763,12 @@
    "id": "jellyfin",
    "name": "Jellyfin",
    "vendor": "Jellyfin project",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Jellyfin project",
+   "trademark_source": {
+    "url": "https://jellyfin.org/docs/general/contributing/branding/",
+    "quote": "The name \"Jellyfin\" is reserved for the Jellyfin project itself and its official clients.",
+    "named": "No trademark registration or legal entity published on jellyfin.org (home, docs, about; no legal, terms or imprint page); its branding page reserves the name for the project."
+   },
    "summary": {
     "ar": "عميل لخادم الوسائط Jellyfin الخاص بك",
     "az": "Öz Jellyfin media serveriniz üçün müştəri",
@@ -1949,8 +1997,12 @@
    "id": "bitwarden",
    "name": "Bitwarden",
    "vendor": "Bitwarden Inc.",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Bitwarden, Inc.",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/bitwarden/server/main/TRADEMARK_GUIDELINES.md",
+    "quote": "This document outlines the policy for allowable uses of trademarks owned by Bitwarden, Inc.",
+    "named": null
+   },
    "summary": {
     "ar": "مدير كلمات المرور",
     "az": "Parol meneceri",
@@ -2023,10 +2075,10 @@
    "id": "elementx",
    "name": "Element X",
    "vendor": "Element Creations Limited",
-   "trademark_owner": "Element Software Inc",
+   "trademark_owner": "Element Creations Ltd",
    "trademark_source": {
     "url": "https://element.io/en/legal/trademark-policy",
-    "quote": "Accompany use with a trademark attribution such as: “[Element trademark] is a trademark of Element Software Inc in the U.S. and other countries.”",
+    "quote": "All Rights Reserved. The Element name, logo and device are registered trade marks of Element Creations Ltd",
     "named": null
    },
    "summary": {

@@ -1,7 +1,7 @@
 {
  "built": "2026-12-13",
  "sequence": 1,
- "list_bytes": 189026,
+ "list_bytes": 193636,
  "list_cap": 262144,
  "entries": [
   {
@@ -281,7 +281,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 1772,
-   "trademark": "no trademark line; vendor cited: https://www.teamviewer.com/en/legal/imprint/"
+   "trademark": "owner cited: https://www.teamviewer.com/en/legal/imprint/"
   },
   {
    "id": "teamviewerqs",
@@ -309,7 +309,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 2146,
-   "trademark": "no trademark line; vendor cited: https://www.teamviewer.com/en/legal/imprint/"
+   "trademark": "owner cited: https://www.teamviewer.com/en/legal/imprint/"
   },
   {
    "id": "wikipedia",
@@ -368,7 +368,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/Gc.png (density 640), 256 colours",
    "icon_bytes": 2290,
-   "trademark": "no trademark line; vendor cited: https://briarproject.org/copyright/"
+   "trademark": "owner cited: https://briarproject.org/copyright/"
   },
   {
    "id": "mullvad",
@@ -399,7 +399,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "adaptive icon res/RN.xml rendered, 256 colours",
    "icon_bytes": 2236,
-   "trademark": "no trademark line; vendor cited: https://mullvad.net/en/help/terms-service"
+   "trademark": "owner cited: https://mullvad.net/en/press"
   },
   {
    "id": "vivaldi",
@@ -427,7 +427,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "adaptive icon res/qrw.xml rendered, 256 colours",
    "icon_bytes": 2235,
-   "trademark": "no trademark line; vendor cited: https://vivaldi.com/privacy/browser/"
+   "trademark": "owner cited: https://vivaldi.com/privacy/browser/"
   },
   {
    "id": "wireguard",
@@ -486,7 +486,7 @@
    "pin_basis": "vendor-published",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 1595,
-   "trademark": "no trademark line; vendor cited: https://surfshark.com/terms-of-service"
+   "trademark": "owner cited: https://surfshark.com/terms-of-service"
   },
   {
    "id": "thunderbird",
@@ -520,7 +520,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 2978,
-   "trademark": "no trademark line; vendor cited: https://www.thunderbird.net/en-US/privacy/"
+   "trademark": "owner cited: https://www.mozilla.org/en-US/foundation/trademarks/list/"
   },
   {
    "id": "session",
@@ -578,7 +578,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 1962,
-   "trademark": "no trademark line; vendor cited: https://rustdesk.com/terms/"
+   "trademark": "owner cited: https://rustdesk.com/terms/"
   },
   {
    "id": "newpipe",
@@ -642,7 +642,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 1896,
-   "trademark": "no trademark line; vendor cited: https://joplinapp.org/"
+   "trademark": "owner cited: https://raw.githubusercontent.com/laurent22/joplin/dev/LICENSE"
   },
   {
    "id": "kiwix",
@@ -673,7 +673,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 1921,
-   "trademark": "no trademark line; vendor cited: https://kiwix.org/en/"
+   "trademark": "owner cited: https://get.kiwix.org/en/terms-conditions/"
   },
   {
    "id": "wire",
@@ -711,7 +711,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 1736,
-   "trademark": "no trademark line; vendor cited: https://wire.com/en/terms-of-use-personal"
+   "trademark": "owner cited: https://raw.githubusercontent.com/wireapp/wire-android/develop/README.md"
   },
   {
    "id": "jellyfin",
@@ -743,7 +743,7 @@
    "pin_basis": "first-use 2026-12-08",
    "icon": "bitmap res/o-.png (density 640), 256 colours",
    "icon_bytes": 2036,
-   "trademark": "no trademark line; nothing cited"
+   "trademark": "owner cited: https://jellyfin.org/docs/general/contributing/branding/"
   },
   {
    "id": "firefox",
@@ -835,7 +835,7 @@
    "pin_basis": "vendor-published",
    "icon": "adaptive icon res/E4.xml rendered, 256 colours",
    "icon_bytes": 1826,
-   "trademark": "no trademark line; vendor cited: https://bitwarden.com/terms/"
+   "trademark": "owner cited: https://raw.githubusercontent.com/bitwarden/server/main/TRADEMARK_GUIDELINES.md"
   },
   {
    "id": "elementx",

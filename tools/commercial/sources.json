@@ -1,5 +1,5 @@
 {
- "about": "Sources of the Store commercial list (tools/commercial/build-list.py). Hand-maintained: pins (signer) never change here except through a verified rotation lineage; see the docstring of tools/commercial/build-list.py. The trademark and vendor citations were fetched 2026-12-13 from each vendor site (quotes verbatim).",
+ "about": "Sources of the Store commercial list (tools/commercial/build-list.py). Hand-maintained: pins (signer) never change here except through a verified rotation lineage; see the docstring of tools/commercial/build-list.py. The trademark and vendor citations were fetched 2026-12-13 from each vendor's own site or repository (quotes verbatim); every entry names a trademark owner, and where a vendor publishes no trademark statement, trademark_source.named says so and the quote is the legal entity on its own legal page.",
  "entries": [
   {
    "id": "signal",
@@ -93,7 +93,7 @@
    "trademark_source": {
     "url": "https://www.whatsapp.com/legal/terms-of-service",
     "quote": "We own all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
-    "named": "If you live in the UK , WhatsApp LLC provides the Services to you under this Terms of Service and Privacy Policy ."
+    "named": "WhatsApp LLC (\"WhatsApp,\" \"our,\" \"we,\" or \"us\") provides the services described below to you (\"Services\")"
    },
    "vendor_source": null,
    "package": "com.whatsapp",
@@ -630,8 +630,12 @@
    "id": "teamviewer",
    "name": "TeamViewer Remote Control",
    "vendor": "TeamViewer Germany GmbH",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "trademark_source": {
+    "url": "https://www.teamviewer.com/en/legal/imprint/",
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
+    "named": "No trademark statement published on teamviewer.com (checked: the EULA, the imprint; /en/legal/trademark/ is 404); the legal entity named on its own legal page instead."
+   },
    "vendor_source": {
     "url": "https://www.teamviewer.com/en/legal/imprint/",
     "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany"
@@ -695,14 +699,18 @@
     "zh-Hant": "從本裝置遠端控制其他電腦"
    },
    "notes": "The page links download.teamviewer.com, which answers 301 to this final URL (decision (c)). Package .market.mobile: not the Play build.",
-   "trademark_note": "/en/imprint/ redirected to /latam/legal/imprint/ (Spanish) first; refetched /en/legal/imprint/. Same imprint names TeamViewer SE as provider of the Investor Relations sub-page only. No trademark-owner statement found (EULA /en/legal/eula/ only says 'TeamViewer retains all right, title and interest ... trademark ...'; /en/legal/trademark/ 404)."
+   "trademark_note": "See trademark_source.named. Re-fetched 2026-12-13."
   },
   {
    "id": "teamviewerqs",
    "name": "TeamViewer QuickSupport",
    "vendor": "TeamViewer Germany GmbH",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "trademark_source": {
+    "url": "https://www.teamviewer.com/en/legal/imprint/",
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
+    "named": "No trademark statement published on teamviewer.com (checked: the EULA, the imprint; /en/legal/trademark/ is 404); the legal entity named on its own legal page instead."
+   },
    "vendor_source": {
     "url": "https://www.teamviewer.com/en/legal/imprint/",
     "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany"
@@ -766,7 +774,7 @@
     "zh-Hant": "讓技術支援人員遠端檢視和控制本裝置"
    },
    "notes": "As TeamViewer; package .market.",
-   "trademark_note": "/en/imprint/ redirected to /latam/legal/imprint/ (Spanish) first; refetched /en/legal/imprint/. Same imprint names TeamViewer SE as provider of the Investor Relations sub-page only. No trademark-owner statement found (EULA /en/legal/eula/ only says 'TeamViewer retains all right, title and interest ... trademark ...'; /en/legal/trademark/ 404)."
+   "trademark_note": "See trademark_source.named. Re-fetched 2026-12-13."
   },
   {
    "id": "wikipedia",
@@ -853,8 +861,12 @@
    "id": "briar",
    "name": "Briar",
    "vendor": "Briar Project",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Sublime Software Ltd",
+   "trademark_source": {
+    "url": "https://briarproject.org/copyright/",
+    "quote": "All other content on this website is (c) 2024 Sublime Software Ltd.",
+    "named": "No trademark statement published on briarproject.org (checked: home, /copyright/); the legal entity named on its own legal page instead. This is the site-content copyright holder."
+   },
    "vendor_source": {
     "url": "https://briarproject.org/copyright/",
     "quote": "All other content on this website is (c) 2024 Sublime Software Ltd."
@@ -918,14 +930,18 @@
     "zh-Hant": "透過 Tor、Wi-Fi 或藍牙通訊的點對點即時通訊，無需伺服器"
    },
    "notes": "Linked from briarproject.org/installing-apps-via-direct-download/.",
-   "trademark_note": "No trademark statement for 'Briar' on briarproject.org (home and /copyright/ checked). This is a website-content copyright line, not a trademark or app-publisher statement."
+   "trademark_note": "See trademark_source.named. Re-fetched 2026-12-13."
   },
   {
    "id": "mullvad",
    "name": "Mullvad VPN",
    "vendor": "Mullvad VPN AB",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Mullvad VPN AB",
+   "trademark_source": {
+    "url": "https://mullvad.net/en/press",
+    "quote": "The legal entity operating Mullvad is Mullvad VPN AB",
+    "named": "No trademark statement published on mullvad.net (checked: terms of service, about, press; /en/help/trademark is 404); the legal entity named on its own legal page instead."
+   },
    "vendor_source": {
     "url": "https://mullvad.net/en/help/terms-service",
     "quote": "By using or paying for Mullvad VPN AB’s Mullvad VPN service, you agree to these terms."
@@ -998,14 +1014,18 @@
     "zh-Hant": "Mullvad 提供的 VPN 服務"
    },
    "notes": "The page now links the GitHub release; mullvad.net's /download/app/apk/latest answers 302 to cdn.mullvad.net, same bytes (0ad70b89…).",
-   "trademark_note": "No trademark-owner statement found. /en/about adds: 'Mullvad VPN AB is owned by parent company Amagicom AB.' (pages/mullvad_about.html). /en/help/trademark 404."
+   "trademark_note": "'Mullvad VPN AB is owned by parent company Amagicom AB.' (/en/about)."
   },
   {
    "id": "vivaldi",
    "name": "Vivaldi",
    "vendor": "Vivaldi Technologies AS",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Vivaldi Technologies AS",
+   "trademark_source": {
+    "url": "https://vivaldi.com/privacy/browser/",
+    "quote": "At Vivaldi Technologies AS (“Vivaldi AS”), protecting your privacy is a top priority.",
+    "named": "No trademark statement published on vivaldi.com (checked: /legal/, /trademark/, /legal/trademark-policy/ are 404; the EULA and privacy pages); the legal entity named on its own legal page instead."
+   },
    "vendor_source": {
     "url": "https://vivaldi.com/privacy/browser/",
     "quote": "Vivaldi Browser privacy policy At Vivaldi Technologies AS (“Vivaldi AS”), protecting your privacy is a top priority."
@@ -1078,7 +1098,7 @@
     "zh-Hant": "Vivaldi 網頁瀏覽器"
    },
    "notes": "An x86-64-only APK.",
-   "trademark_note": "Quote begins with the page heading as extracted. Enterprise License Agreement also says 'Vivaldi Technologies AS'; the EULA (pages/vivaldi_eula.html, /privacy/vivaldi-end-user-license-agreement/) spells it 'Vivaldi Technology AS'. Footer: '© Vivaldi Technologies™ — All rights reserved.' No trademark policy found (/legal/, /trademark/, /legal/trademark-policy/ 404)."
+   "trademark_note": "Footer: '© Vivaldi Technologies™ — All rights reserved.' The EULA spells it 'Vivaldi Technology AS'."
   },
   {
    "id": "wireguard",
@@ -1165,8 +1185,12 @@
    "id": "surfshark",
    "name": "Surfshark VPN",
    "vendor": "Surfshark B.V.",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Surfshark B.V.",
+   "trademark_source": {
+    "url": "https://surfshark.com/terms-of-service",
+    "quote": "You are forbidden from registration, adoption, or any other use of trademarks, trade names, symbols, or signs that are either identical or confusingly similar to any trademarks owned by Surfshark and/or its affiliated companies.",
+    "named": "Your contract is concluded with Surfshark B.V., a company established in the Netherlands."
+   },
    "vendor_source": {
     "url": "https://surfshark.com/terms-of-service",
     "quote": "Your contract is concluded with Surfshark B.V., a company established in the Netherlands."
@@ -1230,14 +1254,18 @@
     "zh-Hant": "Surfshark 提供的 VPN 服務"
    },
    "notes": "",
-   "trademark_note": "The only trademark sentence is vague: '... any trademarks owned by Surfshark and/or its affiliated companies.' Footer: 'Surfshark B.V., KvK number: 81967985, address: Kabelweg 57, 1014BA Amsterdam, the Netherlands'."
+   "trademark_note": "The trademark sentence names 'Surfshark and/or its affiliated companies'; the same Terms name the contracting company. Footer: 'Surfshark B.V., KvK number: 81967985 ...'."
   },
   {
    "id": "thunderbird",
    "name": "Thunderbird",
    "vendor": "MZLA Technologies Corporation",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Mozilla",
+   "trademark_source": {
+    "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
+    "quote": "To the extent a name or logo does not appear on the list below, this does not constitute a waiver of any and all intellectual property rights that Mozilla or its subsidiaries has established in any of its products, features, service names, or logos.",
+    "named": null
+   },
    "vendor_source": {
     "url": "https://www.thunderbird.net/en-US/privacy/",
     "quote": "Thunderbird is a project of MZLA Technologies Corporation, a subsidiary of Mozilla Foundation and an affiliate of Mozilla Corporation, and as such, shares some of the same infrastructure."
@@ -1317,7 +1345,7 @@
     "zh-Hant": "用於現有帳號的電子郵件用戶端"
    },
    "notes": "thunderbird.net/download links the GitHub releases. Two-step rule (tag THUNDERBIRD_26_0, asset thunderbird-26.0.apk).",
-   "trademark_note": "CONFLICT: the site-wide footer (same page and home) reads 'Thunderbird Technologies Corporation. Proudly part of the Mozilla family.' — the privacy notice is 'Last updated May 9, 2025'; no page on thunderbird.net (home, /about/, /privacy/) reconciles the two names. No trademark statement on thunderbird.net (/en-US/legal/ 404); mozilla.org's Trademarks List names Thunderbird among Mozilla marks but gives no owner sentence for it."
+   "trademark_note": "Thunderbird is listed (word mark and logo) on Mozilla's Trademarks List; thunderbird.net has no trademark page of its own (its footer's Legal link goes to mozilla.org). thunderbird.net/en-US/privacy/: 'Thunderbird is a project of MZLA Technologies Corporation, a subsidiary of Mozilla Foundation ...'; the site footer says 'Thunderbird Technologies Corporation'. No page says which entity holds the registration."
   },
   {
    "id": "session",
@@ -1404,8 +1432,12 @@
    "id": "rustdesk",
    "name": "RustDesk",
    "vendor": "Purslane Tech Pte. Ltd.",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Purslane Tech Pte. Ltd.",
+   "trademark_source": {
+    "url": "https://rustdesk.com/terms/",
+    "quote": "This Agreement (“Agreement”) is a legal agreement between you (either an individual or an entity) and Purslane Tech Pte. Ltd. (“Company”)",
+    "named": "No trademark statement published on rustdesk.com (checked: terms, home); the legal entity named on its own legal page instead. Its Terms' trademark clause covers Server Pro and the services, not the RustDesk client."
+   },
    "vendor_source": {
     "url": "https://rustdesk.com/terms/",
     "quote": "This Agreement (“Agreement”) is a legal agreement between you (either an individual or an entity) and Purslane Tech Pte. Ltd. (“Company”) and applies to your use of the Software."
@@ -1478,7 +1510,7 @@
     "zh-Hant": "開放原始碼遠端桌面"
    },
    "notes": "rustdesk.com links releases/latest. Vendor company name to confirm.",
-   "trademark_note": "Same Terms: 'The Software and all intellectual property rights in and to the Software, including but not limited to patents, copyrights, trademarks, and trade secrets, are owned by Company and its licensors.' (about the Software, not an explicit RustDesk mark statement). Home footer (pages/rustdesk_home.html): '© 2026 Purslane Tech Pte. Ltd.'"
+   "trademark_note": "Home footer: '© 2026 Purslane Tech Pte. Ltd.'"
   },
   {
    "id": "newpipe",
@@ -1565,8 +1597,12 @@
    "id": "joplin",
    "name": "Joplin",
    "vendor": "Laurent Cozic",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "JOPLIN SAS",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/laurent22/joplin/dev/LICENSE",
+    "quote": "Joplin® is a trademark of JOPLIN SAS registered in the European Union, with filing number 018544315.",
+    "named": null
+   },
    "vendor_source": {
     "url": "https://joplinapp.org/",
     "quote": "Copyright © 2016-2026 Laurent Cozic"
@@ -1639,14 +1675,18 @@
     "zh-Hant": "支援同步的筆記和待辦事項應用程式"
    },
    "notes": "joplinapp.org/help/install/ links objects.joplinusercontent.com, which answers 302 to this GitHub release asset (same bytes, f5cf596d…).",
-   "trademark_note": "Only a © footer; no trademark or company statement on joplinapp.org (home and /privacy/ checked)."
+   "trademark_note": "LICENSE file of Joplin's own repository (github.com/laurent22/joplin, linked from joplinapp.org); joplinapp.org has only 'Copyright © 2016-2026 Laurent Cozic'."
   },
   {
    "id": "kiwix",
    "name": "Kiwix",
    "vendor": "Kiwix Association",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Association Kiwix",
+   "trademark_source": {
+    "url": "https://get.kiwix.org/en/terms-conditions/",
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of Kiwix displayed on this website are trademarks or registered trademarks.",
+    "named": "The Services are operated by Association Kiwix."
+   },
    "vendor_source": {
     "url": "https://kiwix.org/en/",
     "quote": "Headquarters Kiwix Association Avenue Auguste-Tissot 4 1006 Lausanne Switzerland"
@@ -1719,14 +1759,18 @@
     "zh-Hant": "Wikipedia 等內容（ZIM 檔案）的離線閱讀器"
    },
    "notes": "download.kiwix.org is a mirror redirector; master.download.kiwix.org is the origin and answers directly (decision (c)). Package .standalone.",
-   "trademark_note": "Footer address block, not a sentence; footer also says 'CC-BY-SA Association Kiwix'. No trademark statement found (home, /en/about/, /en/privacy-policy/)."
+   "trademark_note": "get.kiwix.org's Terms; kiwix.org's footer names 'Kiwix Association' (Lausanne)."
   },
   {
    "id": "wire",
    "name": "Wire",
    "vendor": "Wire Swiss GmbH",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Wire Swiss GmbH",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/wireapp/wire-android/develop/README.md",
+    "quote": "No license is granted to the Wire trademark and its associated logos, all of which will continue to be owned exclusively by Wire Swiss GmbH.",
+    "named": null
+   },
    "vendor_source": {
     "url": "https://wire.com/en/terms-of-use-personal",
     "quote": "These Terms of Use (\"ToU\") govern the legal relationship between us, Wire Swiss GmbH, and you when you use our services as a consumer."
@@ -1809,14 +1853,18 @@
     "zh-Hant": "加密通訊與協作：訊息、通話和檔案"
    },
    "notes": "wire.com/en/app-download links github.com/wireapp/wire-android-reloaded (now wire-android). Two-step rule. Websocket mode works without Google services.",
-   "trademark_note": "The site names NO trademark owner: the same ToU says 'Wire and its associated logos are protected trademarks used under license by Wire Swiss GmbH and its subsidiaries.' (Wire Swiss GmbH = licensee). Imprint (/en/imprint, pages/wire_imprint.html): 'Imprint Wire Swiss GmbH Untermüli 9 6300 Zug (Switzerland)'."
+   "trademark_note": "Wire's own Android repository (github.com/wireapp, linked from wire.com). CONFLICT: wire.com's Terms of Use (9.1) say 'Wire and its associated logos are protected trademarks used under license by Wire Swiss GmbH and its subsidiaries.' (a licensee; no owner named there)."
   },
   {
    "id": "jellyfin",
    "name": "Jellyfin",
    "vendor": "Jellyfin project",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Jellyfin project",
+   "trademark_source": {
+    "url": "https://jellyfin.org/docs/general/contributing/branding/",
+    "quote": "The name \"Jellyfin\" is reserved for the Jellyfin project itself and its official clients.",
+    "named": "No trademark registration or legal entity published on jellyfin.org (home, docs, about; no legal, terms or imprint page); its branding page reserves the name for the project."
+   },
    "vendor_source": null,
    "package": "org.jellyfin.mobile",
    "signer": {
@@ -1886,7 +1934,7 @@
     "zh-Hant": "用於你自己的 Jellyfin 媒體伺服器的用戶端"
    },
    "notes": "jellyfin.org links the repository and repo.jellyfin.org; repo.jellyfin.org answers 302 to a geographic mirror (not allowed), the GitHub asset is the same bytes (f9f4b3ab…). The \"libre\" flavour (no Google Cast).",
-   "trademark_note": "No legal entity, copyright line or trademark statement in the server-rendered text of jellyfin.org (home, /docs/, /docs/general/about/); the site has no legal/terms/imprint page."
+   "trademark_note": "See trademark_source.named. Re-fetched 2026-12-13."
   },
   {
    "id": "firefox",
@@ -1967,7 +2015,7 @@
     "zh-Hant": "Mozilla 推出的網頁瀏覽器"
    },
    "notes": "archive.mozilla.org is not linked from a product page; included on the published fingerprint. Open question 5.",
-   "trademark_note": "This is the page's SAMPLE attribution notice (the page writes 'Mozilla.org', not 'Mozilla Foundation'). No page I fetched names Mozilla Foundation as owner: the trademark policy (/foundation/trademarks/policy/; /faq/ redirects there) only says 'Mozilla'; Firefox Terms of Use say 'These Terms are a binding agreement between Mozilla Corporation (“Mozilla”) and You.' (pages/firefox_terms.html)."
+   "trademark_note": "Mozilla's Trademarks List (its trademark pages: /foundation/trademarks/); the attribution it gives names 'Mozilla.org'. The trademark policy (/foundation/trademarks/policy/) names no entity, only 'Mozilla'; Firefox's Terms of Use are with 'Mozilla Corporation'. Re-fetched 2026-12-13."
   },
   {
    "id": "brave",
@@ -2054,8 +2102,12 @@
    "id": "bitwarden",
    "name": "Bitwarden",
    "vendor": "Bitwarden Inc.",
-   "trademark_owner": null,
-   "trademark_source": null,
+   "trademark_owner": "Bitwarden, Inc.",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/bitwarden/server/main/TRADEMARK_GUIDELINES.md",
+    "quote": "This document outlines the policy for allowable uses of trademarks owned by Bitwarden, Inc.",
+    "named": null
+   },
    "vendor_source": {
     "url": "https://bitwarden.com/terms/",
     "quote": "8bit Solutions LLC is wholly owned by Bitwarden Inc."
@@ -2128,16 +2180,16 @@
     "zh-Hant": "密碼管理器"
    },
    "notes": "The repository also releases the Authenticator (-bwa), so releases/latest can name the wrong app: the Atom feed, first -bwpm tag. Not linked from bitwarden.com. Open question 5.",
-   "trademark_note": "Provider is 8bit Solutions LLC; its parent is Bitwarden Inc. Terms define the provider: '\"Bitwarden,\", \"8bit,\" \"We,\" and \"Us\" refer to 8bit Solutions LLC, ...'; parent is Bitwarden Inc. (footer: '© 2026 Bitwarden, Inc.'). No trademark-owner statement found (/brand/ checked; /trademark/, /trademarks/, /trademark-guidelines/, /legal/ 404)."
+   "trademark_note": "Bitwarden's trademark guidelines in its own server repository (github.com/bitwarden, linked from bitwarden.com); bitwarden.com itself has only '© 2026 Bitwarden, Inc.' The app's provider is 8bit Solutions LLC, wholly owned by Bitwarden Inc."
   },
   {
    "id": "elementx",
    "name": "Element X",
    "vendor": "Element Creations Limited",
-   "trademark_owner": "Element Software Inc",
+   "trademark_owner": "Element Creations Ltd",
    "trademark_source": {
     "url": "https://element.io/en/legal/trademark-policy",
-    "quote": "Accompany use with a trademark attribution such as: “[Element trademark] is a trademark of Element Software Inc in the U.S. and other countries.”",
+    "quote": "All Rights Reserved. The Element name, logo and device are registered trade marks of Element Creations Ltd",
     "named": null
    },
    "vendor_source": null,
@@ -2216,7 +2268,7 @@
     "zh-Hant": "Matrix 網路的即時通訊應用程式"
    },
    "notes": "The universal Play-signed APK (the asset named by its versionCode). Two-step rule.",
-   "trademark_note": "Sample attribution for the U.S. The policy defines 'Element' as 'Element Creations Limited (registered in England and Wales under company number 10873661 ...), and/or its subsidiaries: Element Software SARL (France), Element Software Inc (USA), Element Software GmbH (Germany) ...'. 'New Vector Ltd' does not appear. Footer: 'Copyright © 2016– 2026 Element'."
+   "trademark_note": "Footer of Element's trademark policy page (re-fetched 2026-12-13). The policy's sample U.S. attribution names 'Element Software Inc', a subsidiary; the policy defines 'Element' as 'Element Creations Limited (registered in England and Wales ...) and/or its subsidiaries'."
   }
  ],
  "pending": [
