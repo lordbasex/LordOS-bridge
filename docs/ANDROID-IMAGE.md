@@ -262,6 +262,27 @@ still checks the `.apex`, so dropping it is a verification-design change that ne
 32-bit library (144 MB), `/system/lib` (127 MB) is only for 32-bit code (a 64-bit-only build drops it: Waydroid's
 board sets `TARGET_2ND_ARCH`, so this is a full rebuild), ringtones and alarms take 35 MB.
 
+### 4.2 Round 15: smaller on disk (2026-12-13)
+
+| Change | Where | Saving (measured) |
+|---|---|---|
+| 64-bit only: Waydroid's `x86_64_only` product (`core_64_bit_only.mk`) and no second arch in our board. The x86_64 board's Mesa drivers stay (Waydroid's x86_64_only board drops radeonsi and i915) | product inherit, `BoardConfig.mk` | no `/system/lib` (128 MB), no `/vendor/lib` (287 MB, mostly 32-bit Mesa), no 32-bit binaries in the APEXes |
+| The camera provider 2.7 external service builds 64-bit when there is no 32-bit arch (`compile_multilib: "prefer32"`). Same service, rc and behaviour as round 14 | `hardware/interfaces` patch 0001 | (needed for the line above) |
+| WebView keeps only its 64-bit library (`strip_unused_jni_arch`). Re-signed with the build's default certificate, as before | `external/chromium-webview/patches` patch 0001 | `lib/x86` of the APK, 144 MB |
+| One ringtone and one alarm, the defaults (Ring_Synth_04, Hassium). Every notification and UI sound stays | `BoardConfig.mk` filters the copy list | about 170 files, 35 MB |
+
+Images: system 2562 → 2045 MB (−517 MB), vendor 634 → 342 MB (−292 MB), 809 MB less in all.
+
+Also in round 15:
+- the share apps and vold patches 0001 and 0002;
+- microG M1 (frameworks/base 0001, the `ro.lordos.microg` property label, init 0005);
+- hwcomposer 0009 (closing a window no longer crashes the composer) and 0010.
+
+32-bit-only x86 apps no longer install (since round 14 they could not start anyway).
+
+APEX payloads are still shipped twice (437 + 431 MB). The single-copy design waits for approval:
+`docs/proto/apex-single-copy.md`.
+
 ## 5. Build host
 
 AOSP/LineageOS needs, per base: **~300–400 GB** of disk (sources ~120–180 GB with `--depth=1`, output ~100–150 GB,
