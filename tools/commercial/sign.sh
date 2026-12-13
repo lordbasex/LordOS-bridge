@@ -9,13 +9,13 @@
 #   tools/commercial/sign.sh [list.json] [private-key.pem]
 #
 # Run only by the release key holder, on the maintainer's LordOS machine; the private key never leaves it and this
-# repository never holds a .sig of a test key. Default list: docs/proto/commercial/commercial-x86_64.json; default key:
+# repository never holds a .sig of a test key. Default list: docs/proto/commercial/commercial-amd64.json; default key:
 # ~/.config/lordos-release/release-ed25519.key.pem; the LordOS tree: $LORDOS_REPO, else ../LordOS next to this one. A
 # throwaway key can be tried with its public key in CODE_PUB=<public.pem> (on a scratch copy of the list).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-list=${1:-$repo/docs/proto/commercial/commercial-x86_64.json}
+list=${1:-$repo/docs/proto/commercial/commercial-amd64.json}
 key=${2:-$HOME/.config/lordos-release/release-ed25519.key.pem}
 lordos=${LORDOS_REPO:-$(cd "$repo/.." && pwd)/LordOS}
 pub=${CODE_PUB:-$lordos/tools/release/lordos-release.pub.pem}

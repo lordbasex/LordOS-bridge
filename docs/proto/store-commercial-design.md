@@ -2,7 +2,7 @@
 
 Status: **design approved 2026-12-08 (C1–C8, questions 1–13); bridge side built 2026-12-13:** `--apk-verify` (C7,
 store/fdroid/apk.c, store/README.md) and the list tool `tools/commercial/` (build-list.py, sign.sh); the unsigned
-list is `docs/proto/commercial/commercial-x86_64.json` (+ `.report.json`, review data never published). The LordOS
+list is `docs/proto/commercial/commercial-amd64.json` (+ `.report.json`, review data never published). The LordOS
 side (lord-server, lord-fetch, the Store UI) is built separately. Rules and decisions a–f: [commercial-candidates.md](commercial-candidates.md)
 (binding). The install path reused: [store-install-design.md](store-install-design.md), [android-store-contract.md](android-store-contract.md).
 Data: [commercial-list.draft.json](commercial-list.draft.json) (28 entries for amd64, re-verified 2026-12-08),

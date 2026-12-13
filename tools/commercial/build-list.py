@@ -5,7 +5,7 @@ release key holder signs it with tools/commercial/sign.sh.
 
   python3 -I tools/commercial/build-list.py --check <list.json>      (what sign.sh runs first)
   python3 -I tools/commercial/build-list.py --scratch <new empty dir> [--prev <last published list>] \\
-      [--out docs/proto/commercial/commercial-x86_64.json] [--sequence N] [--only id,id]
+      [--out docs/proto/commercial/commercial-amd64.json] [--sequence N] [--only id,id]
 
 Why here (tools/commercial/, not docs/proto/commercial-tools/): this is the release tool that makes a published,
 signed artifact, kept and run every time the list changes; docs/proto/commercial-tools/ holds the 2026-12-08 research
@@ -380,7 +380,7 @@ def main():
         return check_list(sys.argv[2])
     ap = argparse.ArgumentParser()
     ap.add_argument('--sources', default=os.path.join(HERE, 'sources.json'))
-    ap.add_argument('--out', default=os.path.join(ROOT, 'docs', 'proto', 'commercial', 'commercial-x86_64.json'))
+    ap.add_argument('--out', default=os.path.join(ROOT, 'docs', 'proto', 'commercial', 'commercial-amd64.json'))
     ap.add_argument('--scratch', required=True)
     ap.add_argument('--prev')
     ap.add_argument('--helper', default=os.path.join(ROOT, 'build', 'lordos-bridge-fdroid'))
