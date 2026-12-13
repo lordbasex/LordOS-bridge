@@ -1,6 +1,8 @@
 /* fdroid_fuzz.c — libFuzzer target over everything lordos-bridge-fdroid parses: the first byte picks entry.jar (against
  * the test key), entry.json, index-v2.json, one line of the trusted check, an APK (--apk mode, apk.c) or a binary
- * AndroidManifest.xml alone, or a proof-of-rotation value (apk_lineage). An APK that is accepted must make a P line the trusted side takes. Build: make fuzz (clang); run:
+ * AndroidManifest.xml alone, or a proof-of-rotation value (apk_lineage), an APK through --apk-verify (apk_verify; its output must be read back by
+ * apk_vparse and written again to the same bytes), or --apk-verify output alone (apk_vparse). An APK that is accepted must
+ * make a P line the trusted side takes. Build: make fuzz (clang); run:
  * ./build/fdroid-fuzz -max_total_time=60 store/tests/fixtures/testrepo store/tests/fixtures/jars */
 #include "../fdroid/apk.h"
 #include "../fdroid/crypto.h"
@@ -68,7 +70,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     FdEntry e;
     ApkId id;
     char pl[1024];
-    switch (d[0] % 7) {
+    switch (d[0] % 9) {
     case 0:
         if (!jar_verify_entry(d + 1, n - 1, fp, &j, &jl, cf, why, sizeof why)) free(j);
         break;
@@ -97,6 +99,25 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         memset(&id, 0, sizeof id);
         lineage_last(d + 1, n - 1, &id);
         break;
+    case 7: {                                   /* --apk-verify: what it writes, the trusted side takes, exactly */
+        static ApkVerified v, back;
+        static char vo[APK_VOUT_MAX], again[APK_VOUT_MAX];
+        if (!apk_verify_mem(d + 1, n - 1, &v, why, sizeof why)) {
+            int k = apk_vlines(&v, vo, sizeof vo);
+            if (k < 2 || apk_vparse(vo, (size_t)k, &back)) abort();
+            if (apk_vlines(&back, again, sizeof again) != k || memcmp(again, vo, (size_t)k)) abort();
+        }
+        break;
+    }
+    case 8: {                                   /* the trusted side alone: what it accepts, it writes back the same */
+        static ApkVerified v;
+        static char again[APK_VOUT_MAX];
+        if (n - 1 <= APK_VOUT_MAX && !apk_vparse((const char *)d + 1, n - 1, &v)) {
+            int k = apk_vlines(&v, again, sizeof again);
+            if (k != (int)(n - 1) || memcmp(again, d + 1, n - 1)) abort();
+        }
+        break;
+    }
     }
     return 0;
 }
