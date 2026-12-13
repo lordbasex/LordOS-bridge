@@ -12,8 +12,9 @@ SIGNED target-files, so the unpacked payloads are the signed ones:
   <same dir>/<manifest name>/, plus lordos-apex-file (the .apex file name), as flatten-apex.py does;
 - each new path gets its fs_config line, from the otatools' fs_config reading the image's own
   etc/fs_config_{dirs,files} (as the build makes META/filesystem_config.txt);
-- every input entry is copied unchanged and in order; only the new entries and the new fs_config lines are
-  added. sign.sh checks that with check_flattened.py before any image is built from out.zip.
+- every input entry is copied unchanged and in order, except IMAGES/ (images of the unflattened tree, which
+  sign_target_files_apks packs; dropped so they are built again); only the new entries and the new fs_config
+  lines are added. sign.sh checks that with check_flattened.py before any image is built from out.zip.
 
 Runs in a no-key sandbox (sign.sh). Fails on anything unexpected; writes out.zip only when everything worked.
 """
@@ -148,6 +149,10 @@ def main():
             tmpzip = dst + ".part"
             with zipfile.ZipFile(tmpzip, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zout:
                 for i in infos:
+                    # sign_target_files_apks packs images of the unflattened tree into IMAGES/; they are dropped so
+                    # add_img_to_target_files builds them again from the flattened one (with -a it keeps existing ones)
+                    if i.filename.startswith("IMAGES/"):
+                        continue
                     if i.filename in fsc:
                         data = zin.read(i).decode()
                         if data and not data.endswith("\n"):
