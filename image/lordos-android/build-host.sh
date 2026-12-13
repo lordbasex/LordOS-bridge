@@ -519,6 +519,9 @@ test_boot() {
     tssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image && sudo install -D -m 0644 image/lordos-android/tests/lordos-ui.py /usr/local/lib/lordos-android-test/lordos-ui.py'
     trsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
         "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
+    # Nivel (F-Droid, org.woheller69.level 3.5, fetched and checked against the signed index with
+    # lordos-bridge-store download): a SurfaceView app; it crashed the composer before hwcomposer 0011
+    [ -f "$BUILD_ROOT/fdroid/org.woheller69.level-35.apk" ] && trsync -a "$BUILD_ROOT/fdroid/org.woheller69.level-35.apk" "$TEST_VM:lordos-android-test/"
     # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure
     # does not hide the other results, the same image with the supervisor's route (second boot). TEST_ARGS
     # replaces both with one run.

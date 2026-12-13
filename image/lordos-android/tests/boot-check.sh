@@ -328,6 +328,48 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 log "FAIL close window: composer or system services restarted (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
                 sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
             fi
+            # Nivel draws through a SurfaceView (RGB_565): it crashed the composer on every launch
+            # (update_shm_buffer_default read 2-byte pixels as 4; hwcomposer 0011). It must open with the composer up.
+            if [ -f "$HERE/org.woheller69.level-35.apk" ]; then
+                as_person cat "$HERE/org.woheller69.level-35.apk" | "$LD" shell "$U" 'cat > /data/local/tmp/level.apk'
+                sh_ pm install -r /data/local/tmp/level.apk > "$RES/level-install.txt" 2>&1 || true
+                P0=$(cpids) T0=$(tombs)
+                "$LD" app "$U" launch org.woheller69.level > "$RES/level-start.txt" 2>&1 || true
+                sleep 12
+                lshot level
+                P1=$(cpids) T1=$(tombs)
+                if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ -n "$(sh_ pidof org.woheller69.level)" ]; then
+                    log "PASS Nivel: a SurfaceView app opened, composer stayed up ($P1)"
+                else
+                    log "FAIL Nivel: composer restarted or Nivel not running (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
+                    sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
+                fi
+                sh_ am force-stop org.woheller69.level > /dev/null 2>&1 || true
+            else log "SKIP Nivel: org.woheller69.level-35.apk not given"; fi
+            # After a composer crash the next window opened larger than the screen (hwcomposer 0011: the fit waits
+            # for the restarted composer's display size and task HAL). Kill the composer, let Android bring its
+            # display back, open DocumentsUI, and its freeform bounds must stay inside the display and under 90 % of it.
+            HWC=$(cpids | tr ' ' '\n' | sed -n 's/^hwc=//p' | head -1)
+            if [ -n "$HWC" ]; then
+                sh_ kill -SEGV "$HWC" > /dev/null 2>&1 || true
+                n=0; until [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ] && [ -n "$(cpids | grep -o 'hwc=[0-9]*')" ] \
+                    && [ "$(cpids | sed -n 's/.*hwc=\([0-9]*\).*/\1/p')" != "$HWC" ] || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
+                sleep 15
+                sh_ cmd power wakeup > /dev/null 2>&1 || true
+                "$LD" app "$U" launch com.android.documentsui >> "$RES/after-crash.txt" 2>&1 || true
+                sleep 10
+                lshot after-crash
+                sh_ dumpsys activity activities > "$RES/activities-after-crash.txt" || true
+                DS=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+                B=$(grep -A3 -E '^ *\* Task\{.*com\.android\.documentsui.*mode=freeform' "$RES/activities-after-crash.txt" | grep -o 'mBounds=Rect([^)]*)' | head -1 \
+                    | sed 's/mBounds=Rect(//; s/)//; s/ - /,/; s/, /,/g')
+                echo "$DS $B" | awk -F'[ ,]' '{ if (NF < 6 || $1 == "") { print "FAIL after composer crash: no DocumentsUI freeform window (" $0 ")"; exit }
+                    w = $5 - $3; h = $6 - $4
+                    if ($3 < 0 || $4 < 0 || $5 > $1 || $6 > $2 || w * 10 > $1 * 9 || h * 10 > $2 * 9)
+                        print "FAIL after composer crash: window " w "x" h " at " $3 "," $4 " on a " $1 "x" $2 " display"
+                    else print "PASS after composer crash: window " w "x" h " inside the " $1 "x" $2 " display" }' | while read -r line; do log "$line"; done
+                sh_ logcat -d | grep -E 'fit waits|asking for|first frame' | tail -4 | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            else log "FAIL after composer crash: no composer pid"; fi
         fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
         grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
