@@ -369,6 +369,13 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             FB=$(grep -A3 -E '^ *\* Task\{.*org\.fdroid\.fdroid' "$RES/activities.txt" | grep -o 'mBounds=Rect([^)]*)' | head -1 || true)
             case $FT in *mode=freeform*) log "PASS F-Droid window: freeform task, $FB" ;; *) log "FAIL F-Droid window: not freeform (${FT:-no task})" ;; esac
             grep -c 'creating toplevel' "$RES/logcat-fdroid.txt" 2>/dev/null | sed 's/^/  hwcomposer toplevels: /' | tee -a "$RES/summary.txt" || true
+            # the LordOS window itself: the hwcomposer must have made a toplevel for F-Droid's task. A freeform task
+            # alone is not enough: on Android 17 its layers were named "VRI-..." (client surfaces) with no task id, and
+            # no window was ever made (LordOS QA 2026-12-13, F-Droid and VLC; vendor/lineage 0001)
+            FTID=$(printf '%s\n' "$FT" | sed -n 's/.*#\([0-9][0-9]*\) .*/\1/p')
+            if [ -n "$FTID" ] && grep -q "creating toplevel task=$FTID app=org.fdroid.fdroid" "$RES/logcat-fdroid.txt"; then
+                log "PASS F-Droid toplevel: the hwcomposer made task $FTID's LordOS window"
+            else log "FAIL F-Droid toplevel: no LordOS window for task ${FTID:-?} (layers: $(grep -m1 -o 'layer set changed: [^|]*|[^|]*|[^|]*' "$RES/logcat-fdroid.txt" | tail -c 160))"; fi
             if grep -q 'host resized .*display' "$RES/logcat-fdroid.txt" 2>/dev/null; then log "FAIL display: the host resized Android's display"; fi
             # a second app, DocumentsUI: its launcher activity opens the real one in a new task (a trampoline);
             # it must get its own window too, and no new freeform window may run past the display or span over 90 % of it

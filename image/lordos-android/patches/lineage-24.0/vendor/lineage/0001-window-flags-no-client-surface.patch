@@ -1,0 +1,34 @@
+vendor/lineage: Android 17 client surfaces off (lordos-android, 24.0)
+
+The multi-window hwcomposer finds a window's task in its layer name, "TID:<task>#<title>", which
+WindowStateAnimator gives the surfaces it creates (Waydroid's "wm: Include task id in surface name").
+Android 17 turns on com.android.window.flags.use_client_surface: every window then creates its own
+surface, named "VRI-<title>", and the hwcomposer made no LordOS window for F-Droid or VLC (Level
+kept one only through its SurfaceView's TID name; LordOS QA 2026-12-13). The flag is turned off in
+LineageOS's cp2a value set, so windows keep server-side surfaces as on Android 16 (the code path
+is still in 17's WindowManager, ViewRootImpl, WallpaperService and Shell).
+
+--- /dev/null
++++ b/release/aconfig/cp2a/com.android.window.flags/Android.bp
+@@ -0,0 +1,12 @@
++// lordos-android: windows keep server-side surfaces, named "TID:<task>#<title>" by WindowStateAnimator
++// (Waydroid's "wm: Include task id in surface name"). With Android 17's client surfaces every window's layer is
++// "VRI-<title>", the multi-window hwcomposer finds no task in it and makes no LordOS window (LordOS QA 2026-12-13:
++// F-Droid and VLC opened with no window; Level only because its SurfaceView keeps a TID name).
++
++aconfig_values {
++  name: "aconfig-values-lineage-cp2a-com.android.window.flags-all",
++  package: "com.android.window.flags",
++  srcs: [
++    "*_flag_values.textproto",
++  ]
++}
+--- /dev/null
++++ b/release/aconfig/cp2a/com.android.window.flags/use_client_surface_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "com.android.window.flags"
++  name: "use_client_surface"
++  state: DISABLED
++  permission: READ_ONLY
++}
