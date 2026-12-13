@@ -457,6 +457,19 @@ int main(void) {
         CHECK(droid_shared_state_ok("on") && droid_shared_state_ok("off limit") && droid_shared_state_ok("off refused") &&
               droid_shared_state_ok("off mapfail"));
         CHECK(droid_shared_state_ok("on readonly"));                     /* the person's group is shared */
+        /* QA 2026-12-13 B3, B4: the first boot's own word, and a bind that went away while Android runs */
+        CHECK(droid_shared_state_ok("off firstboot") && droid_shared_state_ok("off lost"));
+        CHECK(!droid_shared_state_ok("off firstboot ") && !droid_shared_state_ok("off lost\n") && !droid_shared_state_ok("on lost"));
+        CHECK(strlen("off firstboot") < 16);                             /* LordOS reads it into char[16] */
+        CHECK(!strcmp(droid_shared_nomap_why(0), "firstboot") && !strcmp(droid_shared_nomap_why(1), "mapfail"));
+        CHECK(droid_shared_lost("on", 1, 391, 391) == 1);               /* the folder is on its parent's mount: unmounted */
+        CHECK(droid_shared_lost("on", 1, 391, 392) == 0);               /* still its own mount */
+        CHECK(droid_shared_lost("on readonly", 1, 391, 391) == 1 && droid_shared_lost("on readonly", 1, 391, 392) == 0);
+        CHECK(droid_shared_lost("on", 0, 391, 0) == 1);                 /* the folder itself is gone */
+        CHECK(droid_shared_lost("on", 1, 0, 0) == 1);                   /* opened, no mount ids: never counted as up */
+        CHECK(droid_shared_lost("off mapfail", 1, 391, 391) == 0 && droid_shared_lost("off firstboot", 0, 0, 0) == 0 &&
+              droid_shared_lost("off lost", 1, 391, 391) == 0);          /* never up: nothing to lose, and told once */
+        CHECK(droid_shared_lost("", 0, 0, 0) == 0 && droid_shared_lost(NULL, 0, 0, 0) == 0 && droid_shared_lost("online", 1, 1, 1) == 0);
         CHECK(!droid_shared_state_ok("on read") && !droid_shared_state_ok("on readonly ") && !droid_shared_state_ok("off readonly"));
         CHECK(!droid_shared_state_ok("") && !droid_shared_state_ok("off") && !droid_shared_state_ok("on ") &&
               !droid_shared_state_ok("off other") && !droid_shared_state_ok(NULL));
