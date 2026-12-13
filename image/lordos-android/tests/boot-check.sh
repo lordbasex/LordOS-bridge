@@ -391,9 +391,15 @@ microg_check() {
 }
 # microG's push path, as far as it goes without an FCM sender: check-in with Google, then the MCS connection
 microg_push() {
-    sh_ content update --uri content://com.google.android.gms.microg.settings/check-in --bind checkin_enable_service:b:true > /dev/null 2>&1 || true
-    sh_ content update --uri content://com.google.android.gms.microg.settings/gcm --bind gcm_enable_mcs_service:b:true > /dev/null 2>&1 || true
-    sh_ am broadcast -a android.server.checkin.CHECKIN -n com.google.android.gms/org.microg.gms.checkin.TriggerReceiver > /dev/null 2>&1 || true
+    # `content` is an app_process program: it needs Android's own environment (system_server's), as SigProbe does
+    E="for v in \$(tr '\\0' '\\n' < /proc/\$(pidof system_server)/environ); do export \"\$v\"; done;"
+    { "$LD" shell "$U" "$E content update --uri content://com.google.android.gms.microg.settings/check-in --bind checkin_enable_service:b:true" 2>&1
+      "$LD" shell "$U" "$E content update --uri content://com.google.android.gms.microg.settings/gcm --bind gcm_enable_mcs_service:b:true" 2>&1
+      "$LD" shell "$U" "$E content query --uri content://com.google.android.gms.microg.settings/check-in --projection checkin_enable_service" 2>&1
+      "$LD" shell "$U" "$E content query --uri content://com.google.android.gms.microg.settings/gcm --projection gcm_enable_mcs_service" 2>&1
+      "$LD" shell "$U" "am broadcast -a android.server.checkin.CHECKIN -n com.google.android.gms/org.microg.gms.checkin.TriggerReceiver" 2>&1
+    } < /dev/null > "$RES/microg-push-setup.txt"
+    sed 's/^/  push setup: /' "$RES/microg-push-setup.txt" | tee -a "$RES/summary.txt"
     local i=0 got=""
     while [ $i -lt 90 ]; do
         got=$(sh_ logcat -d -s GmsCheckinSvc:D | grep -o 'Checked in as [0-9a-f]*' | tail -1)
