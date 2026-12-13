@@ -10,7 +10,7 @@
 set -euo pipefail
 umask 077
 SUBJECT='/C=AR/O=LordOS/OU=lordos-android/CN=lordos-android'
-BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth"
+BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth nfc"
 mode=${1:?usage}; KEYS=${2:?key dir}
 mkdir -p "$KEYS" "$KEYS/apex"
 chmod 700 "$KEYS" "$KEYS/apex"

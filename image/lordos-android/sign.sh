@@ -35,7 +35,7 @@ KEYS=${KEYS:-$SIGNHOME/keys}
 TRUST=${TRUST:-$SIGNHOME/trusted}
 OTATOOLS=${OTATOOLS:-$SIGNHOME/otatools/$BASE/otatools.zip}
 OUTROOT=${OUTROOT:-$SIGNHOME/out}
-BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth"
+BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth nfc"
 die() { echo "sign.sh: $*" >&2; exit 1; }
 for t in apksigner bwrap debugfs python3; do command -v $t >/dev/null || die "missing $t (Debian: apksigner, bubblewrap, e2fsprogs, python3)"; done
 case $BASE in *[!A-Za-z0-9._-]*) die "bad base name" ;; esac

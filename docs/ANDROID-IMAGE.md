@@ -373,7 +373,7 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   ideally on an encrypted volume mounted only while signing) runs `sign.sh`. A separate signing VM is stronger
   still and is the recommendation once the release process is set; the same scripts work there.
 - **Keys** (`keys/make-keys.sh`, openssl only, no code from the Android tree): RSA-4096 APK keys `releasekey`,
-  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, private parts encrypted PKCS#8
+  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, `nfc` (the NFC APEX's APK), private parts encrypted PKCS#8
   (AES-256) under one passphrase typed at the prompt; and for **every APEX the build lists** in
   `META/apexkeys.txt`, a container key (same form) and an AVB payload key (`.pem`; avbtool needs it unencrypted, so
   it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the

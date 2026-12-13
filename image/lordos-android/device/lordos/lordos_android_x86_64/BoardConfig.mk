@@ -43,7 +43,7 @@ TARGET_FS_CONFIG_GEN += device/lordos/lordos_android_x86_64/config.fs
 ifeq ($(TARGET_BUILD_VARIANT),user)
   ifeq ($(LORDOS_ANDROID_SIGNING),target-files)
   else ifeq ($(LORDOS_ANDROID_SIGNING),inline)
-    $(foreach k,releasekey platform shared media networkstack sdk_sandbox bluetooth,\
+    $(foreach k,releasekey platform shared media networkstack sdk_sandbox bluetooth nfc,\
       $(if $(and $(wildcard $(LORDOS_ANDROID_KEYS)/$(k).x509.pem),$(wildcard $(LORDOS_ANDROID_KEYS)/$(k).pk8)),,\
         $(error lordos-android: missing signing key $(LORDOS_ANDROID_KEYS)/$(k))))
     PRODUCT_DEFAULT_DEV_CERTIFICATE := $(LORDOS_ANDROID_KEYS)/releasekey
