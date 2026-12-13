@@ -5,6 +5,9 @@
  *     --gpu: a DRM render node only (renderD128..255; never card*), checked on the root side (docs/ANDROID.md §9.3)
  *     --nice: test only, the service's Nice= (Android may still raise its own threads within LimitNICE)
  *     --display: test only, a Wayland socket of a compositor the person runs (the GPU test's headless weston)
+ *     --locale, --tz: the person's language and time zone, as persist.sys.locale and persist.sys.timezone in the
+ *               boot properties, so even Android's very first boot comes up in them (they were set only once Android
+ *               ran, and taken at its next start: LordOS QA B12). Android's own later changes are kept in /data.
  *     --microg: the person's saved microG choice (admin.c android-microg, M7): ro.lordos.microg=1, which lets our
  *               image's framework trust microG's own two packages as Play services (docs/proto/microg-eval.md)
  *   lord-droid stop   <uid>
@@ -99,7 +102,7 @@ static int usage(void) {
           "       lord-droid app <uid> install <package> <versionCode> <size> <sha256> <apk\n"
           "       lord-droid app <uid> remove <package>\n"
           "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--microg] [--sensors]\n"
-          "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
+          "       [--location] [--mem MiB] [--locale <tag>] [--tz <Area/City>] [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
     return 2;
 }
@@ -493,6 +496,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--location")) c.location = 1;
         else if (!strcmp(argv[i], "--mic")) c.mic = 1;
         else if (!strcmp(argv[i], "--microg")) c.microg = 1;
+        else if (!strcmp(argv[i], "--locale") && i + 1 < argc) {
+            if (!ctl_locale_ok(argv[++i]) || strlen(argv[i]) >= sizeof c.locale) return usage();
+            snprintf(c.locale, sizeof c.locale, "%s", argv[i]);
+        } else if (!strcmp(argv[i], "--tz") && i + 1 < argc) {
+            if (!ctl_tz_ok(argv[++i]) || strlen(argv[i]) >= sizeof c.tz) return usage();
+            snprintf(c.tz, sizeof c.tz, "%s", argv[i]);
+        }
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) {
             c.mem_max_mb = strtoul(argv[++i], NULL, 10);
             if (c.mem_max_mb < 1024 || c.mem_max_mb > 65536) return usage();
@@ -571,6 +581,8 @@ int main(int argc, char **argv) {
         if (c.location) av[k++] = "--location";
         if (c.mic) av[k++] = "--mic";
         if (c.microg) av[k++] = "--microg";
+        if (c.locale[0]) { av[k++] = "--locale"; av[k++] = c.locale; }
+        if (c.tz[0]) { av[k++] = "--tz"; av[k++] = c.tz; }
         av[k++] = uidb;
         av[k] = NULL;
         return run_wait(av) ? 1 : 0;

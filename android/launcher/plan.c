@@ -120,6 +120,11 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         gpu ? (droid_gralloc_ok(c->gralloc) ? c->gralloc : "minigbm_gbm_mesa") : "default",
         gpu ? "mesa" : "swiftshader", gpuprops,
         DROID_HOST_AID, DROID_HOST_AID, c->sensors ? 0 : 1, c->multiwin ? "true" : "false", c->microg ? 1 : 0);
+    if (w < 0 || (size_t)w >= n) return -1;
+    /* the person's language and time zone for Android's first boot (--locale/--tz, validated by main.c) */
+    if (c->locale[0]) w += snprintf(buf + w, n - (size_t)w, "persist.sys.locale=%s\n", c->locale);
+    if (w < 0 || (size_t)w >= n) return -1;
+    if (c->tz[0]) w += snprintf(buf + w, n - (size_t)w, "persist.sys.timezone=%s\n", c->tz);
     return w < 0 || (size_t)w >= n ? -1 : w;
 }
 

@@ -35,7 +35,7 @@ KEYS=${KEYS:-$SIGNHOME/keys}
 TRUST=${TRUST:-$SIGNHOME/trusted}
 OTATOOLS=${OTATOOLS:-$SIGNHOME/otatools/$BASE/otatools.zip}
 OUTROOT=${OUTROOT:-$SIGNHOME/out}
-BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth"
+BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth nfc"
 die() { echo "sign.sh: $*" >&2; exit 1; }
 for t in apksigner bwrap debugfs python3; do command -v $t >/dev/null || die "missing $t (Debian: apksigner, bubblewrap, e2fsprogs, python3)"; done
 case $BASE in *[!A-Za-z0-9._-]*) die "bad base name" ;; esac
@@ -61,7 +61,8 @@ SAFE=$(mktemp -d "$SIGNHOME/safe.XXXXXX")
 IMG=$(mktemp -d "$SIGNHOME/img.XXXXXX")
 SCR=$(mktemp -d "$SIGNHOME/scr.XXXXXX")
 PWDIR=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
-trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$SAFE" "$IMG" "$SCR" "$PWDIR"' EXIT
+SK=$(mktemp -d /dev/shm/lordos-keys.XXXXXX)   # the signing step's RAM copy of the keys (signing_sandbox)
+trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$SAFE" "$IMG" "$SCR" "$PWDIR" "$SK"' EXIT
 TOOLS=$TOOLDIR/otatools
 # shellcheck source=signing/sandbox.sh
 . "$HERE/signing/sandbox.sh"
@@ -96,6 +97,18 @@ for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
     for f in "$n.pk8" "$n.x509.pem" "$n.pem"; do [ -f "$KEYS/apex/$f" ] || missing+=("apex/$f"); done
 done
+# Mainline modules' own APKs: every APK whose certificate in META/apkcerts.txt is a module's
+# (packages/modules/..., tests excluded) gets the key named after that certificate (keys/apk/<name>).
+# An installed APK with any other non-base certificate makes sign_target_files_apks fail (fail closed).
+mapfile -t MODAPKS < <(unzip -p "$WORK/clean.zip" META/apkcerts.txt \
+    | sed -n 's/^name="\([^"]*\)" certificate="\(packages\/modules\/[^"]*\)\.x509\.pem".*/\1 \2/p' | grep -v '/tests\?/' || true)
+MODKEYS=()
+for e in "${MODAPKS[@]}"; do
+    a=${e%% *} n=${e##*/}
+    case $a$n in *[!A-Za-z0-9._-]*) die "odd module APK entry: $e" ;; esac
+    for f in "$n.pk8" "$n.x509.pem"; do [ -f "$KEYS/apk/$f" ] || missing+=("apk/$f"); done
+    MODKEYS+=("$n")
+done
 [ ${#missing[@]} -eq 0 ] || die "missing keys (keys/make-keys.sh base|apex): ${missing[*]}"
 
 extract "$TOOLDIR/otatools.zip" "$TOOLS"
@@ -104,22 +117,30 @@ mkdir -p "$WORK/tmp"
 chmod -R u+x "$TOOLS/bin"
 chmod -R a-w "$TOOLS"                 # read-only on disk too, besides the read-only binds
 
-# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools.
+# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools. The signing
+# step works on a RAM copy of the keys (SK, tmpfs): the releasetools chmod the files they zip, the OTA certificate
+# included, which a read-only key dir refuses; the real key dir stays read-only and unmounted in every sandbox.
+cp -a -- "$KEYS/." "$SK/"
 read -rsp "lordos-android key passphrase: " PASS; echo
 {
-    for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/$k"; done
-    for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apex/$n"; done
+    for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$SK/$k"; done
+    for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$SK/apex/$n"; done
+    for n in $(printf '%s\n' "${MODKEYS[@]}" | sort -u); do printf '[[[ %s ]]] %s\n' "$PASS" "$SK/apk/$n"; done
 } > "$PWDIR/pw"
 unset PASS
 
-args=(-o -d "$KEYS")
+args=(-o -d "$SK")
+# -d maps only the fixed AOSP names (testkey/devkey, media, platform, shared, networkstack, sdk_sandbox, bluetooth);
+# the NFC APEX's APK uses the AOSP nfc key, mapped explicitly
+args+=(-k "build/make/target/product/security/nfc=$SK/nfc")
 for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
-    args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
+    args+=(--extra_apks "$a=$SK/apex/$n" --extra_apex_payload_key "$a=$SK/apex/$n.pem")
 done
+for e in "${MODAPKS[@]}"; do args+=(--extra_apks "${e%% *}=$SK/apk/${e##*/}"); done
 # Signing itself needs the keys and the passphrase: sandboxed too, with only those read-only, no network.
-signing_sandbox "$KEYS" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
-rm -f "$PWDIR/pw"
+signing_sandbox "$SK" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
+rm -f "$PWDIR/pw"; rm -rf -- "$SK"
 # The verified copy: moved out of WORK before any no-key sandbox runs; checked, extracted and finally installed
 # from REF, which those sandboxes see read-only at most.
 take_file "$WORK/signed.zip" || die "no signed target-files"
@@ -129,7 +150,7 @@ SIGNED_SHA=$(sha256sum "$REF/signed.zip" | cut -d' ' -f1)
 
 # 3. Verify the signed copy: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed).
 ours=$SAFE/ours                       # never bound into a sandbox
-for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
+for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem "$KEYS"/apk/*.x509.pem; do
     openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
 done > "$ours"
 { grep -v '^#' "$HERE/signing/presigned-allow.txt" || true; } | awk 'NF{print $1}' >> "$ours"   # empty on purpose: grep finds nothing
@@ -159,10 +180,14 @@ done
 grep -qx 'ro.build.tags=release-keys' "$TF/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
 if grep -qs 'test-keys' "$TF/SYSTEM/build.prop" "$TF/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
 extract "$TF/SYSTEM/etc/security/otacerts.zip" "$SAFE/ota"
-for c in "$SAFE"/ota/*; do
+# (the releasetools store each certificate under its full source path, e.g. dev/shm/lordos-keys.*/releasekey.x509.pem)
+otan=0
+while IFS= read -r -d '' c; do
+    otan=$((otan + 1))
     d=$(openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1)
-    grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c##*/}" >&2; bad=1; }
-done
+    grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c#"$SAFE"/ota/}" >&2; bad=1; }
+done < <(find "$SAFE/ota" -type f -print0)
+[ "$otan" -gt 0 ] || { echo "no OTA certificate in otacerts.zip" >&2; bad=1; }
 [ "$bad" -eq 0 ] || die "verification failed; no image written"
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
 

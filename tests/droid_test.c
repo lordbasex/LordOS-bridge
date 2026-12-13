@@ -236,6 +236,13 @@ int main(void) {
     CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "\nro.lordos.microg=1\n") && !strstr(b, "ro.lordos.microg=0"));
     { const char *f = strstr(b, "ro.lordos.microg"); CHECK(f && !strstr(f + 1, "ro.lordos.microg")); }
     c.microg = 0;
+    /* B12: the person's language and time zone as boot properties, only when given */
+    CHECK(droid_props(b, sizeof b, &c) > 0 && !strstr(b, "persist.sys.locale") && !strstr(b, "persist.sys.timezone"));
+    snprintf(c.locale, sizeof c.locale, "es-AR");
+    snprintf(c.tz, sizeof c.tz, "America/Argentina/Buenos_Aires");
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "\npersist.sys.locale=es-AR\n")
+          && strstr(b, "\npersist.sys.timezone=America/Argentina/Buenos_Aires\n"));
+    c.locale[0] = c.tz[0] = 0;
     /* only LordOS's own loopback is ever lent as Android's camera */
     CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android", 1000) == 1);
     CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 1000", 1000) == 2);

@@ -236,6 +236,8 @@ class Flatten(unittest.TestCase):
         with zipfile.ZipFile(flat) as z:
             self.assertEqual(z.read("SYSTEM/apex/com.a/lordos-apex-file"), b"com.a.apex\n")
             self.assertEqual(z.read("SYSTEM/system_ext/apex/com.v/apex_manifest.pb"), b"manifest v")
+            d = z.getinfo("SYSTEM/apex/com.a/bin/")
+            self.assertEqual((d.external_attr >> 16) & 0o170777, 0o040755)
             link = z.getinfo("SYSTEM/apex/com.a/lib64/liby.so")
             self.assertEqual((link.external_attr >> 16) & 0o170000, 0o120000)
             self.assertIn("system/apex/com.a/bin/tool 0 2000 755 capabilities=0x0",
@@ -806,6 +808,20 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual(p.stdout, "PAYLOAD")
         self.assertEqual(read(self.ours), "a" * 64 + "\n")
         self.assertNotIn("planted", read(self.mkdir_tool))
+
+    def test_signing_sandbox_sees_the_password_file_in_dev_shm(self):
+        # the passphrase file sits in /dev/shm; a --dev /dev after its bind hid it, and the releasetools prompted
+        pw = tempfile.mkdtemp(dir="/dev/shm")
+        try:
+            with open(os.path.join(pw, "pw"), "w") as f:
+                f.write("[[[ x ]]] key\n")
+            work = os.path.join(self.home, "work.x")
+            os.makedirs(os.path.join(work, "tmp"))
+            p = self.run_sh(f'WORK={work}; signing_sandbox "$1" "$2" /bin/sh -c \'cat "$ANDROID_PW_FILE"\'', self.keys, pw)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout, "[[[ x ]]] key\n")
+        finally:
+            shutil.rmtree(pw)
 
     def test_sign_sh_never_runs_otatools_outside_a_sandbox(self):
         text = read(SIGN)

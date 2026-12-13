@@ -46,6 +46,8 @@ typedef struct {
                                  * image's spoofing gate (M1); otherwise ro.lordos.microg=0, always written so that
                                  * nothing inside Android can set the read-only key first */
     unsigned long mem_max_mb;   /* service MemoryMax */
+    char locale[24];            /* --locale: the person's language (BCP 47, ctl_locale_ok), persist.sys.locale at boot */
+    char tz[72];                /* --tz: the person's time zone (Area/City, ctl_tz_ok), persist.sys.timezone at boot */
 } DroidCfg;
 
 /* plan.c: pure logic, unit-tested */

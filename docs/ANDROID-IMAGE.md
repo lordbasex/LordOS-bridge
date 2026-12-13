@@ -373,7 +373,7 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   ideally on an encrypted volume mounted only while signing) runs `sign.sh`. A separate signing VM is stronger
   still and is the recommendation once the release process is set; the same scripts work there.
 - **Keys** (`keys/make-keys.sh`, openssl only, no code from the Android tree): RSA-4096 APK keys `releasekey`,
-  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, private parts encrypted PKCS#8
+  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, `nfc` (the NFC APEX's APK), private parts encrypted PKCS#8
   (AES-256) under one passphrase typed at the prompt; and for **every APEX the build lists** in
   `META/apexkeys.txt`, a container key (same form) and an AVB payload key (`.pem`; avbtool needs it unencrypted, so
   it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the
@@ -424,7 +424,10 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     hand-made debugfs output: a duplicate name, a second capability result, v3, wrong-magic, effective-flag and
     inheritable capabilities, unsafe names, a fake empty slot, and extra, missing or reordered commands).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
-    `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
+    `sign_target_files_apks` sees a RAM copy of the keys (tmpfs, deleted right after) and the password file, and
+    nothing else of the signing home. The copy is read-write because the releasetools chmod every file they zip,
+    the OTA certificate included. Whatever the step does to it is thrown away, and the certificates `sign.sh`
+    accepts are read from the real key directory, which no sandbox ever mounts.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
     with no keys, no trusted hashes and no passphrase; each gets its own fresh scratch dir as its only writable
     place. `avbtool extract_public_key` runs in its own sandbox with only that APEX payload key (read-only) and a
@@ -726,6 +729,7 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 | system/apex 0001 flattened payloads | `apex_database.cpp` now resolves mounts from a `MountInfo`; the flattened check stays after the temp-mount check (fuzz had moved it before) |
 | system/vold 0001 pass-through bind recursive (from 23.2, the ~/Android share) | applies unchanged; `BindMount`'s new `recursive` argument defaults to false, so 24.0's other callers are unchanged |
 | system/vold 0002 AppFuse without SELinux labels; hardware/interfaces 0001 camera provider 2.7 prefer32 (from 23.2) | apply to the 24.0 pin unchanged; 24.0 is 64-bit-only too (shared device tree, round 15), so the camera service needs prefer32 here as well |
+| frameworks/base 0002 no binder freezer, 0003 no recent tasks restored at boot (from 23.2, QA B1/B10) | apply unchanged on top of 0001 (microG); Android 17's only `BINDER_FREEZE`/`GET_FROZEN_INFO` callers are still `Freezer`'s three methods (its natives are private), so the freezer stays off for good |
 | device/waydroid 0003, hardware/waydroid 0012 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
 
 Device: `BoardConfig.mk` adds `prebuilts/mesa-tools` to `BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST`. Android 17's

@@ -219,6 +219,15 @@ if [ -z "$BOOT" ]; then
     exit 1
 fi
 log "PASS boot: sys.boot_completed after ${BOOT} s"
+# lord-droid's cgroups: the memory and pids controllers on (they failed with EBUSY while the sound proxy still sat in
+# the service's own cgroup, and the container's memory read 0 MiB; LordOS QA B7)
+if journalctl -q -u "lordos-android-$U.service" --since "@${T0%.*}" 2>/dev/null | grep -q 'could not enable memory/pids'; then
+    log "FAIL cgroups: lord-droid could not enable the memory/pids controllers"
+else
+    MEM=$("$LD" status "$U" 2>/dev/null | sed -n 's/^memory_current_mib=//p')
+    if [ "${MEM:-0}" -gt 0 ] 2>/dev/null; then log "PASS cgroups: memory/pids controllers on (container memory ${MEM} MiB)"
+    else log "FAIL cgroups: container memory reads ${MEM:-?} MiB"; fi
+fi
 sh_ getprop ro.build.fingerprint | sed 's/^/  fingerprint: /' | tee -a "$RES/summary.txt"
 sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | tee -a "$RES/summary.txt"
 
@@ -237,6 +246,15 @@ if home_up; then
     shot home
     lshot home
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+# A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
+# restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10)
+if [ "$WARM" = 1 ]; then
+    sleep 5
+    sh_ dumpsys activity recents > "$RES/recents-at-boot.txt" 2>/dev/null || true
+    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE '^(org\.lordos\.home|com\.android\.settings)$' | sort -u | tr '\n' ' ')
+    if [ -z "$RT" ]; then log "PASS no task restore: no app task came back from the last run"
+    else log "FAIL no task restore: restored at boot: $RT"; fi
+fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
 sleep 10
@@ -328,24 +346,45 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 log "FAIL close window: composer or system services restarted (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
                 sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
             fi
-            # Nivel draws through a SurfaceView (RGB_565): it crashed the composer on every launch
-            # (update_shm_buffer_default read 2-byte pixels as 4; hwcomposer 0011). It must open with the composer up.
-            if [ -f "$HERE/org.woheller69.level-35.apk" ]; then
-                as_person cat "$HERE/org.woheller69.level-35.apk" | "$LD" shell "$U" 'cat > /data/local/tmp/level.apk'
-                sh_ pm install -r /data/local/tmp/level.apk > "$RES/level-install.txt" 2>&1 || true
+            # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
+            # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
+            for app in org.woheller69.level:org.woheller69.level-35 org.schabi.newpipe:org.schabi.newpipe-1017; do
+                pkg=${app%%:*} apk=${app#*:}.apk
+                if [ ! -f "$HERE/$apk" ]; then log "SKIP $pkg: $apk not given"; continue; fi
+                as_person cat "$HERE/$apk" | "$LD" shell "$U" 'cat > /data/local/tmp/t.apk'
+                sh_ pm install -r /data/local/tmp/t.apk > "$RES/install-$pkg.txt" 2>&1 || true
                 P0=$(cpids) T0=$(tombs)
-                "$LD" app "$U" launch org.woheller69.level > "$RES/level-start.txt" 2>&1 || true
+                "$LD" app "$U" launch "$pkg" > "$RES/start-$pkg.txt" 2>&1 || true
                 sleep 12
-                lshot level
+                lshot "$pkg"
                 P1=$(cpids) T1=$(tombs)
-                if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ -n "$(sh_ pidof org.woheller69.level)" ]; then
-                    log "PASS Nivel: a SurfaceView app opened, composer stayed up ($P1)"
+                if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ -n "$(sh_ pidof "$pkg")" ]; then
+                    log "PASS $pkg: opened, composer stayed up ($P1)"
                 else
-                    log "FAIL Nivel: composer restarted or Nivel not running (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
+                    log "FAIL $pkg: composer restarted or the app is not running (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
                     sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
                 fi
-                sh_ am force-stop org.woheller69.level > /dev/null 2>&1 || true
-            else log "SKIP Nivel: org.woheller69.level-35.apk not given"; fi
+                sh_ am force-stop "$pkg" > /dev/null 2>&1 || true
+            done
+            # The cached-apps freezer must stay off whatever is asked of it: BINDER_FREEZE compares Android's pid with
+            # host pids, and froze the host process of the same number (surfaceflinger in QA run 1; frameworks/base
+            # 0002). Turn it on every way Android offers, put apps in the background past the freezer's debounce,
+            # and nothing may be frozen: use_freezer stays false and the kernel logs no new frozen binder process.
+            fz() { dmesg | grep -c 'frozen process or thread' || true; }
+            FZ0=$(fz)
+            sh_ settings put global cached_apps_freezer enabled > /dev/null 2>&1 || true
+            sh_ device_config put activity_manager_native_boot use_freezer true > /dev/null 2>&1 || true
+            for pkg in com.android.documentsui org.fdroid.fdroid com.android.settings; do
+                "$LD" app "$U" launch "$pkg" >> "$RES/freezer.txt" 2>&1 || true; sleep 4
+            done
+            sh_ input keyevent KEYCODE_HOME > /dev/null 2>&1 || true
+            sleep 25
+            UF=$(sh_ dumpsys activity settings | tr -d '\r' | sed -n 's/^ *use_freezer=//p' | head -1)
+            FZ1=$(fz)
+            if [ "$UF" = false ] && [ "$FZ0" = "$FZ1" ]; then log "PASS freezer: off although enabled in Settings and DeviceConfig; no frozen binder process"
+            else log "FAIL freezer: use_freezer=${UF:-?}, kernel frozen-binder lines $FZ0 -> $FZ1"; fi
+            sh_ settings delete global cached_apps_freezer > /dev/null 2>&1 || true
+            sh_ device_config delete activity_manager_native_boot use_freezer > /dev/null 2>&1 || true
             # After a composer crash the next window opened larger than the screen (hwcomposer 0011: the fit waits
             # for the restarted composer's display size and task HAL). Kill the composer, let Android bring its
             # display back, open DocumentsUI, and its freeform bounds must stay inside the display and under 90 % of it.

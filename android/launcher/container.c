@@ -88,6 +88,22 @@ static int cgroup_setup(uid_t base) {
     if (mkdir(p, 0755) && errno != EEXIST) return -1;
     snprintf(p, sizeof p, "%s/supervisor/cgroup.procs", cg_svc);
     if (write_file(p, "0")) return -1;
+    /* Every other process of the service too (the sound proxy is started before this): cgroup v2 refuses to
+     * enable controllers for the children of a cgroup that still holds processes itself (EBUSY, LordOS QA B7). */
+    {
+        char procs[700], sup[700], pid[24];
+        snprintf(procs, sizeof procs, "%s/cgroup.procs", cg_svc);
+        snprintf(sup, sizeof sup, "%s/supervisor/cgroup.procs", cg_svc);
+        FILE *pf = fopen(procs, "re");
+        if (pf) {
+            while (fgets(pid, sizeof pid, pf)) {
+                pid[strcspn(pid, "\n")] = 0;
+                if (pid[0] && strspn(pid, "0123456789") == strlen(pid) && write_file(sup, pid))
+                    logf_("could not move pid %s into supervisor/: %s", pid, strerror(errno));
+            }
+            fclose(pf);
+        }
+    }
     snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
     if (write_file(p, "+memory +pids")) logf_("could not enable memory/pids controllers: %s", strerror(errno));
     static const char *const sub[] = { "android", "lordos-net-android.scope" };

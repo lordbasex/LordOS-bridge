@@ -27,11 +27,14 @@ PARTITIONS = {"SYSTEM", "VENDOR", "PRODUCT", "SYSTEM_EXT", "ODM", "VENDOR_DLKM",
 DROPPED_TOP = {"IMAGES", "OTA", "PREBUILT_IMAGES", "RADIO", "BOOT", "INIT_BOOT", "VENDOR_BOOT", "RECOVERY"}
 # META files a container image does not use; dropped, never handed to the releasetools (liblz4.so is code)
 META_DROPPED = re.compile(r"^META/(boot_filesystem_config\.txt|fastboot-info\.txt|liblz4\.so|apex_info\.pb|"
-                          r"otakeys\.txt|update_engine_config\.txt|zucchini_config\.txt)$")
+                          r"update_engine_config\.txt|zucchini_config\.txt)$")
 META_FILES = re.compile(r"^META/(misc_info\.txt|apkcerts\.txt|apexkeys\.txt|"
                         r"([a-z_]+_)?filesystem_config\.txt|([a-z_]+_)?file_contexts\.bin|"
-                        r"dynamic_partitions_info\.txt|ab_partitions\.txt)$")
+                        r"dynamic_partitions_info\.txt|ab_partitions\.txt|otakeys\.txt)$")
 # Tool keys are never taken from the input; they always name the trusted otatools binaries on PATH.
+# Dropped from misc_info: device extensions (code), and OTA/recovery keys beyond ours (extra_*_keys name source-tree
+# key paths, e.g. LineageOS's recovery key; the signed image's OTA certificates must be ours alone)
+DROPPED_MISC = {"tool_extensions", "extra_recovery_keys", "extra_ota_keys"}
 FORCED_TOOLS = {"avb_avbtool": "avbtool", "ext_mkuserimg": "mkuserimg_mke2fs", "lpmake": "lpmake"}
 ARG_FLAGS = {  # flag -> value pattern, for *_args keys
     "--prop": r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.:/+-]*",
@@ -98,7 +101,7 @@ def rewrite_misc_info(data, rules):
         if "=" not in line:
             raise Refused(f"misc_info: malformed line {line!r}")
         key, value = line.split("=", 1)
-        if key in FORCED_TOOLS or key == "tool_extensions":
+        if key in FORCED_TOOLS or key in DROPPED_MISC:
             continue  # replaced below / dropped
         kind = next((k for rx, k in rules if rx.match(key)), None)
         if kind is None:
@@ -143,6 +146,14 @@ def check_apkcerts(data):
             if k in ("certificate", "private_key") and v and v != "PRESIGNED" and v != "EXTERNAL" and (
                     v.startswith("/") or ".." in v.split("/") or not re.fullmatch(r"[A-Za-z0-9_./@+-]+", v)):
                 raise Refused(f"apkcerts: {k}={v!r} not allowed")
+    return data
+
+
+def check_otakeys(data):
+    """OTA key list (sign_target_files_apks -o maps each through our key map): plain relative paths only."""
+    for k in data.decode("utf-8").split():
+        if k.startswith("/") or ".." in k.split("/") or not re.fullmatch(r"[A-Za-z0-9_./@+-]+\.x509\.pem", k):
+            raise Refused(f"otakeys: {k!r} not allowed")
     return data
 
 
@@ -197,6 +208,8 @@ def sanitize(allow, src, dst):
                         data = rewrite_apexkeys(data)
                     elif name == "META/apkcerts.txt":
                         data = check_apkcerts(data)
+                    elif name == "META/otakeys.txt":
+                        data = check_otakeys(data)
                     elif name.endswith("filesystem_config.txt"):
                         data = drop_payload_lines(data)
                     zout.writestr(zipfile.ZipInfo(name, i.date_time), data)
