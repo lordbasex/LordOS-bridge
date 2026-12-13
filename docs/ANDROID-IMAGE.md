@@ -8,7 +8,7 @@ labelled "TEST — not for release", built on the build host (the maintainer's P
   (hwcomposer patches 0001–0010 under `patches/lineage-23.2/hardware/waydroid/`), copy and paste both ways,
   drag-resize, icons, file sharing.
 - Signed releases go through `sign.sh` (§6). It is not yet run with our real keys.
-- The Android 17 fork (§2, step 2) is on hold until the maintainer gives his OK.
+- The Android 17 port (LineageOS 24.0) is in progress on its own branch (§11): first TEST image built 2026-12-13.
 
 Status 2026-12-06 (kept for history): recipe written (build, pinned sources, fail-closed signing), not built yet.
 Decision (maintainer, 2026-12-06): instead of a root action that loads Android's BPF programs (docs/ANDROID.md §9.2,
@@ -263,6 +263,9 @@ still checks the `.apex`, so dropping it is a verification-design change that ne
 board sets `TARGET_2ND_ARCH`, so this is a full rebuild), ringtones and alarms take 35 MB.
 
 ## 5. Build host
+
+**Decided 2026-12-07: the build host is the maintainer's PC** (20 threads), running the TEST builds under hard
+limits so the desktop stays usable. The analysis below (2026-12-06) is why the Proxmox host was ruled out.
 
 AOSP/LineageOS needs, per base: **~300–400 GB** of disk (sources ~120–180 GB with `--depth=1`, output ~100–150 GB,
 ccache 30–50 GB), **32 GB RAM** recommended (16 GB + 32 GB swap and `JOBS=8` works but is slow; 64 GB is comfortable),

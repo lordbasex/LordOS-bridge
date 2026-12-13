@@ -1,0 +1,69 @@
+{
+ "size": 355011326,
+ "sha256": "f891f63f1763bde385ddacac82387288a771eea88b5d90f6d8c1f08f464e4908",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16",
+     "subject": "CN=Android,OU=Android,O=Google Inc.,L=Mountain View,ST=California,C=US",
+     "key": "RSA-4096",
+     "notBefore": "2023-06-12"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16",
+     "subject": "CN=Android,OU=Android,O=Google Inc.,L=Mountain View,ST=California,C=US",
+     "key": "RSA-4096",
+     "notBefore": "2023-06-12"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x6dff800d",
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 202611010,
+  "versionName": "26.11.1",
+  "package": "io.element.android.x",
+  "minSdk": 24,
+  "targetSdk": 37
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16",
+  "lineage": []
+ }
+}

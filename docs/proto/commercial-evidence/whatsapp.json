@@ -1,0 +1,126 @@
+{
+ "size": 168748407,
+ "sha256": "8f3e9509a198e4a435a0ce8655a48bc8845cf870ff44254c1a829cef96aa260c",
+ "signing": {
+  "v3.1": [
+   {
+    "cert": {
+     "sha256": "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2",
+     "subject": "CN=WhatsApp LLC,O=WhatsApp LLC,L=Menlo Park,ST=California,C=US",
+     "key": "RSA-4096",
+     "notBefore": "2024-08-02"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     33,
+     2147483647
+    ],
+    "attrs": [
+     "0x3ba06f8c"
+    ],
+    "lineage": {
+     "version": 1,
+     "nodes": [
+      {
+       "sha256": "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+       "subject": "CN=Brian Acton,OU=Engineering,O=WhatsApp Inc.,L=Santa Clara,ST=California,C=US",
+       "key": "DSA-1024",
+       "notBefore": "2010-06-25",
+       "flags": 31,
+       "link_sigalg": null,
+       "next_sigalg": "0x301"
+      },
+      {
+       "sha256": "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2",
+       "subject": "CN=WhatsApp LLC,O=WhatsApp LLC,L=Menlo Park,ST=California,C=US",
+       "key": "RSA-4096",
+       "notBefore": "2024-08-02",
+       "flags": 23,
+       "link_sigalg": "0x301",
+       "next_sigalg": "0x0"
+      }
+     ],
+     "links_verified": true
+    }
+   }
+  ],
+  "v2": [
+   {
+    "cert": {
+     "sha256": "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+     "subject": "CN=Brian Acton,OU=Engineering,O=WhatsApp Inc.,L=Santa Clara,ST=California,C=US",
+     "key": "DSA-1024",
+     "notBefore": "2010-06-25"
+    },
+    "sigalg": "0x301",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+     "subject": "CN=Brian Acton,OU=Engineering,O=WhatsApp Inc.,L=Santa Clara,ST=California,C=US",
+     "key": "DSA-1024",
+     "notBefore": "2010-06-25"
+    },
+    "sigalg": "0x301",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     32
+    ],
+    "attrs": [
+     "0x559f8b02"
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 264807549,
+  "versionName": "2.26.48.75",
+  "package": "com.whatsapp",
+  "minSdk": 23,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.auth.START_ACCOUNT_EXPORT",
+  "com.google.android.gms.auth.api.phone.SMS_RETRIEVED",
+  "com.google.android.gms.auth.api.phone.permission.SEND",
+  "com.google.android.gms.auth.api.signin.RevocationBoundService",
+  "com.google.android.gms.auth.api.signin.internal.SignInHubActivity",
+  "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
+  "com.google.android.gms.permission.AD_ID",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3.1",
+  "sha256": "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2",
+  "lineage": [
+   "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+   "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2"
+  ]
+ }
+}

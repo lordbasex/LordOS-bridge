@@ -1,0 +1,45 @@
+{
+ "size": 177188735,
+ "sha256": "f5cf596d7ffc62b61c7c98d2f2149e3624f4fd283b09e9acb0cca210745ced79",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "55f25cfd1ec9e4dea2c2ed79a61e9728815096c74b3d2c8f0fa218a6ed68326d",
+     "subject": "CN=Laurent Cozic,OU=Joplin Project,O=Cozic.net,L=London,ST=London,C=GB",
+     "key": "RSA-2048",
+     "notBefore": "2017-07-07"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x504b4453",
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 2097821,
+  "versionName": "3.7.12",
+  "package": "net.cozic.joplin",
+  "minSdk": 24,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.gms.version"
+ ],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "55f25cfd1ec9e4dea2c2ed79a61e9728815096c74b3d2c8f0fa218a6ed68326d",
+  "lineage": []
+ }
+}
