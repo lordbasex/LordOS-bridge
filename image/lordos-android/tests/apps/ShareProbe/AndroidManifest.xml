@@ -8,6 +8,8 @@
     <!-- the READ / WRITE checks of /sdcard/LordOS (the ~/Android bind) as an app; the test grants it with
          `appops set org.lordos.test.shareprobe MANAGE_EXTERNAL_STORAGE allow` -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- the RECORD check of boot-check's microphone case; the test grants it with pm grant -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application
         android:label="ShareProbe (TEST)"
         android:allowBackup="false"

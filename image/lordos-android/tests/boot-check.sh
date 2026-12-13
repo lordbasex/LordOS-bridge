@@ -274,6 +274,52 @@ if [ "$WARM" = 1 ]; then
     else log "FAIL no task restore: restored at boot: $RT"; fi
 fi
 
+# Sound (LordOS QA 2026-12-13, A-1: no Android app had sound; the 64-bit libasound looked for its pulse plugin in
+# /vendor/lib/hw, which a 64-bit-only image does not have). ShareProbe plays a tone through AudioTrack: the audio HAL
+# must open pcm_out and the person's sound server must see a new playback stream through lord-droid's relay. Then the
+# microphone, lent with mic-on: pcm_in must open, AudioRecord must get frames and the server must see a capture
+# stream. A silent image cannot pass. Needs ShareProbe.apk next to this script and pw-dump on the host.
+PKGP=org.lordos.test.shareprobe
+pwstreams() { as_person env XDG_RUNTIME_DIR="/run/user/$U" pw-dump 2>/dev/null | grep -c "\"media.class\": \"$1\"" || true; }
+if [ ! -f "$HERE/ShareProbe.apk" ] || ! command -v pw-dump > /dev/null; then
+    log "SKIP sound: needs ShareProbe.apk here and pw-dump on the host"
+elif ! as_person env XDG_RUNTIME_DIR="/run/user/$U" pw-dump > /dev/null 2>&1; then
+    log "SKIP sound: no sound server in the person's session"
+else
+    "$LD" shell "$U" 'cat > /data/local/tmp/sp.apk' < "$HERE/ShareProbe.apk" 2>/dev/null
+    sh_ pm install -r /data/local/tmp/sp.apk > "$RES/sound-install.txt" 2>&1 || true
+    sh_ pm grant $PKGP android.permission.RECORD_AUDIO > /dev/null 2>&1 || true
+    sh_ appops set $PKGP RECORD_AUDIO allow > /dev/null 2>&1 || true
+    sh_ logcat -c > /dev/null 2>&1 || true
+    O0=$(pwstreams Stream/Output/Audio)
+    sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.TONE 6 > /dev/null 2>&1 || true
+    sleep 4
+    O1=$(pwstreams Stream/Output/Audio)
+    sleep 5
+    sh_ logcat -d > "$RES/logcat-sound.txt" 2>/dev/null || true
+    PF=$(grep -c 'Failed to open pcm_out' "$RES/logcat-sound.txt" || true)
+    PLAYED=$(sed -n 's/.*ShareProbe: tone done frames=[0-9]* played=\([0-9]*\).*/\1/p' "$RES/logcat-sound.txt" | tail -1)
+    if [ "$PF" = 0 ] && [ "${PLAYED:-0}" -gt 0 ] && [ "$O1" -gt "$O0" ]; then
+        log "PASS sound: pcm_out opened, ${PLAYED} frames played, the host saw a playback stream ($O0 -> $O1)"
+    else log "FAIL sound: pcm_out failures $PF, frames played ${PLAYED:-none}, host playback streams $O0 -> $O1"; fi
+    "$LD" mic-on "$U" > /dev/null 2>&1 || true
+    sleep 2
+    sh_ logcat -c > /dev/null 2>&1 || true
+    I0=$(pwstreams Stream/Input/Audio)
+    sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.RECORD 6 > /dev/null 2>&1 || true
+    sleep 4
+    I1=$(pwstreams Stream/Input/Audio)
+    sleep 5
+    sh_ logcat -d > "$RES/logcat-mic.txt" 2>/dev/null || true
+    "$LD" mic-off "$U" > /dev/null 2>&1 || true
+    MF=$(grep -c 'Failed to open pcm_in' "$RES/logcat-mic.txt" || true)
+    GOT=$(sed -n 's/.*ShareProbe: record done frames=\([0-9]*\).*/\1/p' "$RES/logcat-mic.txt" | tail -1)
+    if [ "$MF" = 0 ] && [ "${GOT:-0}" -gt 0 ] && [ "$I1" -gt "$I0" ]; then
+        log "PASS microphone: pcm_in opened, ${GOT} frames recorded, the host saw a capture stream ($I0 -> $I1)"
+    else log "FAIL microphone: pcm_in failures $MF, frames recorded ${GOT:-none}, host capture streams $I0 -> $I1"; fi
+    sh_ am force-stop $PKGP > /dev/null 2>&1 || true
+fi
+
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
 sleep 10
 sh_ ip rule > "$RES/ip-rule.txt"; sh_ ip route show table all > "$RES/ip-route.txt"
@@ -400,6 +446,28 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 fi
                 sh_ am force-stop "$pkg" > /dev/null 2>&1 || true
             done
+            # Level repaints all the time: the composer's connection was ended every 75-140 s with "wl_display error
+            # 2: no memory" (lord-server caps a wl_region at 16384 add/subtract requests, and the composer refilled
+            # one region every frame; hwcomposer 0013), and the window came back under a new id and took the focus
+            # (LordOS QA 2026-12-13, N-3). Five minutes of Level in front: no display error, no reconnect, its window
+            # made once, and lord-server's fds for this session bounded. LEVEL_SECS shortens it (tests of this script).
+            if [ -f "$HERE/org.woheller69.level-35.apk" ]; then
+                LSV=$(pgrep -u "$PERSON" -x lord-server | head -1)
+                F0=$( [ -n "$LSV" ] && ls "/proc/$LSV/fd" | wc -l || echo 0)
+                sh_ logcat -c > /dev/null 2>&1 || true
+                "$LD" app "$U" launch org.woheller69.level > "$RES/level-long.txt" 2>&1 || true
+                sleep "${LEVEL_SECS:-300}"
+                sh_ logcat -d -s hwcomposer:V wayland-hwc:V > "$RES/logcat-level-long.txt" 2>/dev/null || true
+                F1=$( [ -n "$LSV" ] && ls "/proc/$LSV/fd" | wc -l || echo 0)
+                NM=$(grep -c 'error 2: no memory' "$RES/logcat-level-long.txt" || true)
+                RC=$(grep -c 'rebound wayland globals\|Wayland client was disconnected' "$RES/logcat-level-long.txt" || true)
+                TL=$(grep -c 'creating toplevel task=.* app=org.woheller69.level' "$RES/logcat-level-long.txt" || true)
+                MADE=$(sed -n 's/.*get_wl_buffer: \([0-9]*\) wl_buffers created.*/\1/p' "$RES/logcat-level-long.txt" | tail -1)
+                if [ "$NM" = 0 ] && [ "$RC" = 0 ] && [ "$TL" -le 1 ] && [ $((F1 - F0)) -lt 32 ]; then
+                    log "PASS level ${LEVEL_SECS:-300} s: no display error or reconnect, window made once ($TL), lord-server fds $F0 -> $F1, ${MADE:-?} wl_buffers made"
+                else log "FAIL level ${LEVEL_SECS:-300} s: no-memory errors $NM, reconnects $RC, windows made $TL, lord-server fds $F0 -> $F1"; fi
+                sh_ am force-stop org.woheller69.level > /dev/null 2>&1 || true
+            fi
             # A busy compositor must not break Android's windows: with 6-7 windows on a GPU-less VM lord-server paints
             # 300-400 ms per frame without reading, the hwcomposer's socket filled, and the EAGAIN was fatal: every
             # window recreated with a new id, or none served any more (LordOS QA B9; external/wayland 0001, hwcomposer

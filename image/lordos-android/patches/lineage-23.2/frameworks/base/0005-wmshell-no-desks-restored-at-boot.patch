@@ -1,0 +1,24 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] wmshell: no desks restored at boot
+
+In lordos-android every task is a LordOS window and no recent task is restored (0003). The desktop repository
+still restored the last run's desk with its task ids; a new task that got one of those ids counted as a known
+desktop task, Shell placed it fullscreen on the touch-first display, and resizeTask was refused: the first window
+after a start came up screen-sized at the remembered position (LordOS QA 2026-12-13, N-4). The repository now
+starts empty, as on a first boot; the default desk is made when the first window opens.
+---
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/data/DesktopRepositoryInitializerImpl.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/data/DesktopRepositoryInitializerImpl.kt
+@@ -64,7 +64,12 @@
+     override fun initialize(userRepositories: DesktopUserRepositories) {
+         val desktopSupportedOnDefaultDisplay =
+             desktopState.isDesktopModeSupportedOnDisplay(DEFAULT_DISPLAY)
++        // lordos-android: no desk or desk task comes back from the last run (as no recent task does, frameworks/base
++        // 0003). A restored desk listed the last run's task ids as known desktop tasks; a new task that got one of
++        // those ids was then placed fullscreen ("known desktop tasks should be moved outside of desktop") and could
++        // not be resized: the first window after a start came up screen-sized (LordOS QA 2026-12-13, N-4).
+         if (
++            true ||
+             !DesktopModeFlags.ENABLE_DESKTOP_WINDOWING_PERSISTENCE.isTrue ||
+                 (!desktopSupportedOnDefaultDisplay &&
+                     !DesktopExperienceFlags.ENABLE_EXTERNAL_DISPLAY_PERSISTENCE_BUGFIX.isTrue)
