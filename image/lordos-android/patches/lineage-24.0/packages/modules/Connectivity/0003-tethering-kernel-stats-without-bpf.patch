@@ -1,0 +1,35 @@
+Tethering: kernel stats metrics without BPF (lordos-android, 24.0)
+
+Without BPF the kernel stats map is the empty in-memory map of 0001, and getValue() returns null
+for a key it does not hold. collectAndSendKernelStatsMetrics (new in Android 17) read .val of it;
+the NullPointerException crash-looped com.android.networkstack.process, so eth0 never got an
+address (no table eth0 route, no ping, no F-Droid). Nothing is reported when the keys are missing.
+
+diff --git a/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java b/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java
+index 415c421..ee3743e 100644
+--- a/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java
++++ b/Tethering/src/com/android/networkstack/tethering/BpfCoordinator.java
+@@ -1854,14 +1854,18 @@ public class BpfCoordinator {
+             }
+ 
+             try {
+-                final long value = map.getValue(TETHER_KERNEL_STATS_MAP_UBSAN_BUG_KEY).val;
+-                if (value != TETHER_KERNEL_STATS_MAP_UBSAN_BUG_VALUE_OK) {
++                // Without BPF the map is an empty in-memory one, and getValue() returns null for a
++                // key it does not hold: nothing to report then (the NPE killed the network stack).
++                final U32 ubsan = map.getValue(TETHER_KERNEL_STATS_MAP_UBSAN_BUG_KEY);
++                final U32 loadTime = map.getValue(TETHER_KERNEL_STATS_MAP_TOTAL_OBJS_LOAD_TIME_KEY);
++                if (ubsan == null || loadTime == null) {
++                    return;
++                }
++                if (ubsan.val != TETHER_KERNEL_STATS_MAP_UBSAN_BUG_VALUE_OK) {
+                     mDeps.sendBpfUbsanKernelBugError();
+                 }
+ 
+-                final long loadTime = map.getValue(
+-                        TETHER_KERNEL_STATS_MAP_TOTAL_OBJS_LOAD_TIME_KEY).val;
+-                mDeps.sendBpfTotalObjectsLoadTimeMilliseconds(loadTime);
++                mDeps.sendBpfTotalObjectsLoadTimeMilliseconds(loadTime.val);
+             } catch (ErrnoException e) {
+                 Log.e(TAG, "Error dumping kernel stats map: " + e);
+             }
