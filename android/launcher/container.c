@@ -392,14 +392,22 @@ static int shared_tree(const DroidCfg *c) {
     }
     shared_off = "mapfail";
     /* MediaProvider's uid from this /data's packages.list (the host directory attached as Android's /data); a
-     * first boot has none yet: no bind this time, the next start has it */
+     * first boot has none yet: no bind this time, the next start has it ("off firstboot": by design, not a failure) */
     unsigned long media_uid = 0;
     if (droid_media_uid(c->data, &media_uid)) {
+        char pl[400];
+        struct stat pst;
+        snprintf(pl, sizeof pl, "%s/system/packages.list", c->data);
+        shared_off = droid_shared_nomap_why(lstat(pl, &pst) == 0);
         close(dfd);
-        logf_("~/Android: not shared this time: no usable %s line in Android's /data/system/packages.list (a first "
-              "boot has none yet; the next start shares it)", DROID_MEDIA_PKG);
+        if (!strcmp(shared_off, "firstboot"))
+            logf_("~/Android: not shared this time: Android's first boot has no /data/system/packages.list yet; the "
+                  "next start shares it");
+        else
+            logf_("~/Android: not shared: no usable %s line in Android's /data/system/packages.list", DROID_MEDIA_PKG);
         return -1;
     }
+    shared_off = "mapfail";
     int m = (int)open_tree(dfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     close(dfd);
     if (m < 0) { logf_("open_tree ~/Android: %s", strerror(errno)); return -1; }
@@ -1050,6 +1058,46 @@ static int ss_alive(int pid, ino_t pidns, uid_t base) {
     return pid > 0 && is_named(b, pidns, ss_names, base, DROID_ROLE_SYSTEM_SERVER);
 }
 
+/* The bind that was up is still there: Android's /data/media/0/LordOS, walked from the container's root one component
+ * at a time (O_PATH | O_NOFOLLOW: nothing of Android's is followed or read), is another mount than its parent. A reset
+ * of vold (Android restarting its system services after a composer crash) unmounts its own recursive copy of
+ * /data/media, and the unmount propagates to ours (the two are peers since Android's init made its tree shared).
+ * 1 lost (run/shared rewritten "off lost", so the state file and LordOS say so), 0 there or never up, -1 can't tell. */
+static int shared_probe(const DroidCfg *c, pid_t pid) {
+    char p[300], sv[32] = "";
+    snprintf(p, sizeof p, "%s/shared", c->run);
+    int sfd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    ssize_t sn = sfd >= 0 ? read(sfd, sv, sizeof sv - 1) : -1;
+    if (sfd >= 0) close(sfd);
+    sv[sn > 0 ? sn : 0] = 0;
+    sv[strcspn(sv, "\n")] = 0;
+    if (!droid_shared_lost(sv, 0, 0, 0)) return 0;                 /* not up: nothing to lose */
+    snprintf(p, sizeof p, "/proc/%d/root", (int)pid);
+    int d = open(p, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    static const char *const steps[] = { "data", "media", "0" };
+    for (size_t i = 0; d >= 0 && i < sizeof steps / sizeof *steps; i++) {
+        int n = openat(d, steps[i], O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(d);
+        d = n;
+    }
+    if (d < 0) return -1;
+    struct statx px, dx;
+    memset(&px, 0, sizeof px);
+    memset(&dx, 0, sizeof dx);
+    int pk = statx(d, "", AT_EMPTY_PATH, STATX_MNT_ID, &px) == 0 && (px.stx_mask & STATX_MNT_ID);
+    int f = openat(d, "LordOS", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int e = errno;
+    close(d);
+    if (!pk || (f < 0 && e != ENOENT && e != ENOTDIR && e != ELOOP)) { if (f >= 0) close(f); return -1; }
+    int dk = f >= 0 && statx(f, "", AT_EMPTY_PATH, STATX_MNT_ID, &dx) == 0 && (dx.stx_mask & STATX_MNT_ID);
+    if (f >= 0) close(f);
+    if (f >= 0 && !dk) return -1;
+    if (!droid_shared_lost(sv, f >= 0, px.stx_mnt_id, dx.stx_mnt_id)) return 0;
+    snprintf(p, sizeof p, "%s/shared", c->run);
+    write_shared(open(p, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC), "lost");
+    return 1;
+}
+
 static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher) {
     char p[300], tmp[310];
     snprintf(p, sizeof p, "%s/state", c->run);
@@ -1165,7 +1213,7 @@ int droid_run(DroidCfg *c) {
     struct stat nst;
     snprintf(p, sizeof p, "/proc/%d/ns/pid", (int)C);
     ino_t pidns = stat(p, &nst) == 0 ? nst.st_ino : 0;
-    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0, dropped_at = 0;
+    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0, dropped_at = 0, next_shared = 0;
     int ss_pid = 0, launcher_pid = 0, stale_lp = 0, dropped = 0;      /* host pids: system_server, the launcher, the one before a drop */
     pid_t recv = -1;
     int net_ok = -1;
@@ -1251,6 +1299,7 @@ int droid_run(DroidCfg *c) {
                         logf_("Android's system services and launcher (host pid %d) are back; ready again", lp);
                     write_state(c, C, t0, launcher);
                     stale_lp = 0;
+                    next_shared = 0;
                 }
             } else {
                 next_scan = t + 1;
@@ -1264,6 +1313,17 @@ int droid_run(DroidCfg *c) {
                     ss_pid = 0;
                     write_state(c, C, t0, launcher);
                 }
+            }
+        }
+        /* ~/Android's bind, looked at every 3 s while Android is ready and at once when its system services are back
+         * (next_shared is reset then): gone means "off lost" in the state file, so LordOS tells the person instead
+         * of showing a folder that no longer reaches Android (QA 2026-12-13, B3) */
+        if (launcher >= 0 && !stop_req && t >= next_shared) {
+            next_shared = t + 3;
+            if (shared_probe(c, C) == 1) {
+                logf_("~/Android: the bind is gone (Android restarted its system services and unmounted it); not "
+                      "shared until the next start (shared=off lost)");
+                write_state(c, C, t0, launcher);
             }
         }
         if (c->net && !c->native_route && t >= next_net) {                /* Android re-provisions eth0: keep the route */

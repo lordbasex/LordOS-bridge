@@ -300,7 +300,15 @@ int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const ch
 }
 
 int droid_shared_state_ok(const char *v) {
-    return v && (!strcmp(v, "on") || !strcmp(v, "on readonly") || !strcmp(v, "off limit") || !strcmp(v, "off refused") || !strcmp(v, "off mapfail"));
+    return v && (!strcmp(v, "on") || !strcmp(v, "on readonly") || !strcmp(v, "off limit") || !strcmp(v, "off refused") || !strcmp(v, "off mapfail") ||
+                 !strcmp(v, "off firstboot") || !strcmp(v, "off lost"));
+}
+
+const char *droid_shared_nomap_why(int has_pkglist) { return has_pkglist ? "mapfail" : "firstboot"; }
+
+int droid_shared_lost(const char *state, int have_dir, unsigned long long parent_mnt, unsigned long long dir_mnt) {
+    if (!state || strncmp(state, "on", 2) || (state[2] && state[2] != ' ' && state[2] != '\n')) return 0;
+    return !have_dir || !parent_mnt || !dir_mnt || parent_mnt == dir_mnt;
 }
 
 /* ---- a loop device, with a bounded backoff (droid.h) ---- */
