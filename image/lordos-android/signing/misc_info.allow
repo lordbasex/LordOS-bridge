@@ -52,7 +52,6 @@ mkbootimg_version_args          ARGS
 ab_update                       BOOL
 blockimgdiff_versions           CSV
 build_non_sparse_super_partition BOOL
-extra_recovery_keys             PATH
 fs_type                         FS
 full_recovery_image             BOOL
 multistage_support              INT
