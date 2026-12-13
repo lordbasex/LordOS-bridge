@@ -807,6 +807,20 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual(read(self.ours), "a" * 64 + "\n")
         self.assertNotIn("planted", read(self.mkdir_tool))
 
+    def test_signing_sandbox_sees_the_password_file_in_dev_shm(self):
+        # the passphrase file sits in /dev/shm; a --dev /dev after its bind hid it, and the releasetools prompted
+        pw = tempfile.mkdtemp(dir="/dev/shm")
+        try:
+            with open(os.path.join(pw, "pw"), "w") as f:
+                f.write("[[[ x ]]] key\n")
+            work = os.path.join(self.home, "work.x")
+            os.makedirs(os.path.join(work, "tmp"))
+            p = self.run_sh(f'WORK={work}; signing_sandbox "$1" "$2" /bin/sh -c \'cat "$ANDROID_PW_FILE"\'', self.keys, pw)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout, "[[[ x ]]] key\n")
+        finally:
+            shutil.rmtree(pw)
+
     def test_sign_sh_never_runs_otatools_outside_a_sandbox(self):
         text = read(SIGN)
         paths = re.findall(r"^\s*(?:export\s+)?PATH=(\S*)", text, re.M)
