@@ -1260,10 +1260,10 @@
    "id": "thunderbird",
    "name": "Thunderbird",
    "vendor": "MZLA Technologies Corporation",
-   "trademark_owner": "Mozilla",
+   "trademark_owner": "Mozilla.org",
    "trademark_source": {
     "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
-    "quote": "To the extent a name or logo does not appear on the list below, this does not constitute a waiver of any and all intellectual property rights that Mozilla or its subsidiaries has established in any of its products, features, service names, or logos.",
+    "quote": "For all of the above Mozilla trademarks, sample attribution notices are as follows. For example, if using the Firefox wordmark: “Firefox is a trademark of Mozilla.org in the U.S. and other countries.”",
     "named": null
    },
    "vendor_source": {
@@ -1345,7 +1345,7 @@
     "zh-Hant": "用於現有帳號的電子郵件用戶端"
    },
    "notes": "thunderbird.net/download links the GitHub releases. Two-step rule (tag THUNDERBIRD_26_0, asset thunderbird-26.0.apk).",
-   "trademark_note": "Thunderbird is listed (word mark and logo) on Mozilla's Trademarks List; thunderbird.net has no trademark page of its own (its footer's Legal link goes to mozilla.org). thunderbird.net/en-US/privacy/: 'Thunderbird is a project of MZLA Technologies Corporation, a subsidiary of Mozilla Foundation ...'; the site footer says 'Thunderbird Technologies Corporation'. No page says which entity holds the registration."
+   "trademark_note": "Thunderbird is listed (word mark and logo) among 'the above Mozilla trademarks' on Mozilla's Trademarks List, whose attribution notices name 'Mozilla.org' (as for Firefox). thunderbird.net has no trademark page of its own (its footer's Legal link goes to mozilla.org). thunderbird.net/en-US/privacy/: 'Thunderbird is a project of MZLA Technologies Corporation, a subsidiary of Mozilla Foundation ...'; the site footer says 'Thunderbird Technologies Corporation'. No page says which entity holds the registration."
   },
   {
    "id": "session",

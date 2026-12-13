@@ -1200,10 +1200,10 @@
    "id": "thunderbird",
    "name": "Thunderbird",
    "vendor": "MZLA Technologies Corporation",
-   "trademark_owner": "Mozilla",
+   "trademark_owner": "Mozilla.org",
    "trademark_source": {
     "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
-    "quote": "To the extent a name or logo does not appear on the list below, this does not constitute a waiver of any and all intellectual property rights that Mozilla or its subsidiaries has established in any of its products, features, service names, or logos.",
+    "quote": "For all of the above Mozilla trademarks, sample attribution notices are as follows. For example, if using the Firefox wordmark: “Firefox is a trademark of Mozilla.org in the U.S. and other countries.”",
     "named": null
    },
    "summary": {
