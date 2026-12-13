@@ -33,6 +33,12 @@ BOARD_MESA3D_VULKAN_DRIVERS := $(filter-out nouveau,$(BOARD_MESA3D_VULKAN_DRIVER
 # source tree refuses. Same allowlist as WayDroid-ATV's lineage-24.0 board ("Suppress EROFS error when building
 # Mesa on A17", SupeChicken666); a no-op on lineage-23.2.
 BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST += $(abspath prebuilts/mesa-tools)
+
+# Android 17 (lineage-24.0): libui refuses gralloc 2/3 at device API level 36+ ("gralloc-mapper is missing"). Without a
+# GPU, lord-droid uses the software gralloc (ro.hardware.gralloc=default), which only has a HIDL 2.0 mapper, so
+# SurfaceFlinger and the composer aborted on the test VM. LineageOS's libui:legacy_gralloc keeps 2/3 as a fallback;
+# with a GPU, mapper 5 and 4 are still tried first (minigbm). lineage-23.2's libui has no such variable: a no-op there.
+$(call soong_config_set_bool,libui,legacy_gralloc,true)
 # Flattened APEX payloads (flatten-apex.py, docs/ANDROID-IMAGE.md §3.5): their executables need 0755.
 TARGET_FS_CONFIG_GEN += device/lordos/lordos_android_x86_64/config.fs
 
