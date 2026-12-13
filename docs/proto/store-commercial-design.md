@@ -56,8 +56,8 @@ built by `tools/commercial/build-list.py` and checked by its `--check` before `t
 `summary` has exactly the 35 LordOS UI languages (`assets/locales`). Pins (question 7, approved): signers without a
 vendor-published fingerprint were pinned on first use when the list's sources were written (2026-12-08,
 `tools/commercial/sources.json` `signer.basis`); the tool never takes a pin from a download: a different signer is
-accepted only through a proof-of-rotation whose every link from a pinned certificate verified (then added to
-`current` and `lineage`, the original kept), and the same holds against the previous published list.
+accepted only through a proof-of-rotation that extends the pinned lineage from its current certificate (§4.3; then
+added to `current` and `lineage`, the original kept), and the same holds against the previous published list.
 
 ### 2.1 The latest-version rule (decision (e))
 
@@ -197,9 +197,12 @@ of the above and verified every signature, digest and lineage link of the 36 APK
 
 ### 4.3 lord-server's decision (decision (a))
 
-Accept only when: package = entry; SDK-36 signer ∈ `signer.current`, **or** (a rotation newer than the list) every link
-of its lineage verified **and** the lineage contains `signer.original` or a `current` certificate; never an unrelated
-certificate. A link whose algorithm lord-fdroid can't verify (WhatsApp's DSA link) counts as unverified, so an unpinned
+Accept only when: package = entry; SDK-36 signer ∈ `signer.current`, **or** (a rotation newer than the list) the APK's
+proof-of-rotation starts with the list's whole `lineage` (compared by identity) **and** every link from that lineage's
+last certificate (a `current` one) up to the signer verified; with `lineage` null (then `original` ∈ `current`), every
+link from a `current` certificate up to the signer verified. A new rotation always extends from a current certificate:
+never a fork from the retired `original` alone (security review M1, 2026-12-13: with `current` [B], `original` A,
+`lineage` [A, B], a key X with a verified link A→X was accepted; now refused), never an unrelated certificate. A link whose algorithm lord-fdroid can't verify (WhatsApp's DSA link) counts as unverified, so an unpinned
 future WhatsApp certificate is refused until the list adds it (fail closed; no DSA code needed now). Also: versionCode ≥
 `version_code_floor` and ≥ the installed one (no downgrade), minSdk ≤ 36, `x86_64` in the ABIs or none, size ≤
 `max_size`, not in `revoked`.
@@ -258,7 +261,8 @@ verifies the signature, refuses another signer over an installed app, refuses a 
 >   downloads of the entry's pinned repo to `release-assets.githubusercontent.com` / `objects.githubusercontent.com`;
 >   APK ≤ the entry's `max_size` ≤ 2 GiB, pages ≤ 1 MiB. **C7 `lord-fdroid --apk-verify`:** full v2/v3/v3.1
 >   verification (RSA PKCS#1 v1.5 SHA-256/512), the SDK-36 signer, proof-of-rotation links verified, ABIs. lord-server
->   installs only when package, signer (pinned, or a verified lineage from the pinned original), versionCode ≥ floor and
+>   installs only when package, signer (pinned, or a verified rotation that extends the pinned lineage from a current
+>   certificate, never a fork from the retired original), versionCode ≥ floor and
 >   ≥ installed, minSdk and ABI pass; then the unchanged `android-app-install`. **Never:** a mirror (APKMirror, APKPure,
 >   Aptoide, Uptodown, Google Play, Aurora), a URL/host/regex from JS or from a page, LordOS hosting an APK, a tokened
 >   CDN redirect, code in a rule.

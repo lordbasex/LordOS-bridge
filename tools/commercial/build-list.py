@@ -24,8 +24,10 @@ Per entry, in order (any failure drops the entry and is reported; nothing is gue
  4. the bridge's sandboxed reader, build/lordos-bridge-fdroid --apk-verify (full v2/v3/v3.1 signature and content
     digest verification, proof-of-rotation, ABIs), its output read with the same grammar as apk_vparse;
  5. the pin: the APK's SDK-36 signer must be one of sources' signer.current, or (a rotation newer than the sources)
-    every link of its proof-of-rotation from a pinned certificate (original or current) up to it must have verified
-    — then the new certificate is added to current and the lineage, never replacing the original. Pins are never taken
+    its proof-of-rotation must start with the pinned lineage and every link from that lineage's last certificate (a
+    current one; with lineage null, from a current certificate) up to it must have verified — a rotation never forks
+    from the retired original — then the new certificate is added to current and the lineage, never replacing the
+    original. Pins are never taken
     from a download (pin on first use happened when the sources were written, 2026-12-08, recorded in signer.basis).
     The same rule holds against --prev, the last published list: a rebuild can never swap a signer;
  6. package = the entry's, versionCode >= the sources' floor and >= --prev's floor, minSdk <= 36, x86_64 among the ABIs
@@ -235,24 +237,43 @@ def vparse(out):
 
 
 def pin_check(signer, v, what):
-    """the APK's signer against a pinned signer block → (new signer block, note) or Drop"""
+    """the APK's signer against a pinned signer block → (new signer block, note) or Drop. Past a signer in current, a
+    rotation must extend the block's lineage: the APK's chain starts with the whole lineage (compared by identity: an
+    unverified DSA original is fine there) and every link from its last certificate, a current one, up to the signer
+    verified; with lineage null (the original then current), every link from a current certificate. Never a fork from
+    the retired original (with current [B], original A, lineage [A, B], a key X with a verified A→X is refused) or from
+    an unrelated certificate (lord-server's ac_decide, the same rule)."""
     cur = list(signer['current'])
     if v['signer'] in cur:
         return dict(signer), 'pinned signer'
-    verified = [c for c, ok in v['chain'] if ok]
-    pinned = [signer['original']] + cur
-    hit = [c for c in verified if c in pinned]
-    if not hit:
-        raise Drop('signer %s… is not the %s pin and no verified lineage reaches it from a pinned certificate'
-                   % (v['signer'][:16], what))
+    chain = v['chain']
+    certs = [c for c, _ in chain]
+    lineage = signer['lineage']
+    if lineage:
+        if lineage[-1] not in cur or lineage[0] != signer['original']:
+            raise Drop('the %s lineage is not [original, …, a current certificate]' % what)
+        n = len(lineage)
+        if len(chain) < n or certs[:n] != lineage or not chain[n - 1][1]:
+            raise Drop('signer %s… is not the %s pin and its lineage does not extend the pinned one from its current '
+                       'certificate with links that all verified' % (v['signer'][:16], what))
+        anchor, at = lineage[-1], n - 1
+    else:
+        if signer['original'] not in cur:
+            raise Drop('the %s original is not current and there is no lineage' % what)
+        hits = [i for i, (c, ok) in enumerate(chain) if ok and c in cur]
+        if not hits:
+            raise Drop('signer %s… is not the %s pin and no verified lineage reaches it from a current certificate'
+                       % (v['signer'][:16], what))
+        at = hits[0]
+        anchor, lineage = certs[at], [signer['original']]
+        if anchor != signer['original']:
+            raise Drop('a rotation from %s…, a current certificate other than the original, with no %s lineage: write '
+                       'the lineage in the sources first' % (anchor[:16], what))
     if len(cur) >= 4:
         raise Drop('a rotation past four current certificates')
-    lineage = (signer['lineage'] or [signer['original']])
-    chain = [c for c, _ in v['chain']] + [v['signer']]
-    # the new lineage: the pinned one, then what the APK's verified chain adds after its last pinned certificate
-    tail = chain[chain.index(hit[-1]) + 1:]
-    new = dict(signer, current=cur + [v['signer']], lineage=lineage + [c for c in tail if c not in lineage])
-    return new, 'ROTATION: %s… added to current through a verified lineage from %s…' % (v['signer'][:16], hit[-1][:16])
+    # the new lineage: the pinned one, then what the APK's chain adds after the certificate it extends from
+    new = dict(signer, current=cur + [v['signer']], lineage=lineage + certs[at + 1:] + [v['signer']])
+    return new, 'ROTATION: %s… added to current through a verified lineage from %s…' % (v['signer'][:16], anchor[:16])
 
 
 def cap(n):

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """selftest.py — offline checks of build-list.py's decisions (no network): the pin rule (a pinned signer, a verified
-rotation, an unverified or unrelated one), the --apk-verify output reader against the helper's real output on the
+rotation extending the pinned lineage from its current certificate, a fork from the retired original, an unverified or
+unrelated one), the --apk-verify output reader against the helper's real output on the
 vapks fixtures, and the static checks. Run from the repository root after make: python3 -I tools/commercial/selftest.py"""
 import importlib.util, json, os, subprocess, sys
 
@@ -33,6 +34,25 @@ for name, chain in (('unverified link', [(A, False), (B, False)]), ('unrelated',
         pass
 s, note = bl.pin_check({'current': [A], 'original': A, 'lineage': None}, v(B, [(A, True)]), 'sources')
 check('first rotation of a never-rotated app', s['current'] == [A, B] and s['lineage'] == [A, B])
+s, note = bl.pin_check(pin, v(C, [(A, False), (B, True)]), 'sources')
+check('a rotation from the current certificate behind an unverified (DSA) original', s['current'] == [B, C] and s['lineage'] == [A, B, C])
+s, note = bl.pin_check({'current': [B, C], 'original': A, 'lineage': [A, B, C]}, v(D, [(A, True), (B, True), (C, True)]), 'sources')
+check('a second rotation extends the lineage', s['current'] == [B, C, D] and s['lineage'] == [A, B, C, D])
+# security review M1: a fork from the retired original (current [B], original A, lineage [A, B]; X signed with A→X)
+for name, signer, chain in (('a fork from the retired original', C, [(A, True)]),
+                            ('a lineage that leaves the pinned one', C, [(A, True), (D, True)]),
+                            ('a lineage without the original', C, [(B, True)]),
+                            ('an unverified link from the current certificate', C, [(A, True), (B, False)])):
+    try:
+        bl.pin_check(pin, v(signer, chain), 'sources')
+        check(name + ' refused', False)
+    except bl.Drop:
+        pass
+try:
+    bl.pin_check({'current': [B, C], 'original': A, 'lineage': [A, B, C]}, v(D, [(A, True), (B, True)]), 'sources')
+    check('a fork from an older current certificate refused', False)
+except bl.Drop:
+    pass
 
 helper = os.path.join(ROOT, 'build', 'lordos-bridge-fdroid')
 fx = os.path.join(ROOT, 'store', 'tests', 'fixtures', 'vapks')
