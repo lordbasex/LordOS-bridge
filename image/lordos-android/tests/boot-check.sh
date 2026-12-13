@@ -256,6 +256,9 @@ if home_up; then
     log "PASS home: org.lordos.home resumed"
     shot home
     lshot home
+elif [ "$EARLY" = 1 ] && sh_ dumpsys activity activities | grep -q 'ActivityRecord{[^}]* org\.lordos\.home/'; then
+    # With --early, DocumentsUI was opened on purpose during boot and may be the top resumed activity
+    log "PASS home: org.lordos.home started (DocumentsUI, opened early, is on top: $(head -1 "$RES/home.txt" | sed 's/^ *//'))"
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
 # --locale: lord-droid gives the person's language as persist.sys.locale; Android must take it as its locale list
 # (Settings.System system_locales, what apps and the Settings app read) from the first boot on (QA 2026-12-13:
@@ -278,11 +281,13 @@ if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.tx
         grep -A3 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -E 'Exception|Error' | head -4 | sed 's/^/  /' | tee -a "$RES/summary.txt"; fi
 fi
 # A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
-# restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10)
+# restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10). With --early,
+# DocumentsUI was opened in this boot on purpose.
 if [ "$WARM" = 1 ]; then
     sleep 5
     sh_ dumpsys activity recents > "$RES/recents-at-boot.txt" 2>/dev/null || true
-    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE '^(org\.lordos\.home|com\.android\.settings)([.:]|$)' | sort -u | tr '\n' ' ')
+    EXCL='org\.lordos\.home|com\.android\.settings'; [ "$EARLY" = 1 ] && EXCL="$EXCL|com\.android\.documentsui"
+    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE "^($EXCL)([.:]|\$)" | sort -u | tr '\n' ' ')
     if [ -z "$RT" ]; then log "PASS no task restore: no app task came back from the last run"
     else log "FAIL no task restore: restored at boot: $RT"; fi
 fi
@@ -498,6 +503,8 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 APPS=$(sh_ cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
                     | tr -d '\r' | sed -n 's|/.*||p' | grep -vE '^(org\.lordos\.|com\.android\.settings$)' | sort -u | head -7)
                 TL0=$(sh_ logcat -d | grep -c 'creating toplevel' || true)
+                # earlier cases (Level 300 s) may have reconnected already: count only what this case adds
+                BT=$(sh_ date +'%m-%d %H:%M:%S.000' | tr -d '\r')
                 ( for n in 1 2 3 4; do kill -STOP "$LS"; sleep 2; kill -CONT "$LS"; sleep 1; done ) &
                 for pkg in $APPS; do "$LD" app "$U" launch "$pkg" >> "$RES/busy.txt" 2>&1 & sleep 1; done
                 wait
@@ -506,13 +513,14 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 "$LD" app "$U" launch com.android.settings >> "$RES/busy.txt" 2>&1 || true
                 sleep 8
                 sh_ logcat -d > "$RES/logcat-busy.txt" 2>/dev/null || true
-                ERR=$(grep -cE 'Error sending request|Wayland client was disconnected|rebound wayland globals|display in error' "$RES/logcat-busy.txt" || true)
+                sh_ logcat -d -T "'$BT'" > "$RES/logcat-busy-case.txt" 2>/dev/null || true
+                ERR=$(grep -cE 'Error sending request|Wayland client was disconnected|rebound wayland globals|display in error' "$RES/logcat-busy-case.txt" || true)
                 TL1=$(grep -c 'creating toplevel' "$RES/logcat-busy.txt" || true)
                 if [ "${ERR:-0}" = 0 ] && [ "${TL1:-0}" -gt "${TL0:-0}" ]; then
                     log "PASS busy compositor: $(echo $APPS | wc -w) apps opened under a stopped compositor, no send error or reconnect, windows still made ($TL0 -> $TL1 toplevels)"
                 else
                     log "FAIL busy compositor: $ERR send errors/reconnects, toplevels $TL0 -> $TL1"
-                    grep -E 'Error sending request|disconnected|rebound|display in error' "$RES/logcat-busy.txt" | head -5 | sed 's/^/  wl: /' | tee -a "$RES/summary.txt" || true
+                    grep -E 'Error sending request|disconnected|rebound|display in error' "$RES/logcat-busy-case.txt" | head -5 | sed 's/^/  wl: /' | tee -a "$RES/summary.txt" || true
                 fi
                 for pkg in $APPS; do sh_ am force-stop "$pkg" > /dev/null 2>&1 || true; done
             else log "SKIP busy compositor: no lord-server of $PERSON (headless session) on this VM"; fi
@@ -539,7 +547,9 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             # for the restarted composer's display size and task HAL). Kill the composer, let Android bring its
             # display back, open DocumentsUI, and its freeform bounds must stay inside the display and under 90 % of it.
             HWC=$(cpids | tr ' ' '\n' | sed -n 's/^hwc=//p' | head -1)
+            ntomb() { sh_ 'ls /data/tombstones 2>/dev/null | grep -c "^tombstone_[0-9]*$"' | tr -d '\r'; }
             if [ -n "$HWC" ]; then
+                TC0=$(ntomb)
                 sh_ kill -SEGV "$HWC" > /dev/null 2>&1 || true
                 n=0; until [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ] && [ -n "$(cpids | grep -o 'hwc=[0-9]*')" ] \
                     && [ "$(cpids | sed -n 's/.*hwc=\([0-9]*\).*/\1/p')" != "$HWC" ] || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
@@ -566,6 +576,12 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                         print "FAIL after composer crash: window " w "x" h " at " $3 "," $4 " on a " $1 "x" $2 " display"
                     else print "PASS after composer crash: window " w "x" h " inside the " $1 "x" $2 " display" }' | while read -r line; do log "$line"; done
                 sh_ logcat -d | grep -E 'fit waits|asking for|first frame' | tail -4 | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+                # the kill above makes one tombstone; a second one is the restarted composer (or another process)
+                # crashing on its own (VM 155, r15d: xdg_toplevel_handle_configure 0.6 s after the provoked crash)
+                TC1=$(ntomb)
+                if [ -n "$TC0" ] && [ -n "$TC1" ] && [ "$TC1" -le $((TC0 + 1)) ]; then
+                    log "PASS after composer crash: only the provoked crash ($TC0 -> $TC1 tombstones)"
+                else log "FAIL after composer crash: another crash besides the provoked one (${TC0:-?} -> ${TC1:-?} tombstones)"; fi
             else log "FAIL after composer crash: no composer pid"; fi
         fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
