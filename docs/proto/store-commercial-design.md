@@ -1,6 +1,9 @@
 # The Store's "Comerciales" origin: official vendor APKs (design for review, 2026-12-08)
 
-Status: **design + verified data, nothing built.** Rules and decisions a–f: [commercial-candidates.md](commercial-candidates.md)
+Status: **design approved 2026-12-08 (C1–C8, questions 1–13); bridge side built 2026-12-13:** `--apk-verify` (C7,
+store/fdroid/apk.c, store/README.md) and the list tool `tools/commercial/` (build-list.py, sign.sh); the unsigned
+list is `docs/proto/commercial/commercial-x86_64.json` (+ `.report.json`, review data never published). The LordOS
+side (lord-server, lord-fetch, the Store UI) is built separately. Rules and decisions a–f: [commercial-candidates.md](commercial-candidates.md)
 (binding). The install path reused: [store-install-design.md](store-install-design.md), [android-store-contract.md](android-store-contract.md).
 Data: [commercial-list.draft.json](commercial-list.draft.json) (28 entries for amd64, re-verified 2026-12-08),
 evidence per app in `commercial-evidence/` (hops, the bridge's `--apk` line, our parser's full output), tools in
@@ -44,6 +47,17 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 | `version_code_floor` | the lowest versionCode accepted (today's verified value) |
 | `max_size` | the APK cap for this entry (≤ 2 GiB); the draft uses 2× today's size rounded up to a power of two |
 | `gms`, `gms_reason` | `"none"`, `"push"` (works; notifications need Google services), `"required"` (the task's `needs_gms`, made three-valued); the reason names what the manifest declares and our judgement |
+| `trademark_source` | null when `trademark_owner` is null, else `{url, quote}`: the vendor's own legal page and the exact sentence on it naming the owner (fetched 2026-12-13, kept verbatim) |
+| `icon` | null, or base64 of a PNG decoded from the APK's own launcher icon (resolved through resources.arsc) and re-encoded: 96 × 96, RGBA palette, ≤ 16 KiB (question 9: approved, with the trademark line) |
+
+Key order is fixed (`id`, `name`, `vendor`, `trademark_owner`, `trademark_source`, `summary`, `package`, `signer`,
+`download`, `latest`, `version_code_floor`, `max_size`, `gms`, `gms_reason`, `icon`); the file is UTF-8 JSON, indent 1,
+built by `tools/commercial/build-list.py` and checked by its `--check` before `tools/commercial/sign.sh` signs it.
+`summary` has exactly the 35 LordOS UI languages (`assets/locales`). Pins (question 7, approved): signers without a
+vendor-published fingerprint were pinned on first use when the list's sources were written (2026-12-08,
+`tools/commercial/sources.json` `signer.basis`); the tool never takes a pin from a download: a different signer is
+accepted only through a proof-of-rotation whose every link from a pinned certificate verified (then added to
+`current` and `lineage`, the original kept), and the same holds against the previous published list.
 
 ### 2.1 The latest-version rule (decision (e))
 
@@ -62,7 +76,7 @@ A closed rule, data only: 1 or 2 steps; each step is `{host, path, source, regex
   capture group `(…)`; `(?:…)`; `\1`; `^` and `$`. No unescaped `.`, `*`, `+`, `|`, no lookaround, no other escape;
   pattern ≤ 400 bytes; step 2's regex may contain the placeholder `{{1}}` (not a valid repeat, so it can't be confused
   with one), replaced by step 1's capture with every metacharacter escaped. The **first** match wins.
-  `commercial-tools/rulecheck.py` is the reference checker.
+  `tools/commercial/rulecheck.py` is the reference checker.
 - The capture must match `[A-Za-z0-9._()+-]{1,80}`; anything else is "no update information".
 
 Applied **inside lord-fetch** (sandboxed): lord-fetch returns only the capture, never the page. lord-server checks the
@@ -171,8 +185,14 @@ the verified older lineage certificates; §4.1), which the F-Droid path compares
 4. Manifest (as today: package, versionCode, minSdk) and the native ABIs (`lib/<abi>/*.so` names from the central
    directory).
 
-Output: `P\t<pkg>\t<versionCode>\t<sdk36 signer sha256>\t<minSdk>` then `L\t<i>\t<sha256>\t<0|1 link verified>` per
-lineage node, `A\t<abi,…>` and `E\tverified`. Our Python parser (`commercial-tools/apkinfo.py`, `cryptography`) does all
+Output (as built, 2026-12-13; store/README.md): the unchanged `--apk` P line
+`P\t<pkg>\t<versionCode>\t<sdk36 signer sha256>\t<minSdk or -1>\t<verified lineage,>`, then `L\t<i>\t<sha256>\t<0|1>`
+per certificate older than the signer (oldest first; 1 = every link from it up to the signer verified — the flag-1
+lines are a tail equal to the P line's 6th field), `A\t<abi,…>` (closed list, fixed order, empty for no native code)
+and `E\tverified\t<31|3|2>\t<0103|0104>`. The trusted side reads it with `apk_vparse` (apk.h), never `fdline_parse`
+(whose `A` and `E` are other records). Built beyond the list above: the signature checked is the one Android ranks
+best (an RSA-PSS SHA-512 record beside a PKCS#1 SHA-256 one is refused, not skipped); digest and signature records must
+name the same algorithms in the same order. Our Python parser (`commercial-tools/apkinfo.py`, `cryptography`) does all
 of the above and verified every signature, digest and lineage link of the 36 APKs downloaded today.
 
 ### 4.3 lord-server's decision (decision (a))

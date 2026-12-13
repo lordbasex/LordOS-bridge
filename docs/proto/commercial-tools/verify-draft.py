@@ -5,7 +5,7 @@ followed, one GitHub hop checked by hand): the status must be 200 (or one 302 to
 Content-Length must equal observed.size (same-day run) or be reported as changed. Pages are untrusted: run with
 python3 -I from outside SCRATCH; the pages are kept in SCRATCH only while matched."""
 import json, os, re, subprocess, sys, urllib.parse
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools', 'commercial'))
 import rulecheck
 
 UA = 'Mozilla/5.0 (X11; Linux x86_64)'

@@ -1,0 +1,875 @@
+{
+ "built": "2026-12-13",
+ "sequence": 1,
+ "list_bytes": 187710,
+ "list_cap": 262144,
+ "entries": [
+  {
+   "id": "signal",
+   "ok": true,
+   "captures": [
+    "8.38.5"
+   ],
+   "url": "https://updates.signal.org/android/Signal-Android-website-prod-universal-release-8.38.5.apk",
+   "hops": [
+    "200 https://updates.signal.org/android/latest.json",
+    "200 https://updates.signal.org/android/Signal-Android-website-prod-universal-release-8.38.5.apk"
+   ],
+   "size": 118084319,
+   "sha256": "6aba97e2bb592acc281024d48511c96dae66f528461181fe164999e3c0ae2c78",
+   "version_code": 179102,
+   "min_sdk": 23,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3.1",
+   "alg": "0104",
+   "signer": "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8",
+   "chain": [
+    [
+     "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+     true
+    ]
+   ],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 3058,
+   "trademark": "owner cited: https://signal.org/legal/"
+  },
+  {
+   "id": "whatsapp",
+   "ok": true,
+   "captures": [],
+   "url": "https://www.whatsapp.com/android/current/WhatsApp.apk",
+   "hops": [
+    "200 https://www.whatsapp.com/android/current/WhatsApp.apk"
+   ],
+   "size": 174638550,
+   "sha256": "746867528554699d6f5ae39f3c7444d980ea1361c1ed6f050705bfd6f6114643",
+   "version_code": 264907516,
+   "min_sdk": 23,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3.1",
+   "alg": "0104",
+   "signer": "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2",
+   "chain": [
+    [
+     "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+     false
+    ]
+   ],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/lxg.webp (density 640), 256 colours",
+   "icon_bytes": 2651,
+   "trademark": "owner cited: https://www.whatsapp.com/legal/terms-of-service"
+  },
+  {
+   "id": "torbrowser",
+   "ok": true,
+   "captures": [
+    "16.0.4"
+   ],
+   "url": "https://dist.torproject.org/torbrowser/16.0.4/tor-browser-android-x86_64-16.0.4.apk",
+   "hops": [
+    "200 https://download.torproject.org/tor-browser-for-android/",
+    "200 https://dist.torproject.org/torbrowser/16.0.4/tor-browser-android-x86_64-16.0.4.apk"
+   ],
+   "size": 116017426,
+   "sha256": "ba74e4847c8aafc4b5755b21295727d27496677bbb315409ddecdb1f7eaf70f2",
+   "version_code": 2016200694,
+   "min_sdk": 26,
+   "abis": [
+    "x86_64"
+   ],
+   "scheme": "v3",
+   "alg": "0104",
+   "signer": "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/sK.webp (density 640), 256 colours",
+   "icon_bytes": 2399,
+   "trademark": "owner cited: https://www.torproject.org/about/trademark/"
+  },
+  {
+   "id": "protonvpn",
+   "ok": true,
+   "captures": [],
+   "url": "https://protonvpn.com/download/ProtonVPN.apk",
+   "hops": [
+    "200 https://protonvpn.com/download/ProtonVPN.apk"
+   ],
+   "size": 59701792,
+   "sha256": "5b33cf9b0a68769980f65527d4bdbeb5edb2d6c74511ddf81411ef327dbcb46c",
+   "version_code": 605220300,
+   "min_sdk": 26,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "armeabi",
+    "x86_64",
+    "x86",
+    "mips",
+    "mips64"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1914,
+   "trademark": "owner cited: https://proton.me/legal/terms"
+  },
+  {
+   "id": "protondrive",
+   "ok": true,
+   "captures": [],
+   "url": "https://proton.me/download/DriveAndroid/ProtonDrive-Android.apk",
+   "hops": [
+    "200 https://proton.me/download/DriveAndroid/ProtonDrive-Android.apk"
+   ],
+   "size": 224262567,
+   "sha256": "f54f5c20a42c819733df104dbc365fef4a1ad7ef1cb372093055d177184b5ca7",
+   "version_code": 48931,
+   "min_sdk": 29,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1717,
+   "trademark": "owner cited: https://proton.me/legal/terms"
+  },
+  {
+   "id": "protoncalendar",
+   "ok": true,
+   "captures": [],
+   "url": "https://protonmail.com/download/CalendarAndroid/ProtonCalendar-Android.apk",
+   "hops": [
+    "200 https://protonmail.com/download/CalendarAndroid/ProtonCalendar-Android.apk"
+   ],
+   "size": 128862575,
+   "sha256": "bec773926aa6d328c4d31857ab017626b6299936ade5d9851f833545ab761b25",
+   "version_code": 361,
+   "min_sdk": 23,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1820,
+   "trademark": "owner cited: https://proton.me/legal/terms"
+  },
+  {
+   "id": "protonmail",
+   "ok": true,
+   "captures": [
+    "7.12.13(19432)",
+    "ProtonMail-7.12.13_19432.apk"
+   ],
+   "url": "https://github.com/ProtonMail/android-mail/releases/download/7.12.13(19432)/ProtonMail-7.12.13_19432.apk",
+   "hops": [
+    "302 https://github.com/ProtonMail/android-mail/releases/latest",
+    "200 https://github.com/ProtonMail/android-mail/releases/expanded_assets/7.12.13(19432)",
+    "302 https://github.com/ProtonMail/android-mail/releases/download/7.12.13(19432)/ProtonMail-7.12.13_19432.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/780853968/f518fa78-1b04-4727-8591-ab8a3963aa07"
+   ],
+   "size": 177700188,
+   "sha256": "dbc7bc9b0c38bad49b1cbeadbe4878b4ad9bd46f7ea251706196194fd46c74e9",
+   "version_code": 19432,
+   "min_sdk": 29,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "armeabi",
+    "x86_64",
+    "x86",
+    "mips",
+    "mips64"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "adaptive icon res/BW.xml rendered, 256 colours",
+   "icon_bytes": 1776,
+   "trademark": "owner cited: https://proton.me/legal/terms"
+  },
+  {
+   "id": "tailscale",
+   "ok": true,
+   "captures": [
+    "1.106.5"
+   ],
+   "url": "https://pkgs.tailscale.com/stable/tailscale-android-universal-1.106.5.apk",
+   "hops": [
+    "200 https://pkgs.tailscale.com/stable/",
+    "200 https://pkgs.tailscale.com/stable/tailscale-android-universal-1.106.5.apk"
+   ],
+   "size": 107952721,
+   "sha256": "ce73d191002a293c4587c6aaf54574f321b37728b6ce491bcee6bfaeb9f98dfe",
+   "version_code": 299504230,
+   "min_sdk": 26,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3",
+   "alg": "0104",
+   "signer": "5cdb295551bfe1a087fed6acda07141c6c929fa7c29bd273a7092813acc434bf",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/mipmap-xxxhdpi-v4/ic_launcher.webp (density 640), 256 colours",
+   "icon_bytes": 2261,
+   "trademark": "owner cited: https://tailscale.com/terms"
+  },
+  {
+   "id": "teamviewer",
+   "ok": true,
+   "captures": [],
+   "url": "https://dl.teamviewer.com/mobile/TeamViewer.apk",
+   "hops": [
+    "200 https://dl.teamviewer.com/mobile/TeamViewer.apk"
+   ],
+   "size": 255285446,
+   "sha256": "b7844b66b8ba9ff2fecb7943aaa56dc1fd9974c21955af4222eefa14e20f5cb6",
+   "version_code": 1584340,
+   "min_sdk": 26,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1772,
+   "trademark": "no trademark line; vendor cited: https://www.teamviewer.com/en/legal/imprint/"
+  },
+  {
+   "id": "teamviewerqs",
+   "ok": true,
+   "captures": [],
+   "url": "https://dl.teamviewer.com/mobile/TeamViewerQS.apk",
+   "hops": [
+    "200 https://dl.teamviewer.com/mobile/TeamViewerQS.apk"
+   ],
+   "size": 51623554,
+   "sha256": "5b39d6ac9f39c486383554d1df8882e96fe7f29ea2a39751c28ff29085e2ebbb",
+   "version_code": 1584325,
+   "min_sdk": 24,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 2146,
+   "trademark": "no trademark line; vendor cited: https://www.teamviewer.com/en/legal/imprint/"
+  },
+  {
+   "id": "wikipedia",
+   "ok": true,
+   "captures": [
+    "wikipedia-50624-r-2026-12-11.apk"
+   ],
+   "url": "https://releases.wikimedia.org/mobile/android/wikipedia/stable/wikipedia-50624-r-2026-12-11.apk",
+   "hops": [
+    "200 https://releases.wikimedia.org/mobile/android/wikipedia/stable/?C=M;O=D",
+    "200 https://releases.wikimedia.org/mobile/android/wikipedia/stable/wikipedia-50624-r-2026-12-11.apk"
+   ],
+   "size": 109304863,
+   "sha256": "93dbc32cb47afff39eea602b7fd25be61850007ee4f41fa56130dd956c1fdcfa",
+   "version_code": 50624,
+   "min_sdk": 24,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "f540e937419a1fe308e33531359c23ce19dfd84a6601e2ef85c217c823a7087f",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/M6.png (density 640), 256 colours",
+   "icon_bytes": 1836,
+   "trademark": "owner cited: https://en.wikipedia.org/wiki/Wikipedia"
+  },
+  {
+   "id": "briar",
+   "ok": true,
+   "captures": [],
+   "url": "https://briarproject.org/apk/briar.apk",
+   "hops": [
+    "200 https://briarproject.org/apk/briar.apk"
+   ],
+   "size": 50686498,
+   "sha256": "fd01d439040c5964a3c986250cdcd4ff549405194f69ef8b972dc6aefd6f3ff7",
+   "version_code": 10524,
+   "min_sdk": 21,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "501ddf14a6ecf904fb20285c56a565cb987a867f91572ee33c2d43771cca4e37",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/Gc.png (density 640), 256 colours",
+   "icon_bytes": 2290,
+   "trademark": "no trademark line; vendor cited: https://briarproject.org/copyright/"
+  },
+  {
+   "id": "mullvad",
+   "ok": true,
+   "captures": [
+    "2026.12"
+   ],
+   "url": "https://cdn.mullvad.net/app/android/releases/2026.12/MullvadVPN-2026.12.apk",
+   "hops": [
+    "302 https://mullvad.net/en/download/app/apk/latest",
+    "200 https://cdn.mullvad.net/app/android/releases/2026.12/MullvadVPN-2026.12.apk"
+   ],
+   "size": 39008494,
+   "sha256": "0ad70b89b2b48bb0b1ae29115eee57d75277ffeccf95a0d3db98945d740a6d9e",
+   "version_code": 26129000,
+   "min_sdk": 28,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3",
+   "alg": "0104",
+   "signer": "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "adaptive icon res/RN.xml rendered, 256 colours",
+   "icon_bytes": 2236,
+   "trademark": "no trademark line; vendor cited: https://mullvad.net/en/help/terms-service"
+  },
+  {
+   "id": "vivaldi",
+   "ok": true,
+   "captures": [
+    "8.3.4192.139"
+   ],
+   "url": "https://downloads.vivaldi.com/stable/Vivaldi.8.3.4192.139_x86-64.apk",
+   "hops": [
+    "200 https://vivaldi.com/download/",
+    "200 https://downloads.vivaldi.com/stable/Vivaldi.8.3.4192.139_x86-64.apk"
+   ],
+   "size": 372565113,
+   "sha256": "95732eed31e286a7d415a1a16345ffd250312951deaf2c6a10b0505f7cb53b4c",
+   "version_code": 741920139,
+   "min_sdk": 29,
+   "abis": [
+    "x86_64"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "adaptive icon res/qrw.xml rendered, 256 colours",
+   "icon_bytes": 2235,
+   "trademark": "no trademark line; vendor cited: https://vivaldi.com/privacy/browser/"
+  },
+  {
+   "id": "wireguard",
+   "ok": true,
+   "captures": [
+    "com.wireguard.android-1.0.20260315.apk"
+   ],
+   "url": "https://download.wireguard.com/android-client/com.wireguard.android-1.0.20260315.apk",
+   "hops": [
+    "200 https://download.wireguard.com/android-client/",
+    "200 https://download.wireguard.com/android-client/com.wireguard.android-1.0.20260315.apk"
+   ],
+   "size": 16943472,
+   "sha256": "f92971bc804f4c448e8845ae97e426095eab06ec09a2473a3fa2cfe7288e3298",
+   "version_code": 519,
+   "min_sdk": 24,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3",
+   "alg": "0104",
+   "signer": "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 2861,
+   "trademark": "owner cited: https://www.wireguard.com/"
+  },
+  {
+   "id": "surfshark",
+   "ok": true,
+   "captures": [],
+   "url": "https://downloads.surfshark.com/android/Surfshark.apk",
+   "hops": [
+    "200 https://downloads.surfshark.com/android/Surfshark.apk"
+   ],
+   "size": 156574647,
+   "sha256": "9606035c1461831f6c3b4b421613be3faacf4f1d50b4656d6a0cd0696f26f8b8",
+   "version_code": 310053246,
+   "min_sdk": 23,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "4a0dc39f29beeeed408f8c33acbb3b18c14eac24a76208aa566e5cab8f3e3726",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1595,
+   "trademark": "no trademark line; vendor cited: https://surfshark.com/terms-of-service"
+  },
+  {
+   "id": "thunderbird",
+   "ok": true,
+   "captures": [
+    "THUNDERBIRD_26_0",
+    "thunderbird-26.0.apk"
+   ],
+   "url": "https://github.com/thunderbird/thunderbird-android/releases/download/THUNDERBIRD_26_0/thunderbird-26.0.apk",
+   "hops": [
+    "302 https://github.com/thunderbird/thunderbird-android/releases/latest",
+    "200 https://github.com/thunderbird/thunderbird-android/releases/expanded_assets/THUNDERBIRD_26_0",
+    "302 https://github.com/thunderbird/thunderbird-android/releases/download/THUNDERBIRD_26_0/thunderbird-26.0.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/1326671/2610bb84-d498-4f53-a4b3-77a82811147e"
+   ],
+   "size": 11754664,
+   "sha256": "149a0c796d9c7eacb0d12d6536c1661be4f81d191fac51767aabb7f503b6ac44",
+   "version_code": 35,
+   "min_sdk": 24,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 2978,
+   "trademark": "no trademark line; vendor cited: https://www.thunderbird.net/en-US/privacy/"
+  },
+  {
+   "id": "session",
+   "ok": true,
+   "captures": [
+    "1.33.10"
+   ],
+   "url": "https://github.com/session-foundation/session-android/releases/download/1.33.10/session-1.33.10-x86_64-play-release.apk",
+   "hops": [
+    "302 https://github.com/session-foundation/session-android/releases/latest",
+    "302 https://github.com/session-foundation/session-android/releases/download/1.33.10/session-1.33.10-x86_64-play-release.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/877708884/0bc50599-c0dc-4d1f-847e-c59ca1b076fa"
+   ],
+   "size": 64881663,
+   "sha256": "9086ad2abea1bd5b441a3fd410ec7d9035386881b21c94450874488b9ad93331",
+   "version_code": 4584,
+   "min_sdk": 26,
+   "abis": [
+    "x86_64"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "f2a0ecf70686447d1d6c6cbbf58c42890500ccf41af372ae2099303980824edd",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published, matched in the 2026-12-08 research, not re-proven",
+   "icon": "adaptive icon res/BW.xml rendered, 256 colours",
+   "icon_bytes": 2000,
+   "trademark": "owner cited: https://getsession.org/terms-of-service"
+  },
+  {
+   "id": "rustdesk",
+   "ok": true,
+   "captures": [
+    "1.5.5"
+   ],
+   "url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64-signed.apk",
+   "hops": [
+    "302 https://github.com/rustdesk/rustdesk/releases/latest",
+    "302 https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64-signed.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/299354207/45fe760b-f278-4d82-9fe9-cdc975c6e9fd"
+   ],
+   "size": 28860590,
+   "sha256": "45d7a83502ef6db51bb59f3e513b4ed074b88ec9fd6750a3b24c294d2fe8673b",
+   "version_code": 4073,
+   "min_sdk": 22,
+   "abis": [
+    "x86_64"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1962,
+   "trademark": "no trademark line; vendor cited: https://rustdesk.com/terms/"
+  },
+  {
+   "id": "newpipe",
+   "ok": true,
+   "captures": [
+    "0.29.3"
+   ],
+   "url": "https://github.com/TeamNewPipe/NewPipe/releases/download/v0.29.3/NewPipe_v0.29.3.apk",
+   "hops": [
+    "302 https://github.com/TeamNewPipe/NewPipe/releases/latest",
+    "302 https://github.com/TeamNewPipe/NewPipe/releases/download/v0.29.3/NewPipe_v0.29.3.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/41889031/453002da-368c-484e-9c6b-66c407f051fd"
+   ],
+   "size": 16980865,
+   "sha256": "0ab2b9b5103bd3173cb4540f9a2fe660d93a44ac17254e7d13b26d1d8f012192",
+   "version_code": 1017,
+   "min_sdk": 23,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published, matched in the 2026-12-08 research, not re-proven",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 2666,
+   "trademark": "owner cited: https://newpipe.net/legal/license/"
+  },
+  {
+   "id": "joplin",
+   "ok": true,
+   "captures": [
+    "3.7.12"
+   ],
+   "url": "https://github.com/laurent22/joplin-android/releases/download/android-v3.7.12/joplin-v3.7.12.apk",
+   "hops": [
+    "200 https://joplinapp.org/help/install/",
+    "302 https://github.com/laurent22/joplin-android/releases/download/android-v3.7.12/joplin-v3.7.12.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/120648954/e76706eb-b8a7-4293-9102-1d18ed34d324"
+   ],
+   "size": 177188735,
+   "sha256": "f5cf596d7ffc62b61c7c98d2f2149e3624f4fd283b09e9acb0cca210745ced79",
+   "version_code": 2097821,
+   "min_sdk": 24,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "55f25cfd1ec9e4dea2c2ed79a61e9728815096c74b3d2c8f0fa218a6ed68326d",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1896,
+   "trademark": "no trademark line; vendor cited: https://joplinapp.org/"
+  },
+  {
+   "id": "kiwix",
+   "ok": true,
+   "captures": [
+    "4.0.1"
+   ],
+   "url": "https://master.download.kiwix.org/release/kiwix-android/org.kiwix.kiwixmobile.standalone-4.0.1.apk",
+   "hops": [
+    "301 https://master.download.kiwix.org/release/kiwix-android/kiwix.apk",
+    "200 https://master.download.kiwix.org/release/kiwix-android/org.kiwix.kiwixmobile.standalone-4.0.1.apk"
+   ],
+   "size": 98735146,
+   "sha256": "1492b07b7982608f3a702c88fa6b963e2a0293291ebd73c0ad6cee564fb0f200",
+   "version_code": 7231955,
+   "min_sdk": 25,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "6dfbfc62e16587a78aa2d9585ae9bb7f6973c2bf84034b7b90101a401409f5aa",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1921,
+   "trademark": "no trademark line; vendor cited: https://kiwix.org/en/"
+  },
+  {
+   "id": "wire",
+   "ok": true,
+   "captures": [
+    "v4.39.0",
+    "com.wire.android-v4.39.0-56291-prod-compatrelease.apk"
+   ],
+   "url": "https://github.com/wireapp/wire-android/releases/download/v4.39.0/com.wire.android-v4.39.0-56291-prod-compatrelease.apk",
+   "hops": [
+    "302 https://github.com/wireapp/wire-android/releases/latest",
+    "200 https://github.com/wireapp/wire-android/releases/expanded_assets/v4.39.0",
+    "302 https://github.com/wireapp/wire-android/releases/download/v4.39.0/com.wire.android-v4.39.0-56291-prod-compatrelease.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/269319743/33e740a5-963f-4a90-b272-5beda1aba2f6"
+   ],
+   "size": 124534261,
+   "sha256": "3dbc1eb6612ca7f47793cda0a7d72177af61e8e3e8e16863a731f67d6eb07b7b",
+   "version_code": 100256291,
+   "min_sdk": 26,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+   ],
+   "scheme": "v3",
+   "alg": "0104",
+   "signer": "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014",
+   "chain": [
+    [
+     "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+     true
+    ]
+   ],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 1736,
+   "trademark": "no trademark line; vendor cited: https://wire.com/en/terms-of-use-personal"
+  },
+  {
+   "id": "jellyfin",
+   "ok": true,
+   "captures": [
+    "2.7.3"
+   ],
+   "url": "https://github.com/jellyfin/jellyfin-android/releases/download/v2.7.3/jellyfin-android-v2.7.3-libre-release.apk",
+   "hops": [
+    "302 https://github.com/jellyfin/jellyfin-android/releases/latest",
+    "302 https://github.com/jellyfin/jellyfin-android/releases/download/v2.7.3/jellyfin-android-v2.7.3-libre-release.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/281379981/c7c4706f-0deb-4053-930a-fd1d38146091"
+   ],
+   "size": 8964986,
+   "sha256": "f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f",
+   "version_code": 2070399,
+   "min_sdk": 21,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "first-use 2026-12-08",
+   "icon": "bitmap res/o-.png (density 640), 256 colours",
+   "icon_bytes": 2036,
+   "trademark": "no trademark line; nothing cited"
+  },
+  {
+   "id": "firefox",
+   "ok": true,
+   "captures": [
+    "162.0"
+   ],
+   "url": "https://archive.mozilla.org/pub/fenix/releases/162.0/android/fenix-162.0-android-x86_64/fenix-162.0.multi.android-x86_64.apk",
+   "hops": [
+    "200 https://product-details.mozilla.org/1.0/mobile_versions.json",
+    "200 https://archive.mozilla.org/pub/fenix/releases/162.0/android/fenix-162.0-android-x86_64/fenix-162.0.multi.android-x86_64.apk"
+   ],
+   "size": 144478303,
+   "sha256": "7dc2611525fd36611ead5cf421b595b5b9b997d0992cb3ca4b447889751faf34",
+   "version_code": 2016200158,
+   "min_sdk": 26,
+   "abis": [
+    "x86_64"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/sK.webp (density 640), 256 colours",
+   "icon_bytes": 2822,
+   "trademark": "owner cited: https://www.mozilla.org/en-US/foundation/trademarks/list/"
+  },
+  {
+   "id": "brave",
+   "ok": true,
+   "captures": [
+    "1.101.63"
+   ],
+   "url": "https://github.com/brave/brave-browser/releases/download/v1.101.63/BraveMonox64.apk",
+   "hops": [
+    "302 https://github.com/brave/brave-browser/releases/latest",
+    "302 https://github.com/brave/brave-browser/releases/download/v1.101.63/BraveMonox64.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/110178895/3237d81d-d2d4-4850-95c6-89e7cc2b6239"
+   ],
+   "size": 408447204,
+   "sha256": "add482c90b0d4961f411bdc52f160bb3fc4306f67d5c77fd5f787f3b89dafcd9",
+   "version_code": 430106308,
+   "min_sdk": 29,
+   "abis": [
+    "x86_64"
+   ],
+   "scheme": "v3",
+   "alg": "0103",
+   "signer": "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "adaptive icon res/r2e.xml rendered, 256 colours",
+   "icon_bytes": 2464,
+   "trademark": "owner cited: https://brave.com/terms-of-use/"
+  },
+  {
+   "id": "bitwarden",
+   "ok": true,
+   "captures": [
+    "2026.12.0"
+   ],
+   "url": "https://github.com/bitwarden/android/releases/download/v2026.12.0-bwpm/com.x8bit.bitwarden.apk",
+   "hops": [
+    "200 https://github.com/bitwarden/android/releases.atom",
+    "302 https://github.com/bitwarden/android/releases/download/v2026.12.0-bwpm/com.x8bit.bitwarden.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/57452143/494cd0a1-662c-44e8-893b-130d8bef5e2c"
+   ],
+   "size": 147087500,
+   "sha256": "0656d28820c101f5b2fbce56623a42eda8237ba3c06d5011f59226fedc69b48e",
+   "version_code": 22118,
+   "min_sdk": 29,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "armeabi",
+    "x86_64",
+    "x86",
+    "mips",
+    "mips64"
+   ],
+   "scheme": "v2",
+   "alg": "0103",
+   "signer": "24e06c04c208048f19f1c993b4dda4430ea8b06db8375ea0e37b834696b9ac3a",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "adaptive icon res/E4.xml rendered, 256 colours",
+   "icon_bytes": 1826,
+   "trademark": "no trademark line; vendor cited: https://bitwarden.com/terms/"
+  },
+  {
+   "id": "elementx",
+   "ok": true,
+   "captures": [
+    "v26.12.0",
+    "202612000.apk"
+   ],
+   "url": "https://github.com/element-hq/element-x-android/releases/download/v26.12.0/202612000.apk",
+   "hops": [
+    "302 https://github.com/element-hq/element-x-android/releases/latest",
+    "200 https://github.com/element-hq/element-x-android/releases/expanded_assets/v26.12.0",
+    "302 https://github.com/element-hq/element-x-android/releases/download/v26.12.0/202612000.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/546522002/7960a5d7-846e-4600-8a1a-4f5bbeafc0c2"
+   ],
+   "size": 355429172,
+   "sha256": "62a088be7628de7ac6fedfcc7c0bf825a043db18c8a734bfa5e179fb26228a5f",
+   "version_code": 202612000,
+   "min_sdk": 24,
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+   ],
+   "scheme": "v3",
+   "alg": "0104",
+   "signer": "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16",
+   "chain": [],
+   "pin": "pinned signer",
+   "pin_basis": "vendor-published",
+   "icon": "bitmap res/mipmap-xxxhdpi-v4/ic_launcher.webp (density 640), 256 colours",
+   "icon_bytes": 2159,
+   "trademark": "owner cited: https://element.io/en/legal/trademark-policy"
+  }
+ ]
+}

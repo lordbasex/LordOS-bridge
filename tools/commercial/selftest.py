@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""selftest.py — offline checks of build-list.py's decisions (no network): the pin rule (a pinned signer, a verified
+rotation, an unverified or unrelated one), the --apk-verify output reader against the helper's real output on the
+vapks fixtures, and the static checks. Run from the repository root after make: python3 -I tools/commercial/selftest.py"""
+import importlib.util, json, os, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
+spec = importlib.util.spec_from_file_location('bl', os.path.join(HERE, 'build-list.py'))
+bl = importlib.util.module_from_spec(spec)
+sys.path.insert(0, HERE)
+spec.loader.exec_module(bl)
+
+fails = 0
+def check(name, cond):
+    global fails
+    if not cond:
+        fails += 1
+        print('FAIL', name)
+
+A, B, C, D = ('a' * 64), ('b' * 64), ('c' * 64), ('d' * 64)
+pin = {'current': [B], 'original': A, 'lineage': [A, B]}
+v = lambda signer, chain: {'signer': signer, 'chain': chain}
+s, note = bl.pin_check(pin, v(B, [(A, True)]), 'sources')
+check('pinned signer', s['current'] == [B] and note == 'pinned signer')
+s, note = bl.pin_check(pin, v(C, [(A, True), (B, True)]), 'sources')
+check('verified rotation adds the new certificate', s['current'] == [B, C] and s['lineage'] == [A, B, C] and s['original'] == A)
+for name, chain in (('unverified link', [(A, False), (B, False)]), ('unrelated', [(D, True)]), ('no lineage', [])):
+    try:
+        bl.pin_check(pin, v(C, chain), 'sources')
+        check(name + ' refused', False)
+    except bl.Drop:
+        pass
+s, note = bl.pin_check({'current': [A], 'original': A, 'lineage': None}, v(B, [(A, True)]), 'sources')
+check('first rotation of a never-rotated app', s['current'] == [A, B] and s['lineage'] == [A, B])
+
+helper = os.path.join(ROOT, 'build', 'lordos-bridge-fdroid')
+fx = os.path.join(ROOT, 'store', 'tests', 'fixtures', 'vapks')
+n = 0
+for line in open(os.path.join(fx, 'expected.txt')):
+    f, kind, _ = line.rstrip('\n').split('\t', 2)
+    if kind != 'ok':
+        continue
+    with open(os.path.join(fx, f), 'rb') as fh:
+        out = subprocess.run([helper, '--apk-verify'], stdin=fh, capture_output=True).stdout.decode()
+    try:
+        r = bl.vparse(out)
+        check(f + ' read', r['package'] == 'org.example.verified')
+        n += 1
+    except bl.Drop as x:
+        check('%s read: %s' % (f, x), False)
+check('every accepted fixture read', n >= 13)
+for bad in ('P\torg.a.b\t1\t%s\t21\t\nA\t\n' % A, 'P\torg.a.b\t1\t%s\t21\t%s\nA\t\nE\tverified\t2\t0103\n' % (A, B)):
+    try:
+        bl.vparse(bad)
+        check('bad output refused', False)
+    except bl.Drop:
+        pass
+
+src = json.load(open(os.path.join(HERE, 'sources.json')))['entries']
+for e in src:
+    try:
+        bl.check_static(e)
+    except bl.Drop as x:
+        check('%s static: %s' % (e['id'], x), False)
+e = json.loads(json.dumps(src[0]))
+e['summary'].pop('fil')
+try:
+    bl.check_static(e)
+    check('a missing language refused', False)
+except bl.Drop:
+    pass
+e = json.loads(json.dumps(src[0]))
+e['name'] = 'Sig‮nal'
+try:
+    bl.check_static(e)
+    check('a bidi control refused', False)
+except bl.Drop:
+    pass
+print('commercial selftest: %d failed' % fails)
+sys.exit(1 if fails else 0)
