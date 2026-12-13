@@ -200,6 +200,7 @@ class Flatten(unittest.TestCase):
             z.writestr("SYSTEM/system_ext/apex/com.v.apex", "manifest v")
             z.writestr("VENDOR/apex/com.h.apex", "manifest h")
             z.writestr(symlink_info("SYSTEM/bin/sh"), "toybox")
+            z.writestr("IMAGES/system.img", "unflattened image")
 
     def tearDown(self):
         shutil.rmtree(self.d)
@@ -233,6 +234,8 @@ class Flatten(unittest.TestCase):
         c = self.check(flat)
         self.assertEqual(c.returncode, 0, c.stderr)
         self.assertIn("3 APEXes flattened", c.stdout)
+        with zipfile.ZipFile(flat) as z:
+            self.assertNotIn("IMAGES/system.img", z.namelist())    # rebuilt from the flattened tree
         with zipfile.ZipFile(flat) as z:
             self.assertEqual(z.read("SYSTEM/apex/com.a/lordos-apex-file"), b"com.a.apex\n")
             self.assertEqual(z.read("SYSTEM/system_ext/apex/com.v/apex_manifest.pb"), b"manifest v")

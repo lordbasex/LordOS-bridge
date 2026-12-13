@@ -5,7 +5,7 @@
     check_flattened.py tree <extracted image dir>
 
 zip: flattened.zip (from flatten_target_files.py, which ran in a no-key sandbox) must hold every entry of the
-     verified signed zip with the same bytes and type. The only additions allowed are:
+     verified signed zip with the same bytes and type, IMAGES/ excepted (dropped, built again from it). The only additions allowed are:
      - payload trees <PART>/.../apex/<name>/ next to an .apex or .capex whose lordos-apex-file names it;
      - fs_config lines appended to the META/*filesystem_config.txt files for exactly those paths, owned by
        root, group root or shell, with no capabilities.
@@ -64,7 +64,8 @@ def check_zip(signed, flat):
         added_fsc = {}
         for n, i in si.items():
             if n not in fi:
-                bad.append(f"missing: {n}")
+                if not n.startswith("IMAGES/"):    # images of the unflattened tree: rebuilt from this zip
+                    bad.append(f"missing: {n}")
                 continue
             if kind(i) != kind(fi[n]):
                 bad.append(f"type changed: {n}")

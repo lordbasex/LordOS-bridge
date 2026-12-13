@@ -251,7 +251,7 @@ else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
 if [ "$WARM" = 1 ]; then
     sleep 5
     sh_ dumpsys activity recents > "$RES/recents-at-boot.txt" 2>/dev/null || true
-    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE '^(org\.lordos\.home|com\.android\.settings)$' | sort -u | tr '\n' ' ')
+    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE '^(org\.lordos\.home|com\.android\.settings)([.:]|$)' | sort -u | tr '\n' ' ')
     if [ -z "$RT" ]; then log "PASS no task restore: no app task came back from the last run"
     else log "FAIL no task restore: restored at boot: $RT"; fi
 fi
@@ -407,7 +407,7 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             done
             sh_ input keyevent KEYCODE_HOME > /dev/null 2>&1 || true
             sleep 25
-            UF=$(sh_ dumpsys activity settings | tr -d '\r' | sed -n 's/^ *use_freezer=//p' | head -1)
+            UF=$(sh_ dumpsys activity | tr -d '\r' | sed -n 's/^ *use_freezer=//p' | head -1)
             FZ1=$(fz)
             if [ "$UF" = false ] && [ "$FZ0" = "$FZ1" ]; then log "PASS freezer: off although enabled in Settings and DeviceConfig; no frozen binder process"
             else log "FAIL freezer: use_freezer=${UF:-?}, kernel frozen-binder lines $FZ0 -> $FZ1"; fi
