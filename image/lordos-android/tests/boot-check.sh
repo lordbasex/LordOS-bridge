@@ -10,6 +10,9 @@
 #     --route-fixup  start without --native-route (the supervisor adds its route), to tell a routing failure
 #             apart from the rest of the checks
 #     --microg  start with --microg (the person's microG choice on: ro.lordos.microg=1; docs/proto/microg-eval.md)
+#     --microg-push  with --microg: turn microG's check-in and push on (its own settings provider, as its Self-Check would)
+#             and look for its Google check-in and the push connection to mtalk.google.com (no FCM sender here: delivery
+#             of one message is not tested)
 #     --microg-check yes|no  the M1 checks (microg_check below): ro.lordos.microg as started, that no app can set it,
 #             and, with microG's APKs and sigprobe.dex next to the images, whether PackageManager reports microG's
 #             two packages with Google's certificate (yes: spoofing expected; no: refused) and never GsfProxy
@@ -19,10 +22,11 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK=
+KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
 while [ $# -gt 0 ]; do
     case $1 in
         --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
+        --microg-push) MGPUSH=1 ;;
         --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
         *) echo "unknown $1" >&2; exit 2 ;;
     esac
@@ -385,7 +389,29 @@ microg_check() {
         sh_ rm -f /data/local/tmp/oc.apk
     fi
 }
+# microG's push path, as far as it goes without an FCM sender: check-in with Google, then the MCS connection
+microg_push() {
+    sh_ content update --uri content://com.google.android.gms.microg.settings/check-in --bind checkin_enable_service:b:true > /dev/null 2>&1 || true
+    sh_ content update --uri content://com.google.android.gms.microg.settings/gcm --bind gcm_enable_mcs_service:b:true > /dev/null 2>&1 || true
+    sh_ am broadcast -a android.server.checkin.CHECKIN -n com.google.android.gms/org.microg.gms.checkin.TriggerReceiver > /dev/null 2>&1 || true
+    local i=0 got=""
+    while [ $i -lt 90 ]; do
+        got=$(sh_ logcat -d -s GmsCheckinSvc:D | grep -o 'Checked in as [0-9a-f]*' | tail -1)
+        [ -n "$got" ] && break
+        sleep 2; i=$((i + 2))
+    done
+    if [ -n "$got" ]; then log "PASS microG push: Google check-in done (an Android ID was given)"; else log "FAIL microG push: no check-in in 90 s"; fi
+    i=0; got=""
+    while [ $i -lt 90 ]; do
+        got=$(sh_ logcat -d -s GmsGcmMcsSvc:D | grep -iE 'connected|login|heartbeat' | tail -1)
+        [ -n "$got" ] && break
+        sleep 2; i=$((i + 2))
+    done
+    sh_ logcat -d -s GmsGcmMcsSvc:D GmsCheckinSvc:D GmsCheckinClient:D | tail -40 > "$RES/microg-push.txt" 2>&1 || true
+    if [ -n "$got" ]; then log "PASS microG push: the MCS connection to Google's push servers is up ($got)"; else log "FAIL microG push: no MCS connection in 90 s"; fi
+}
 if [ -n "$MICROG$MGCHECK" ]; then microg_check; fi
+if [ -n "$MGPUSH" ] && [ -n "$MICROG" ]; then microg_push; fi
 
 # RAM idle: container cgroup after 60 s of quiet
 sleep 60
