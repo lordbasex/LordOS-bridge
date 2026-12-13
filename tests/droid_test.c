@@ -115,6 +115,16 @@ int main(void) {
     CHECK(droid_ready_next(1, 1, 0, 0) == 1);
     CHECK(droid_ready_next(1, 0, 0, 0) == 0);
     CHECK(droid_ready_next(1, 0, 4242, 0) == 0);
+    /* start --locale writes system_locales only when Android has no list yet */
+    CHECK(droid_locales_unset("null\n", 5) == 1);
+    CHECK(droid_locales_unset(" null \r\n", 9) == 1);
+    CHECK(droid_locales_unset("", 0) == 1);
+    CHECK(droid_locales_unset("\n", 1) == 1);
+    CHECK(droid_locales_unset("es-AR\n", 6) == 0);
+    CHECK(droid_locales_unset("es-AR,en-US\n", 12) == 0);
+    CHECK(droid_locales_unset("nullx\n", 6) == 0);
+    CHECK(droid_locales_unset("Null\n", 5) == 0);
+    CHECK(droid_locales_unset("nul", 3) == 0);
     CHECK(droid_ready_next(0, 1, 4242, 0) == 1);
     CHECK(droid_ready_next(0, 1, 4242, 4242) == 0);       /* the old launcher, still dying */
     CHECK(droid_ready_next(0, 1, 4343, 4242) == 1);

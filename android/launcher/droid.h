@@ -246,6 +246,11 @@ int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
  * restarts surfaceflinger, zygote and system_server (ws237), and nothing can be opened until they are back. The
  * launcher alone dying (Android's low-memory killer, home not shown) is not a drop: Android is still fine. */
 int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
+/* `settings get system system_locales` output (n bytes, need not end in NUL): 1 when Android has no locale list yet
+ * (empty or "null", surrounding whitespace ignored), 0 when it has one (never overwritten: the person may have set
+ * several). lord-droid start --locale writes it then: Android takes persist.sys.locale as its configuration, but
+ * writes system_locales only on a user switch or a locale change by the person (QA 2026-12-13: null on 16 and 17). */
+int droid_locales_unset(const char *out, size_t n);
 /* Which process is Android's, beyond its name (cmdline is writable by the process itself: a native process in the
  * container's pid namespace could name itself system_server or org.lordos.home). status: /proc/<pid>/status text
  * as the host sees it (n bytes, need not end in NUL); its Uid: line (real, effective, saved, fs) must be four equal
@@ -293,7 +298,11 @@ int droid_ctl_listen(const DroidCfg *c);
 int droid_ctl_accept(const DroidCfg *c, int lfd, int *workers);
 
 /* container.c */
-int droid_run(DroidCfg *c);         /* the supervisor: builds the container, waits, cleans up */
+int droid_run(DroidCfg *c);
+/* main.c: the person's language into the running Android (pid: the container's host pid; tag: ctl_locale_ok).
+ * seed 0 (ctl's locale=): persist.sys.locale and system_locales. seed 1 (start --locale, once Android is ready):
+ * system_locales only, and only when droid_locales_unset. 0 done or nothing to do, 1 failed. */
+int droid_locale_apply(pid_t pid, const char *tag, int seed);         /* the supervisor: builds the container, waits, cleans up */
 /* Host mounts left under the person's Android data or run directory (none once Android has stopped: the nsfs binds
  * for pasta are removed by then). Each one is logged when report is set. Returns the count, or -1. */
 int droid_leftover_mounts(const DroidCfg *c, int report);
