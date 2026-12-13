@@ -47,6 +47,10 @@ int droid_app_num(const char *s, unsigned long long max, unsigned long long *v) 
 int droid_app_removable(const char *pkg) {
     static const char *const fixed[] = { "com.android.", "org.lineageos.", "org.lordos.", NULL };
     if (!droid_app_pkg_ok(pkg)) return 0;
+    /* microG Companion installs under Play's name (docs/proto/microg-eval.md; the maintainer allowed its removal on
+     * 2026-12-08, only this package and only when its signer is microG's): LordOS's admin helper checks the installed
+     * APK's signer before it asks, and `list packages -s` below still refuses a copy that is part of the image */
+    if (!strcmp(pkg, "com.android.vending")) return 1;
     for (int i = 0; fixed[i]; i++) if (!strncmp(pkg, fixed[i], strlen(fixed[i]))) return 0;
     /* "android" itself fails the two-segment grammar already; kept explicit. androidx.* and android.* apps are not
      * the framework and stay removable unless Android lists them as system packages. */

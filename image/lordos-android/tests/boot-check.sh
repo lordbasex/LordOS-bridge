@@ -10,6 +10,9 @@
 #     --route-fixup  start without --native-route (the supervisor adds its route), to tell a routing failure
 #             apart from the rest of the checks
 #     --microg  start with --microg (the person's microG choice on: ro.lordos.microg=1; docs/proto/microg-eval.md)
+#     --microg-push  with --microg: turn microG's check-in and push on (its own settings provider, as its Self-Check would)
+#             and look for its Google check-in and the push connection to mtalk.google.com (no FCM sender here: delivery
+#             of one message is not tested)
 #     --microg-check yes|no  the M1 checks (microg_check below): ro.lordos.microg as started, that no app can set it,
 #             and, with microG's APKs and sigprobe.dex next to the images, whether PackageManager reports microG's
 #             two packages with Google's certificate (yes: spoofing expected; no: refused) and never GsfProxy
@@ -19,10 +22,11 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK=
+KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
 while [ $# -gt 0 ]; do
     case $1 in
         --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
+        --microg-push) MGPUSH=1 ;;
         --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
         *) echo "unknown $1" >&2; exit 2 ;;
     esac
@@ -366,8 +370,54 @@ microg_check() {
         "com.google.android.gsf $MG_REAL $MG_REAL") log "PASS microG refused: com.google.android.gsf (microG's key, not on the allowlist) keeps its own certificate" ;;
         *) log "FAIL microG gsf: '$line'" ;;
     esac
+    # the same package name with another certificate (microg/vending-othercert.apk: Companion re-signed with a throwaway
+    # key): never reported as Google's, whatever the gate (framework rule 3: microG's real certificate only)
+    if as_person test -f "$HERE/microg/vending-othercert.apk"; then
+        sh_ pm uninstall com.android.vending > /dev/null 2>&1 || true
+        as_person cat "$HERE/microg/vending-othercert.apk" | "$LD" shell "$U" "cat > /data/local/tmp/oc.apk"
+        sh_ pm install -r /data/local/tmp/oc.apk > "$RES/microg-othercert-install.txt" 2>&1 || true
+        if grep -q Success "$RES/microg-othercert-install.txt"; then
+            "$LD" shell "$U" "for v in \$(tr '\\0' '\\n' < /proc/\$(pidof system_server)/environ); do export \"\$v\"; done; CLASSPATH=/data/local/tmp/sigprobe.dex app_process /system/bin SigProbe com.android.vending" \
+                < /dev/null 2>&1 | tr -d '\r' > "$RES/microg-othercert.txt" || true
+            sed 's/^/  sigprobe (other cert): /' "$RES/microg-othercert.txt" | tee -a "$RES/summary.txt"
+            line=$(grep "^com.android.vending " "$RES/microg-othercert.txt" || true)
+            case "$line" in
+                "com.android.vending $MG_FAKE"*|"com.android.vending $MG_REAL"*|"") log "FAIL microG other cert: '$line'" ;;
+                *) log "PASS microG refused: com.android.vending signed by another key keeps that key" ;;
+            esac
+        else log "FAIL microG other cert: the re-signed APK didn't install ($(head -1 "$RES/microg-othercert-install.txt"))"; fi
+        sh_ rm -f /data/local/tmp/oc.apk
+    fi
+}
+# microG's push path, as far as it goes without an FCM sender: check-in with Google, then the MCS connection
+microg_push() {
+    # `content` is an app_process program: it needs Android's own environment (system_server's), as SigProbe does
+    E="for v in \$(tr '\\0' '\\n' < /proc/\$(pidof system_server)/environ); do export \"\$v\"; done;"
+    { "$LD" shell "$U" "$E content update --uri content://com.google.android.gms.microg.settings/check-in --bind checkin_enable_service:b:true" 2>&1
+      "$LD" shell "$U" "$E content update --uri content://com.google.android.gms.microg.settings/gcm --bind gcm_enable_mcs_service:b:true" 2>&1
+      "$LD" shell "$U" "$E content query --uri content://com.google.android.gms.microg.settings/check-in --projection checkin_enable_service" 2>&1
+      "$LD" shell "$U" "$E content query --uri content://com.google.android.gms.microg.settings/gcm --projection gcm_enable_mcs_service" 2>&1
+      "$LD" shell "$U" "am broadcast -a android.server.checkin.CHECKIN -n com.google.android.gms/org.microg.gms.checkin.TriggerReceiver" 2>&1
+    } < /dev/null > "$RES/microg-push-setup.txt"
+    sed 's/^/  push setup: /' "$RES/microg-push-setup.txt" | tee -a "$RES/summary.txt"
+    local i=0 got=""
+    while [ $i -lt 300 ]; do
+        got=$(sh_ logcat -d -s GmsCheckinSvc:D | grep -o 'Checked in as [0-9a-f]*' | tail -1)
+        [ -n "$got" ] && break
+        sleep 2; i=$((i + 2))
+    done
+    if [ -n "$got" ]; then log "PASS microG push: Google check-in done (an Android ID was given)"; else log "FAIL microG push: no check-in in 300 s"; fi
+    i=0; got=""
+    while [ $i -lt 300 ]; do
+        got=$(sh_ logcat -d -s GmsGcmMcsSvc:D | grep -iE 'Logged in|HeartbeatAck' | tail -1)
+        [ -n "$got" ] && break
+        sleep 2; i=$((i + 2))
+    done
+    sh_ logcat -d -s GmsGcmMcsSvc:D GmsCheckinSvc:D GmsCheckinClient:D | tail -40 > "$RES/microg-push.txt" 2>&1 || true
+    if [ -n "$got" ]; then log "PASS microG push: the MCS connection to Google's push servers is up ($got)"; else log "FAIL microG push: no MCS connection in 300 s"; fi
 }
 if [ -n "$MICROG$MGCHECK" ]; then microg_check; fi
+if [ -n "$MGPUSH" ] && [ -n "$MICROG" ]; then microg_push; fi
 
 # RAM idle: container cgroup after 60 s of quiet
 sleep 60

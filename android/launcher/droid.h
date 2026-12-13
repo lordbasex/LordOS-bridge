@@ -192,7 +192,8 @@ enum {
 int droid_app_pkg_ok(const char *p);
 /* decimal, no sign, no leading zero, 1..max → 0 with *v, or -1 */
 int droid_app_num(const char *s, unsigned long long max, unsigned long long *v);
-/* 0 for the image's own namespaces (com.android.*, org.lineageos.*, org.lordos.*) and the framework ("android") */
+/* 0 for the image's own namespaces (com.android.*, org.lineageos.*, org.lordos.*) and the framework ("android"); one
+ * exception, com.android.vending (microG Companion; a system copy is still refused by `list packages -s`) */
 int droid_app_removable(const char *pkg);
 /* pm's answer to install / uninstall: 0 a "Success" line, 1 a "Failure [...]" (or "Error:") line, -1 neither */
 int droid_pm_status(const char *out);

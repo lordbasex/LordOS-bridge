@@ -525,6 +525,8 @@ int main(void) {
         CHECK(droid_app_removable("org.example.hello"));
         CHECK(droid_app_removable("androidx.example"));
         CHECK(!droid_app_removable("com.android.settings"));
+        CHECK(droid_app_removable("com.android.vending"));          /* microG Companion: the one exception */
+        CHECK(!droid_app_removable("com.android.vendingx") && !droid_app_removable("com.android.vending.x"));
         CHECK(!droid_app_removable("org.lineageos.jelly"));
         CHECK(!droid_app_removable("org.lordos.home"));
         CHECK(!droid_app_removable("android"));
