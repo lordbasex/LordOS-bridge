@@ -8,6 +8,8 @@ recovery_api_version            INT
 fstab_version                   INT
 blocksize                       INT
 boot_size                       INT
+# before [a-z_]+_size (the first rule that matches decides)
+use_dynamic_partition_size      BOOL
 [a-z_]+_size                    INT
 [a-z_]+_reserved_size           INT
 [a-z_]+_fs_type                 FS
@@ -34,7 +36,6 @@ board_uses_vendorimage          BOOL
 no_recovery                     BOOL
 no_boot                         BOOL
 use_dynamic_partitions          BOOL
-use_dynamic_partition_size      BOOL
 dynamic_partition_list          LIST
 super_[a-z_]+                   LIST
 userdata_img_with_data          BOOL
@@ -47,3 +48,17 @@ avb_[a-z_]+_add_hashtree_footer_args  ARGS
 avb_[a-z_]+_add_hash_footer_args      ARGS
 mkbootimg_args                  ARGS
 mkbootimg_version_args          ARGS
+# Seen in the first real 23.2 target-files (2026-12-13), each pure data for the steps sign.sh runs:
+ab_update                       BOOL
+blockimgdiff_versions           CSV
+build_non_sparse_super_partition BOOL
+extra_recovery_keys             PATH
+fs_type                         FS
+full_recovery_image             BOOL
+multistage_support              INT
+recovery_mount_options          MOUNTOPTS
+mkbootimg_init_args             ARGS
+recovery_mkbootimg_args         ARGS
+vintf_enforce                   BOOL
+vintf_include_empty_vendor_sku  BOOL
+virtual_ab_cow_version          INT

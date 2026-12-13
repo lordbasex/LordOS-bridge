@@ -125,12 +125,16 @@ def check_zip(signed, flat):
             want = {prefix + n[len(part) + 1:].rstrip("/") for n in fi
                     if n not in si and n.startswith(part + "/")}
             got = set()
+            orig = {l.split(" ", 1)[0].rstrip("/") for l in zs.read(si[meta]).decode().splitlines() if l.strip()}
             for l in lines:
                 m = FSC_LINE.match(l)
                 if not m:
                     bad.append(f"{meta}: line not allowed: {l!r}")
                     continue
-                got.add(m.group(1).rstrip("/"))
+                path = m.group(1).rstrip("/")
+                if path in got or path in orig:
+                    bad.append(f"{meta}: a second line for {path}")
+                got.add(path)
             if got != want:
                 bad.append(f"{meta}: fs_config lines do not match the added paths "
                            f"({len(got - want)} extra, {len(want - got)} missing)")

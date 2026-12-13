@@ -144,7 +144,8 @@ class Sanitize(unittest.TestCase):
 class SanitizePayloadTrees(Sanitize):
     def test_build_side_payload_trees_and_their_fs_config_lines_dropped(self):
         fsc = ("system/apex/com.x.apex 0 0 644 capabilities=0x0\n"
-               "system/apex/com.x/ 0 0 755 capabilities=0x0\n"
+               "system/apex/com.x 0 0 755 capabilities=0x0\n"
+               "system/apex/com.y.capex 0 0 644 capabilities=0x0\n"
                "system/apex/com.x/bin/t 0 2000 755 capabilities=0x0\n"
                "system/build.prop 0 0 644 capabilities=0x0\n")
         p, dst = self.run_sanitize(self.base() + [
@@ -156,7 +157,9 @@ class SanitizePayloadTrees(Sanitize):
             self.assertIn("SYSTEM/apex/com.x.apex", names)
             self.assertFalse([n for n in names if n.startswith(("SYSTEM/apex/com.x/", "SYSTEM/system_ext/apex/com.v/"))])
             out = z.read("META/filesystem_config.txt").decode()
-        self.assertEqual(out, "system/apex/com.x.apex 0 0 644 capabilities=0x0\nsystem/build.prop 0 0 644 capabilities=0x0\n")
+        self.assertEqual(out, "system/apex/com.x.apex 0 0 644 capabilities=0x0\n"
+                              "system/apex/com.y.capex 0 0 644 capabilities=0x0\n"
+                              "system/build.prop 0 0 644 capabilities=0x0\n")
 
 
 FAKE_DEAPEXER = """#!/bin/sh
@@ -276,6 +279,16 @@ class Flatten(unittest.TestCase):
             bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), change={"META/filesystem_config.txt": evil})
             c = self.check(bad)
             self.assertNotEqual(c.returncode, 0, evil)
+
+    def test_second_fs_config_line_for_a_path_detected(self):
+        _, flat = self.flatten()
+        with zipfile.ZipFile(flat) as z:
+            fsc = z.read("META/filesystem_config.txt").decode()
+        bad = self.rewrite(flat, os.path.join(self.d, "bad.zip"), change={
+            "META/filesystem_config.txt": fsc + "system/apex/com.a/bin/tool 0 0 644 capabilities=0x0\n"})
+        c = self.check(bad)
+        self.assertNotEqual(c.returncode, 0)
+        self.assertIn("a second line for system/apex/com.a/bin/tool", c.stderr)
 
     def test_original_fs_config_line_changed_detected(self):
         _, flat = self.flatten()
@@ -495,7 +508,7 @@ class CompareImageZip(CompareImage):
 class ImageMeta(unittest.TestCase):
     """check_image_meta.py on a real ext4 image whose owners, modes and capabilities debugfs sets."""
 
-    FSC = ("system/ 0 0 755 capabilities=0x0\n"
+    FSC = (" 0 0 755 capabilities=0x0\n"
            "system/bin/ 0 2000 755 capabilities=0x0\n"
            "system/bin/t 0 2000 755 capabilities=0x1000\n"
            "system/bin/l 0 0 644 capabilities=0x0\n"
@@ -604,7 +617,7 @@ class ImageMetaParser(unittest.TestCase):
     """check_image_meta.py on hand-made debugfs output: nothing in it is trusted as free-form text."""
 
     CMDS = "ls -p /\nls -p /system\nea_get -x /system/t security.capability\n"
-    FSC = "system/ 0 0 755 capabilities=0x0\nsystem/t 0 0 755 capabilities=0x1000\n"
+    FSC = " 0 0 755 capabilities=0x0\nsystem/t 0 0 755 capabilities=0x1000\n"
     ROOT = "/2/040755/0/0/.//\n/2/040755/0/0/..//\n/12/040755/0/0/system//\n"
     SYS = "/12/040755/0/0/.//\n/2/040755/0/0/..//\n/13/100755/0/0/t/1/\n"
     CAP = "security.capability (20) = 01 00 00 02 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "

@@ -39,11 +39,11 @@ FS_CONFIG = {
     "SYSTEM_EXT": ("META/system_ext_filesystem_config.txt", "system_ext/"),
     "ODM": ("META/odm_filesystem_config.txt", "odm/"),
 }
-SAFE = re.compile(r"^[A-Za-z0-9_.@+,:=%~#-]+$")
+SAFE = re.compile(r"^[A-Za-z0-9_.@+,:=%~#\[-]+$")   # "[" is toybox's test link in /system/bin
 CMD = re.compile(r"^debugfs: (ls -p|ea_get -x) (\S+)(?: security\.capability)?$")
 LS = re.compile(r"^/(\d+)/([0-7]+)/(\d+)/(\d+)/([^/]+)/(\d*)/$")
 CAP = re.compile(r"^security\.capability \((\d+)\) = ((?:[0-9a-f]{2} ?)+)$")
-FSC = re.compile(r"^(\S+) (\d+) (\d+) ([0-7]+) capabilities=0x([0-9a-fA-F]+)$")
+FSC = re.compile(r"^(\S*) (\d+) (\d+) ([0-7]+) capabilities=0x([0-9a-fA-F]+)$")   # "" is the partition's root
 EA_NOT_FOUND = "ea_get: Extended attribute key not found while getting extended attribute"
 
 
@@ -169,7 +169,10 @@ def check(cmdfile, stdout, stderr, zpath, part):
             if not m:
                 bad.append(f"{name}: unparsable line {line!r}")
                 continue
-            table[m.group(1).rstrip("/")] = (int(m.group(2)), int(m.group(3)), int(m.group(4), 8),
+            k = m.group(1).rstrip("/")
+            if k in table:
+                bad.append(f"{name}: a second line for {k!r}")
+            table[k] = (int(m.group(2)), int(m.group(3)), int(m.group(4), 8),
                                              int(m.group(5), 16))
         return table
 
@@ -187,7 +190,7 @@ def check(cmdfile, stdout, stderr, zpath, part):
             continue
         table = fsc
         if sar:
-            key = path
+            key = "" if path == "system" else path    # the system tree's own root is "" in its fs_config
             if path != "system" and not path.startswith("system/"):
                 table = rootfsc               # a root entry beside system/
         else:

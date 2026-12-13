@@ -91,7 +91,9 @@ def main():
         sys.exit(__doc__)
     # system-as-root: the tree may correspond to the image's system/ subtree.
     bad = []
-    sar = not set(tree) & set(img) and any(k.startswith("system/") for k in img)
+    # (decided by which way more of the tree's paths are found: the root of a system-as-root image shares names
+    # such as etc, bin and lib with the system tree, so "no name in common" is not a test)
+    sar = sum(("system/" + k) in img for k in tree) > sum(k in img for k in tree)
     if sar and root is not None:
         # The whole image: ROOT/ at the root, the partition tree under system/.
         clash = [k for k in root if k.startswith("system/")]
