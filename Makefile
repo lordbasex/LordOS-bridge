@@ -41,6 +41,7 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
 	./build/detect-test
 	./build/droid-test
 	sh tests/droid_app_cli_test.sh
+	sh tests/droid_caps_test.sh
 	./build/ctl-test
 	./build/share-test
 	./build/droidhal-test

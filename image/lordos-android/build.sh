@@ -227,7 +227,11 @@ build() {
     out=$DIST/$BASE-$(date +%Y%m%d)
     mkdir -p "$out"
     cp "$(ls -t "$OUT"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip | head -1)" "$out/unsigned-target_files.zip"
-    cp "$OUT/otatools.zip" "$out/otatools.zip" || die "no otatools.zip in \$OUT"
+    # Android 16 builds otatools-package with Soong; older trees left otatools.zip in $OUT
+    local ota="$OUT/otatools.zip"
+    [ -f "$ota" ] || ota=$(ls -t out/soong/.intermediates/build/make/tools/otatools_package/otatools-package/*/gen/otatools.zip 2>/dev/null | head -1)
+    [ -n "$ota" ] && [ -f "$ota" ] || die "no otatools.zip (neither \$OUT nor Soong's otatools-package)"
+    cp "$ota" "$out/otatools.zip"
     cp "$PINNED" "$out/manifest.xml"
     (cd "$out" && sha256sum unsigned-target_files.zip otatools.zip > unsigned.sha256)
     echo "unsigned target-files in $out; the signing user runs: sign.sh $out $BASE"

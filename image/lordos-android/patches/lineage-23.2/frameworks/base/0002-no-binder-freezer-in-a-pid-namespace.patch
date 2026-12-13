@@ -1,0 +1,47 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] am: no binder freezer (BINDER_FREEZE pids are host pids in a pid namespace)
+
+The kernel binder driver keeps binder_proc->pid = current->group_leader->pid (initial pid namespace) and
+BINDER_FREEZE / BINDER_GET_FROZEN_INFO compare the caller's pid with it (drivers/android/binder.c, 6.12). In
+lord-droid's pid namespace Android's pids are not host pids, so the cached-apps freezer froze whichever host
+process had the same number and an open binder (surfaceflinger in QA run 1: every launch failed). Freezer never
+issues the ioctls and reports the freezer unsupported, so DeviceConfig, Settings and developer options cannot
+turn it on. LordOS freezes the container as a whole.
+---
+--- a/services/core/java/com/android/server/am/Freezer.java
++++ b/services/core/java/com/android/server/am/Freezer.java
+@@ -57,7 +57,12 @@
+      * @return 0 if success, or -EAGAIN indicating there's pending transaction.
+      */
+     public int freezeBinder(int pid, boolean freeze, int timeoutMs) {
+-        return nativeFreezeBinder(pid, freeze, timeoutMs);
++        // lordos-android: never. Android runs in lord-droid's pid namespace, and the kernel's binder driver
++        // matches BINDER_FREEZE's pid against binder_proc->pid, which is current->group_leader->pid in the
++        // initial pid namespace (drivers/android/binder.c, 6.12). A pid from Android's namespace therefore
++        // named whichever host process had that number and an open binder: surfaceflinger was frozen 6 s after
++        // boot and every launch failed (LordOS QA, 2026-12-13). LordOS freezes the whole container itself.
++        return 0;
+     }
+ 
+     /**
+@@ -68,7 +73,8 @@
+      * @return a bit field reporting the binder freeze info for the process.
+      */
+     public int getBinderFreezeInfo(int pid) {
+-        return nativeGetBinderFreezeInfo(pid);
++        // lordos-android: never asked, for the same reason as freezeBinder (the pid would be a host pid)
++        return 0;
+     }
+ 
+     /**
+@@ -76,7 +82,9 @@
+      * @return true if the freezer is supported.
+      */
+     public boolean isFreezerSupported() {
+-        return nativeIsFreezerSupported();
++        // lordos-android: the cached-apps freezer is off for good, whatever DeviceConfig, Settings or the
++        // developer options say: it needs BINDER_FREEZE, which cannot name Android's own pids (freezeBinder).
++        return false;
+     }
+ 
+     // Native methods

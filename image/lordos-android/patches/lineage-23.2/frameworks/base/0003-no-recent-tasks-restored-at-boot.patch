@@ -1,0 +1,23 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] wm: no recent tasks restored at boot
+
+In lordos-android every task is a LordOS window: restored recent tasks came back as windows at every start
+(5-6 apps at once on a 4 GB machine). Their ids stay reserved; the tasks themselves are not restored.
+---
+--- a/services/core/java/com/android/server/wm/RecentTasks.java
++++ b/services/core/java/com/android/server/wm/RecentTasks.java
+@@ -550,9 +550,11 @@
+                 existedTaskIds.add(task.mTaskId);
+             }
+         }
+-        Slog.i(TAG, "Restoring recents for user " + userId);
+-        final ArrayList<Task> tasks = mTaskPersister.restoreTasksForUserLocked(userId, taskFiles,
+-                existedTaskIds);
++        // lordos-android: no tasks come back from the last run. Each task is a LordOS window, and restored
++        // tasks reopened as windows at every start (5-6 at once, LordOS QA 2026-12-13); LordOS reopens what the
++        // person opens. The task ids stay known (mPersistedTaskIds above) so new tasks never reuse them.
++        Slog.i(TAG, "Not restoring recents for user " + userId + " (lordos-android)");
++        final ArrayList<Task> tasks = new ArrayList<>();
+ 
+         // Tasks are ordered from most recent to least recent. Update the last active time to be
+         // in sync with task recency when device reboots, so the most recent task has the

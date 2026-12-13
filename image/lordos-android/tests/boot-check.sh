@@ -223,16 +223,42 @@ if [ -z "$BOOT" ]; then
     exit 1
 fi
 log "PASS boot: sys.boot_completed after ${BOOT} s"
+# lord-droid's cgroups: the memory and pids controllers on (they failed with EBUSY while the sound proxy still sat in
+# the service's own cgroup, and the container's memory read 0 MiB; LordOS QA B7)
+if journalctl -q -u "lordos-android-$U.service" --since "@${T0%.*}" 2>/dev/null | grep -q 'could not enable memory/pids'; then
+    log "FAIL cgroups: lord-droid could not enable the memory/pids controllers"
+else
+    MEM=$("$LD" status "$U" 2>/dev/null | sed -n 's/^memory_current_mib=//p')
+    if [ "${MEM:-0}" -gt 0 ] 2>/dev/null; then log "PASS cgroups: memory/pids controllers on (container memory ${MEM} MiB)"
+    else log "FAIL cgroups: container memory reads ${MEM:-?} MiB"; fi
+fi
 sh_ getprop ro.build.fingerprint | sed 's/^/  fingerprint: /' | tee -a "$RES/summary.txt"
 sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | tee -a "$RES/summary.txt"
 
-# HOME: our empty LordOSHome activity resumed
-sleep 5
-if sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; then
+# HOME: our empty LordOSHome activity resumed (polled for 20 s: a warm boot can reach boot_completed before
+# HOME's process is started)
+home_up() { sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; }
+n=0; until home_up || [ $n -ge 10 ]; do n=$((n + 1)); sleep 2; done
+if ! home_up; then
+    # an asleep Android pauses every activity, HOME included (lord-droid wakes it before each launch)
+    sh_ dumpsys power | grep -m1 mWakefulness= | sed 's/^ */  HOME not resumed; /' | tee -a "$RES/summary.txt" || true
+    sh_ cmd power wakeup > /dev/null 2>&1 || true
+    n=0; until home_up || [ $n -ge 5 ]; do n=$((n + 1)); sleep 2; done
+fi
+if home_up; then
     log "PASS home: org.lordos.home resumed"
     shot home
     lshot home
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+# A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
+# restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10)
+if [ "$WARM" = 1 ]; then
+    sleep 5
+    sh_ dumpsys activity recents > "$RES/recents-at-boot.txt" 2>/dev/null || true
+    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE '^(org\.lordos\.home|com\.android\.settings)([.:]|$)' | sort -u | tr '\n' ' ')
+    if [ -z "$RT" ]; then log "PASS no task restore: no app task came back from the last run"
+    else log "FAIL no task restore: restored at boot: $RT"; fi
+fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
 sleep 10
@@ -300,6 +326,129 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                       else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" (host != "" ? "; sized by the LordOS session:" host : "") }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
             sh_ logcat -d | grep -E 'first frame|opened at .* display: asking for|the host asked for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            # closing an app's window must not take the composer down: it crashed in snapshot_inactive_app_window
+            # when the closed task's card had no layers left (hwcomposer 0009), and surfaceflinger, zygote and
+            # system_server restarted with it. Five times: open DocumentsUI, remove its task as closing its window
+            # does, and the composer, surfaceflinger and system_server keep their pids, with no new tombstone.
+            # (the composer HAL found by its binary under /vendor/bin/hw, not by a word in a command line: this
+            # very shell's command line contains it)
+            cpids() { sh_ 'echo sf=$(pidof surfaceflinger) ss=$(pidof system_server); for p in /proc/[0-9]*; do case $(readlink $p/exe 2>/dev/null) in /vendor/bin/hw/*composer*) echo hwc=${p#/proc/};; esac; done' | tr -d '\r' | sort | tr '\n' ' '; }
+            tombs() { sh_ 'ls /data/tombstones 2>/dev/null | grep -c tombstone' | tr -d '\r'; }
+            P0=$(cpids) T0=$(tombs) closed=0
+            for n in 1 2 3 4 5; do
+                "$LD" app "$U" launch com.android.documentsui >> "$RES/close-window.txt" 2>&1 || true
+                sleep 6
+                tid=$(sh_ am stack list | tr -d '\r' | sed -n 's/.*taskId=\([0-9]*\): com\.android\.documentsui.*/\1/p' | head -1)
+                if [ -n "$tid" ] && sh_ am stack remove "$tid" >> "$RES/close-window.txt" 2>&1; then closed=$((closed + 1))
+                else sh_ am force-stop com.android.documentsui >> "$RES/close-window.txt" 2>&1 || true; closed=$((closed + 1)); fi
+                sleep 4
+            done
+            P1=$(cpids) T1=$(tombs)
+            if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then
+                log "PASS close window: $closed app windows closed, composer stayed up ($P1)"
+            else
+                log "FAIL close window: composer or system services restarted (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
+                sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
+            fi
+            # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
+            # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
+            for app in org.woheller69.level:org.woheller69.level-35 org.schabi.newpipe:org.schabi.newpipe-1017; do
+                pkg=${app%%:*} apk=${app#*:}.apk
+                if [ ! -f "$HERE/$apk" ]; then log "SKIP $pkg: $apk not given"; continue; fi
+                as_person cat "$HERE/$apk" | "$LD" shell "$U" 'cat > /data/local/tmp/t.apk'
+                sh_ pm install -r /data/local/tmp/t.apk > "$RES/install-$pkg.txt" 2>&1 || true
+                P0=$(cpids) T0=$(tombs)
+                "$LD" app "$U" launch "$pkg" > "$RES/start-$pkg.txt" 2>&1 || true
+                sleep 12
+                lshot "$pkg"
+                P1=$(cpids) T1=$(tombs)
+                if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ -n "$(sh_ pidof "$pkg")" ]; then
+                    log "PASS $pkg: opened, composer stayed up ($P1)"
+                else
+                    log "FAIL $pkg: composer restarted or the app is not running (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
+                    sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
+                fi
+                sh_ am force-stop "$pkg" > /dev/null 2>&1 || true
+            done
+            # A busy compositor must not break Android's windows: with 6-7 windows on a GPU-less VM lord-server paints
+            # 300-400 ms per frame without reading, the hwcomposer's socket filled, and the EAGAIN was fatal: every
+            # window recreated with a new id, or none served any more (LordOS QA B9; external/wayland 0001, hwcomposer
+            # 0012). Open 7 apps while the session's compositor is stopped for 2 s four times; then the hwcomposer must
+            # not have hit a send error or reconnected, and one more app must still get its window.
+            LS=$(pgrep -u "$PERSON" -x lord-server | head -1)
+            if [ -n "$LS" ]; then
+                APPS=$(sh_ cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+                    | tr -d '\r' | sed -n 's|/.*||p' | grep -vE '^(org\.lordos\.|com\.android\.settings$)' | sort -u | head -7)
+                TL0=$(sh_ logcat -d | grep -c 'creating toplevel' || true)
+                ( for n in 1 2 3 4; do kill -STOP "$LS"; sleep 2; kill -CONT "$LS"; sleep 1; done ) &
+                for pkg in $APPS; do "$LD" app "$U" launch "$pkg" >> "$RES/busy.txt" 2>&1 & sleep 1; done
+                wait
+                kill -CONT "$LS" 2>/dev/null || true
+                sleep 8
+                "$LD" app "$U" launch com.android.settings >> "$RES/busy.txt" 2>&1 || true
+                sleep 8
+                sh_ logcat -d > "$RES/logcat-busy.txt" 2>/dev/null || true
+                ERR=$(grep -cE 'Error sending request|Wayland client was disconnected|rebound wayland globals|display in error' "$RES/logcat-busy.txt" || true)
+                TL1=$(grep -c 'creating toplevel' "$RES/logcat-busy.txt" || true)
+                if [ "${ERR:-0}" = 0 ] && [ "${TL1:-0}" -gt "${TL0:-0}" ]; then
+                    log "PASS busy compositor: $(echo $APPS | wc -w) apps opened under a stopped compositor, no send error or reconnect, windows still made ($TL0 -> $TL1 toplevels)"
+                else
+                    log "FAIL busy compositor: $ERR send errors/reconnects, toplevels $TL0 -> $TL1"
+                    grep -E 'Error sending request|disconnected|rebound|display in error' "$RES/logcat-busy.txt" | head -5 | sed 's/^/  wl: /' | tee -a "$RES/summary.txt" || true
+                fi
+                for pkg in $APPS; do sh_ am force-stop "$pkg" > /dev/null 2>&1 || true; done
+            else log "SKIP busy compositor: no lord-server of $PERSON (headless session) on this VM"; fi
+            # The cached-apps freezer must stay off whatever is asked of it: BINDER_FREEZE compares Android's pid with
+            # host pids, and froze the host process of the same number (surfaceflinger in QA run 1; frameworks/base
+            # 0002). Turn it on every way Android offers, put apps in the background past the freezer's debounce,
+            # and nothing may be frozen: use_freezer stays false and the kernel logs no new frozen binder process.
+            fz() { dmesg | grep -c 'frozen process or thread' || true; }
+            FZ0=$(fz)
+            sh_ settings put global cached_apps_freezer enabled > /dev/null 2>&1 || true
+            sh_ device_config put activity_manager_native_boot use_freezer true > /dev/null 2>&1 || true
+            for pkg in com.android.documentsui org.fdroid.fdroid com.android.settings; do
+                "$LD" app "$U" launch "$pkg" >> "$RES/freezer.txt" 2>&1 || true; sleep 4
+            done
+            sh_ input keyevent KEYCODE_HOME > /dev/null 2>&1 || true
+            sleep 25
+            UF=$(sh_ dumpsys activity | tr -d '\r' | sed -n 's/^ *use_freezer=//p' | head -1)
+            FZ1=$(fz)
+            if [ "$UF" = false ] && [ "$FZ0" = "$FZ1" ]; then log "PASS freezer: off although enabled in Settings and DeviceConfig; no frozen binder process"
+            else log "FAIL freezer: use_freezer=${UF:-?}, kernel frozen-binder lines $FZ0 -> $FZ1"; fi
+            sh_ settings delete global cached_apps_freezer > /dev/null 2>&1 || true
+            sh_ device_config delete activity_manager_native_boot use_freezer > /dev/null 2>&1 || true
+            # After a composer crash the next window opened larger than the screen (hwcomposer 0011: the fit waits
+            # for the restarted composer's display size and task HAL). Kill the composer, let Android bring its
+            # display back, open DocumentsUI, and its freeform bounds must stay inside the display and under 90 % of it.
+            HWC=$(cpids | tr ' ' '\n' | sed -n 's/^hwc=//p' | head -1)
+            if [ -n "$HWC" ]; then
+                sh_ kill -SEGV "$HWC" > /dev/null 2>&1 || true
+                n=0; until [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ] && [ -n "$(cpids | grep -o 'hwc=[0-9]*')" ] \
+                    && [ "$(cpids | sed -n 's/.*hwc=\([0-9]*\).*/\1/p')" != "$HWC" ] || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
+                # surfaceflinger restarts with the composer and system_server with it, while sys.boot_completed stays
+                # 1: wait for PackageManager too, and launch again while DocumentsUI has no task yet (a launch during
+                # the restart answers "no launcher activity")
+                n=0; until sh_ service check package | grep -q ': found' || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
+                sleep 15
+                for try in 1 2 3; do
+                    sh_ cmd power wakeup > /dev/null 2>&1 || true
+                    "$LD" app "$U" launch com.android.documentsui >> "$RES/after-crash.txt" 2>&1 || true
+                    sleep 10
+                    sh_ dumpsys activity activities | grep -q 'Task{.*com\.android\.documentsui' && break
+                    echo "after-crash launch $try: no DocumentsUI task yet" >> "$RES/after-crash.txt"
+                done
+                lshot after-crash
+                sh_ dumpsys activity activities > "$RES/activities-after-crash.txt" || true
+                DS=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+                B=$(grep -A3 -E '^ *\* Task\{.*com\.android\.documentsui.*mode=freeform' "$RES/activities-after-crash.txt" | grep -o 'mBounds=Rect([^)]*)' | head -1 \
+                    | sed 's/mBounds=Rect(//; s/)//; s/ - /,/; s/, /,/g')
+                echo "$DS $B" | awk -F'[ ,]' '{ if (NF < 6 || $1 == "") { print "FAIL after composer crash: no DocumentsUI freeform window (" $0 ")"; exit }
+                    w = $5 - $3; h = $6 - $4
+                    if ($3 < 0 || $4 < 0 || $5 > $1 || $6 > $2 || w * 10 > $1 * 9 || h * 10 > $2 * 9)
+                        print "FAIL after composer crash: window " w "x" h " at " $3 "," $4 " on a " $1 "x" $2 " display"
+                    else print "PASS after composer crash: window " w "x" h " inside the " $1 "x" $2 " display" }' | while read -r line; do log "$line"; done
+                sh_ logcat -d | grep -E 'fit waits|asking for|first frame' | tail -4 | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            else log "FAIL after composer crash: no composer pid"; fi
         fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
         grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"

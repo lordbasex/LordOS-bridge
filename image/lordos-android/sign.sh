@@ -35,7 +35,7 @@ KEYS=${KEYS:-$SIGNHOME/keys}
 TRUST=${TRUST:-$SIGNHOME/trusted}
 OTATOOLS=${OTATOOLS:-$SIGNHOME/otatools/$BASE/otatools.zip}
 OUTROOT=${OUTROOT:-$SIGNHOME/out}
-BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth"
+BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth nfc"
 die() { echo "sign.sh: $*" >&2; exit 1; }
 for t in apksigner bwrap debugfs python3; do command -v $t >/dev/null || die "missing $t (Debian: apksigner, bubblewrap, e2fsprogs, python3)"; done
 case $BASE in *[!A-Za-z0-9._-]*) die "bad base name" ;; esac
@@ -61,7 +61,8 @@ SAFE=$(mktemp -d "$SIGNHOME/safe.XXXXXX")
 IMG=$(mktemp -d "$SIGNHOME/img.XXXXXX")
 SCR=$(mktemp -d "$SIGNHOME/scr.XXXXXX")
 PWDIR=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
-trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$SAFE" "$IMG" "$SCR" "$PWDIR"' EXIT
+SK=$(mktemp -d /dev/shm/lordos-keys.XXXXXX)   # the signing step's RAM copy of the keys (signing_sandbox)
+trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$SAFE" "$IMG" "$SCR" "$PWDIR" "$SK"' EXIT
 TOOLS=$TOOLDIR/otatools
 # shellcheck source=signing/sandbox.sh
 . "$HERE/signing/sandbox.sh"
@@ -96,6 +97,18 @@ for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
     for f in "$n.pk8" "$n.x509.pem" "$n.pem"; do [ -f "$KEYS/apex/$f" ] || missing+=("apex/$f"); done
 done
+# Mainline modules' own APKs: every APK whose certificate in META/apkcerts.txt is a module's
+# (packages/modules/..., tests excluded) gets the key named after that certificate (keys/apk/<name>).
+# An installed APK with any other non-base certificate makes sign_target_files_apks fail (fail closed).
+mapfile -t MODAPKS < <(unzip -p "$WORK/clean.zip" META/apkcerts.txt \
+    | sed -n 's/^name="\([^"]*\)" certificate="\(packages\/modules\/[^"]*\)\.x509\.pem".*/\1 \2/p' | grep -v '/tests\?/' || true)
+MODKEYS=()
+for e in "${MODAPKS[@]}"; do
+    a=${e%% *} n=${e##*/}
+    case $a$n in *[!A-Za-z0-9._-]*) die "odd module APK entry: $e" ;; esac
+    for f in "$n.pk8" "$n.x509.pem"; do [ -f "$KEYS/apk/$f" ] || missing+=("apk/$f"); done
+    MODKEYS+=("$n")
+done
 [ ${#missing[@]} -eq 0 ] || die "missing keys (keys/make-keys.sh base|apex): ${missing[*]}"
 
 extract "$TOOLDIR/otatools.zip" "$TOOLS"
@@ -104,22 +117,31 @@ mkdir -p "$WORK/tmp"
 chmod -R u+x "$TOOLS/bin"
 chmod -R a-w "$TOOLS"                 # read-only on disk too, besides the read-only binds
 
-# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools.
+# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools. The signing
+# step works on a RAM copy of the keys (SK, tmpfs): the releasetools chmod the files they zip, the OTA certificate
+# included, which a read-only key dir refuses; the real key dir stays read-only and unmounted in every sandbox.
+cp -a -- "$KEYS/." "$SK/"
 read -rsp "lordos-android key passphrase: " PASS; echo
 {
-    for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/$k"; done
-    for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apex/$n"; done
+    for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$SK/$k"; done
+    for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$SK/apex/$n"; done
+    for n in $(printf '%s\n' "${MODKEYS[@]}" | sort -u); do printf '[[[ %s ]]] %s\n' "$PASS" "$SK/apk/$n"; done
 } > "$PWDIR/pw"
 unset PASS
 
-args=(-o -d "$KEYS")
+args=(-o -d "$SK")
+# -d maps only the fixed AOSP names (testkey/devkey, media, platform, shared, networkstack, sdk_sandbox, bluetooth);
+# the NFC APEX's APK uses the AOSP nfc key, mapped explicitly
+args+=(-k "build/make/target/product/security/nfc=$SK/nfc")
 for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
-    args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
+    args+=(--extra_apks "$a=$SK/apex/$n" --extra_apex_payload_key "$a=$SK/apex/$n.pem")
 done
+for e in "${MODAPKS[@]}"; do args+=(--extra_apks "${e%% *}=$SK/apk/${e##*/}"); done
 # Signing itself needs the keys and the passphrase: sandboxed too, with only those read-only, no network.
-signing_sandbox "$KEYS" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
-rm -f "$PWDIR/pw"
+signing_sandbox "$SK" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
+rm -f "$PWDIR/pw"; rm -rf -- "$SK"
+rm -f "$WORK/clean.zip"                # (disk: each copy of the target-files is about 2 GB)
 # The verified copy: moved out of WORK before any no-key sandbox runs; checked, extracted and finally installed
 # from REF, which those sandboxes see read-only at most.
 take_file "$WORK/signed.zip" || die "no signed target-files"
@@ -129,7 +151,7 @@ SIGNED_SHA=$(sha256sum "$REF/signed.zip" | cut -d' ' -f1)
 
 # 3. Verify the signed copy: every APK/APEX signer and every APEX payload key must be ours (or explicitly allowed).
 ours=$SAFE/ours                       # never bound into a sandbox
-for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem; do
+for c in "$KEYS"/*.x509.pem "$KEYS"/apex/*.x509.pem "$KEYS"/apk/*.x509.pem; do
     openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1
 done > "$ours"
 { grep -v '^#' "$HERE/signing/presigned-allow.txt" || true; } | awk 'NF{print $1}' >> "$ours"   # empty on purpose: grep finds nothing
@@ -159,18 +181,37 @@ done
 grep -qx 'ro.build.tags=release-keys' "$TF/SYSTEM/build.prop" || { echo "ro.build.tags is not release-keys" >&2; bad=1; }
 if grep -qs 'test-keys' "$TF/SYSTEM/build.prop" "$TF/VENDOR/build.prop"; then echo "test-keys in build.prop" >&2; bad=1; fi
 extract "$TF/SYSTEM/etc/security/otacerts.zip" "$SAFE/ota"
-for c in "$SAFE"/ota/*; do
+# (the releasetools store each certificate under its full source path, e.g. dev/shm/lordos-keys.*/releasekey.x509.pem)
+otan=0
+while IFS= read -r -d '' c; do
+    otan=$((otan + 1))
     d=$(openssl x509 -in "$c" -outform DER | sha256sum | cut -d' ' -f1)
-    grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c##*/}" >&2; bad=1; }
-done
+    grep -qx "$d" "$ours" || { echo "OTA cert not ours: ${c#"$SAFE"/ota/}" >&2; bad=1; }
+done < <(find "$SAFE/ota" -type f -print0)
+[ "$otan" -gt 0 ] || { echo "no OTA certificate in otacerts.zip" >&2; bad=1; }
 [ "$bad" -eq 0 ] || die "verification failed; no image written"
+# The extracted tree served the checks above only (the image comparison reads the checked zip); about 6 GB back
+chmod -R u+w "$TF" 2>/dev/null; rm -rf -- "$TF"
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
+
+# 3b. Flattened APEXes (docs/ANDROID-IMAGE.md §3.5, §6). lord-droid cannot loop-mount an APEX payload, so each
+# SIGNED payload is unpacked next to its .apex, as the TEST build does in $OUT (flatten-apex.py). Unpacking
+# parses payload images, so it runs in a no-key sandbox with the trusted otatools (deapexer, fs_config); the
+# shell then checks that its zip is the verified one plus payload trees and their fs_config lines, nothing else.
+s=$(new_scratch)
+put_file "$REF/signed.zip" "$s/signed.zip"
+sandboxed "$s" python3 -I "$HERE/signing/flatten_target_files.py" "$s/signed.zip" "$s/flat.zip" "$TOOLS"
+take_file "$s/flat.zip" || die "no flattened target-files"
+put_file "$s/flat.zip" "$REF/flat.zip"
+python3 -I "$HERE/signing/check_flattened.py" zip "$REF/signed.zip" "$REF/flat.zip" \
+    || die "the flattened target-files is not the verified one plus APEX payload trees"
+FLAT_SHA=$(sha256sum "$REF/flat.zip" | cut -d' ' -f1)
 
 # 4. Images only from the verified copy, rebuilt by the trusted tools in the sandbox (no keys, no passphrase).
 # add_img_to_target_files -a rewrites the zip it is given: it gets a copy in its own scratch dir, never the
 # verified one; img_from_target_files runs in that same dir. Only img.zip is taken from there.
 s=$(new_scratch)
-put_file "$REF/signed.zip" "$s/signed.zip"
+put_file "$REF/flat.zip" "$s/signed.zip"
 sandboxed "$s" add_img_to_target_files -a "$s/signed.zip"
 sandboxed "$s" img_from_target_files "$s/signed.zip" "$s/img.zip"
 take_file "$s/img.zip" || die "no img.zip"
@@ -185,9 +226,28 @@ for i in system vendor; do
     mkdir "$s/check"                  # rdump writes into an existing directory
     sandboxed "$s" --ro "$IMG" debugfs -R "rdump / $s/check" "$IMG/x/$i.img" 2>&1 | grep -v 'changing ownership' || true
     [ -d "$s/check" ] && [ ! -L "$s/check" ] || die "debugfs gave no tree for $i.img"
-    tree=$TF/${i^^}
-    python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" "$tree" || die "$i.img does not match the verified tree"
+    # The image must hold the verified tree plus the checked payload trees, read straight from flat.zip so
+    # symlinks are compared as symlinks.
+    # system.img is system-as-root: its root (ROOT/ in the zip) is compared too (--root).
+    root=(); [ "$i" = system ] && root=(--root)
+    python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" --zip "$REF/flat.zip" "${i^^}" "${root[@]}" \
+        || die "$i.img does not match the verified tree"
+    # Owners, modes and capabilities too (rdump keeps neither owners nor xattrs): debugfs lists every directory
+    # and reads every file's capability in a sandbox; the shell compares that with the checked fs_config.
+    m=$(new_scratch)
+    python3 -I "$HERE/signing/check_image_meta.py" cmds "$s/check" "$m/cmds" >/dev/null
+    sandboxed "$m" --ro "$IMG" debugfs -f "$m/cmds" "$IMG/x/$i.img" > "$m/out" 2> "$m/err" || true
+    take_file "$m/out" && take_file "$m/err" || die "debugfs gave no metadata for $i.img"
+    python3 -I "$HERE/signing/check_image_meta.py" check "$m/cmds" "$m/out" "$m/err" "$REF/flat.zip" "${i^^}" \
+        || die "$i.img: owners, modes or capabilities differ from the checked fs_config"
+    # No APEX may be left unflattened: lord-droid could not activate it and Android would not boot (§3.5).
+    flat=$(python3 -I "$HERE/signing/check_flattened.py" tree "$s/check") || die "$i.img has an unflattened APEX"
+    echo "$i.img: $flat"
+    if [ "$i" = system ]; then
+        case $flat in *" 0 APEXes flattened") die "system.img holds no flattened APEX" ;; esac
+    fi
 done
+[ "$(sha256sum "$REF/flat.zip" | cut -d' ' -f1)" = "$FLAT_SHA" ] || die "the flattened target-files changed"
 OUT=$OUTROOT/$BASE-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 -- "$OUT"            # fails if it exists: never write into something we did not just create
 put_file "$IMG/x/system.img" "$OUT/lordos-android-system.img" 0644

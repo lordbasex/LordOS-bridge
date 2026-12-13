@@ -47,7 +47,11 @@ public class ProbeActivity extends Activity {
         l.addView(status);
         l.addView(share);
         setContentView(l);
-        handle(getIntent());
+        /* b != null: Android recreated this activity (a window-mode or size change relaunches it, and getIntent() is
+         * still the last intent); that intent was handled when it came, and handling it again would count as a
+         * second delivery in the share e2e (and read a shared copy that LordOSShare already removed) */
+        if (b == null) handle(getIntent());
+        else Log.i(TAG, "recreated; the last intent was already handled");
     }
 
     @Override
