@@ -19,3 +19,4 @@
 !/image/lordos-android/keys/make-keys.sh
 /image/lordos-android/bootanimation/out/
 /image/lordos-android/device/lordos/lordos_android_x86_64/overlay/**/default_wallpaper.*
+__pycache__/

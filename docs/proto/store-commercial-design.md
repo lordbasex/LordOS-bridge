@@ -1,6 +1,9 @@
 # The Store's "Comerciales" origin: official vendor APKs (design for review, 2026-12-08)
 
-Status: **design + verified data, nothing built.** Rules and decisions a–f: [commercial-candidates.md](commercial-candidates.md)
+Status: **design approved 2026-12-08 (C1–C8, questions 1–13); bridge side built 2026-12-13:** `--apk-verify` (C7,
+store/fdroid/apk.c, store/README.md) and the list tool `tools/commercial/` (build-list.py, sign.sh); the unsigned
+list is `docs/proto/commercial/commercial-amd64.json` (+ `.report.json`, review data never published). The LordOS
+side (lord-server, lord-fetch, the Store UI) is built separately. Rules and decisions a–f: [commercial-candidates.md](commercial-candidates.md)
 (binding). The install path reused: [store-install-design.md](store-install-design.md), [android-store-contract.md](android-store-contract.md).
 Data: [commercial-list.draft.json](commercial-list.draft.json) (28 entries for amd64, re-verified 2026-12-08),
 evidence per app in `commercial-evidence/` (hops, the bridge's `--apk` line, our parser's full output), tools in
@@ -31,7 +34,7 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 | Field | Rule |
 |---|---|
 | `id` | `[a-z][a-z0-9]{0,23}`, unique |
-| `name`, `vendor`, `trademark_owner` | one line ≤ 80, no control/bidi characters; `trademark_owner` may be null (no trademark line) |
+| `name`, `vendor`, `trademark_owner` | one line ≤ 80, no control, bidi or invisible characters (U+2028/2029, U+200B–200D, U+2060–2064, U+FEFF, U+FFF9–FFFB, tags U+E0000–E007F, U+115F, U+3164; the same in `summary`); `trademark_owner` may be null (no trademark line) |
 | `summary` | `{lang: text}` for every Store language (≤ 160 each); the list tool refuses a missing language (not in the draft yet) |
 | `package` | the package grammar (`droidicon_pkg_ok`), unique |
 | `signer.current` | 1–4 certificate SHA-256s: the certificate Android 16 binds (§4.1). Install is allowed when the APK's SDK-36 signer is one of these |
@@ -44,6 +47,18 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 | `version_code_floor` | the lowest versionCode accepted (today's verified value) |
 | `max_size` | the APK cap for this entry (≤ 2 GiB); the draft uses 2× today's size rounded up to a power of two |
 | `gms`, `gms_reason` | `"none"`, `"push"` (works; notifications need Google services), `"required"` (the task's `needs_gms`, made three-valued); the reason names what the manifest declares and our judgement |
+| `trademark_source` | null when `trademark_owner` is null, else `{url, quote, named}`: the vendor's own legal page, the exact trademark sentence on it, and (null, or) the page's exact sentence naming the party that sentence calls "we" / "the Company" / "Tor"; the owner appears in `quote` or `named` (fetched 2026-12-13, verbatim after tag stripping and whitespace collapsing). Every entry of the 2026-12-13 list names an owner: where a vendor publishes no trademark statement at all, `quote` is the sentence of its own legal, imprint or terms page naming its legal entity, and `named` says, in LordOS's words, that no trademark statement exists and which pages were checked |
+| `icon` | null, or base64 of a PNG decoded from the APK's own launcher icon (resolved through resources.arsc) and re-encoded: 96 × 96, RGBA palette, ≤ 16 KiB (question 9: approved, with the trademark line) |
+
+Key order is fixed (`id`, `name`, `vendor`, `trademark_owner`, `trademark_source`, `summary`, `package`, `signer`,
+`download`, `latest`, `version_code_floor`, `max_size`, `gms`, `gms_reason`, `icon`); the file is UTF-8 JSON, indent 1,
+built by `tools/commercial/build-list.py` (through `run-sandboxed.sh`, §2.2) and checked by its `--check` before
+`tools/commercial/sign.sh` signs it.
+`summary` has exactly the 35 LordOS UI languages (`assets/locales`). Pins (question 7, approved): signers without a
+vendor-published fingerprint were pinned on first use when the list's sources were written (2026-12-08,
+`tools/commercial/sources.json` `signer.basis`); the tool never takes a pin from a download: a different signer is
+accepted only through a proof-of-rotation that extends the pinned lineage from its current certificate (§4.3; then
+added to `current` and `lineage`, the original kept), and the same holds against the previous published list.
 
 ### 2.1 The latest-version rule (decision (e))
 
@@ -62,7 +77,7 @@ A closed rule, data only: 1 or 2 steps; each step is `{host, path, source, regex
   capture group `(…)`; `(?:…)`; `\1`; `^` and `$`. No unescaped `.`, `*`, `+`, `|`, no lookaround, no other escape;
   pattern ≤ 400 bytes; step 2's regex may contain the placeholder `{{1}}` (not a valid repeat, so it can't be confused
   with one), replaced by step 1's capture with every metacharacter escaped. The **first** match wins.
-  `commercial-tools/rulecheck.py` is the reference checker.
+  `tools/commercial/rulecheck.py` is the reference checker.
 - The capture must match `[A-Za-z0-9._()+-]{1,80}`; anything else is "no update information".
 
 Applied **inside lord-fetch** (sandboxed): lord-fetch returns only the capture, never the page. lord-server checks the
@@ -80,6 +95,26 @@ GitHub hop checked by hand): 28/28 answered 200 with the Content-Length of the A
 something the tag doesn't contain (`7.12.4(19338)` → `ProtonMail-7.12.4_19338.apk`, `THUNDERBIRD_26_0` →
 `thunderbird-26.0.apk`, build number, versionCode). Decision (e) said "fixed page + fixed regex"; **the second step is
 an extension to approve** (question 2), otherwise those four leave the list.
+
+### 2.2 Building the list: two sandboxes, then signing apart (security review L6, 2026-12-13)
+
+The list tool decodes the vendors' APKs (zip, `resources.arsc`, PNG/WebP with PIL, vector drawables with
+`rsvg-convert`) on a machine that may hold the release key. So it never runs unsandboxed:
+`tools/commercial/run-sandboxed.sh --out <new dir> [--prev <last list>]` runs `build-list.py` twice in bubblewrap:
+
+1. **fetch** (`--fetch-only`, network): each rule and the APK download into a scratch directory; nothing in an APK is
+   read. It sees `/usr`, the TLS and DNS files of `/etc`, the tool read only and the scratch directory; no `$HOME`.
+2. **decode** (`--decode-only`, `--unshare-net`: loopback only, no user namespace inside): each APK checked against its
+   fetch record (size, SHA-256, the URL the entry builds), `lordos-bridge-fdroid --apk-verify` (itself sandboxed), the
+   pin rule (§4.3), the icon, the list written. It sees `/usr`, `/etc/fonts`, the tool, the sources, the helper and the
+   fetched files read only, and writes only the new output directory; no `$HOME`, so no key. `--decode-only` refuses
+   to run where it sees any network interface but loopback.
+
+`sign.sh` refuses inside either sandbox (their environment marker, PID 1 `bwrap`) and under the build (a parent
+process that is `build-list.py`, `apkicon.py`, `run-sandboxed.sh` or `bwrap`): the release key holder reviews the
+list and its report and signs it afterwards from a shell of their own. `tools/commercial/sandbox-test.sh` checks all
+of this offline on the bridge's synthetic fixtures (the decode sandbox's view, a swapped APK dropped, the unsandboxed
+decode refused, `sign.sh` refused three ways and signing with a throwaway key from a plain shell).
 
 ## 3. Fetching: a new lord-fetch job `FQ_ACOMM`
 
@@ -171,15 +206,24 @@ the verified older lineage certificates; §4.1), which the F-Droid path compares
 4. Manifest (as today: package, versionCode, minSdk) and the native ABIs (`lib/<abi>/*.so` names from the central
    directory).
 
-Output: `P\t<pkg>\t<versionCode>\t<sdk36 signer sha256>\t<minSdk>` then `L\t<i>\t<sha256>\t<0|1 link verified>` per
-lineage node, `A\t<abi,…>` and `E\tverified`. Our Python parser (`commercial-tools/apkinfo.py`, `cryptography`) does all
+Output (as built, 2026-12-13; store/README.md): the unchanged `--apk` P line
+`P\t<pkg>\t<versionCode>\t<sdk36 signer sha256>\t<minSdk or -1>\t<verified lineage,>`, then `L\t<i>\t<sha256>\t<0|1>`
+per certificate older than the signer (oldest first; 1 = every link from it up to the signer verified — the flag-1
+lines are a tail equal to the P line's 6th field), `A\t<abi,…>` (closed list, fixed order, empty for no native code)
+and `E\tverified\t<31|3|2>\t<0103|0104>`. The trusted side reads it with `apk_vparse` (apk.h), never `fdline_parse`
+(whose `A` and `E` are other records). Built beyond the list above: the signature checked is the one Android ranks
+best (an RSA-PSS SHA-512 record beside a PKCS#1 SHA-256 one is refused, not skipped); digest and signature records must
+name the same algorithms in the same order. Our Python parser (`commercial-tools/apkinfo.py`, `cryptography`) does all
 of the above and verified every signature, digest and lineage link of the 36 APKs downloaded today.
 
 ### 4.3 lord-server's decision (decision (a))
 
-Accept only when: package = entry; SDK-36 signer ∈ `signer.current`, **or** (a rotation newer than the list) every link
-of its lineage verified **and** the lineage contains `signer.original` or a `current` certificate; never an unrelated
-certificate. A link whose algorithm lord-fdroid can't verify (WhatsApp's DSA link) counts as unverified, so an unpinned
+Accept only when: package = entry; SDK-36 signer ∈ `signer.current`, **or** (a rotation newer than the list) the APK's
+proof-of-rotation starts with the list's whole `lineage` (compared by identity) **and** every link from that lineage's
+last certificate (a `current` one) up to the signer verified; with `lineage` null (then `original` ∈ `current`), every
+link from a `current` certificate up to the signer verified. A new rotation always extends from a current certificate:
+never a fork from the retired `original` alone (security review M1, 2026-12-13: with `current` [B], `original` A,
+`lineage` [A, B], a key X with a verified link A→X was accepted; now refused), never an unrelated certificate. A link whose algorithm lord-fdroid can't verify (WhatsApp's DSA link) counts as unverified, so an unpinned
 future WhatsApp certificate is refused until the list adds it (fail closed; no DSA code needed now). Also: versionCode ≥
 `version_code_floor` and ≥ the installed one (no downgrade), minSdk ≤ 36, `x86_64` in the ABIs or none, size ≤
 `max_size`, not in `revoked`.
@@ -238,7 +282,8 @@ verifies the signature, refuses another signer over an installed app, refuses a 
 >   downloads of the entry's pinned repo to `release-assets.githubusercontent.com` / `objects.githubusercontent.com`;
 >   APK ≤ the entry's `max_size` ≤ 2 GiB, pages ≤ 1 MiB. **C7 `lord-fdroid --apk-verify`:** full v2/v3/v3.1
 >   verification (RSA PKCS#1 v1.5 SHA-256/512), the SDK-36 signer, proof-of-rotation links verified, ABIs. lord-server
->   installs only when package, signer (pinned, or a verified lineage from the pinned original), versionCode ≥ floor and
+>   installs only when package, signer (pinned, or a verified rotation that extends the pinned lineage from a current
+>   certificate, never a fork from the retired original), versionCode ≥ floor and
 >   ≥ installed, minSdk and ABI pass; then the unchanged `android-app-install`. **Never:** a mirror (APKMirror, APKPure,
 >   Aptoide, Uptodown, Google Play, Aurora), a URL/host/regex from JS or from a page, LordOS hosting an APK, a tokened
 >   CDN redirect, code in a rule.

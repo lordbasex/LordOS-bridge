@@ -1,7 +1,8 @@
 # LordOS Bridge — make (the lordos-bridge command and the store backend), make test (with AddressSanitizer and UBSan),
 # make fuzz (a mutation driver over the F-Droid reader; fuzz-libfuzzer with clang), make clean.
 # Needs libcurl (Debian: libcurl4-openssl-dev) for the Android image downloads; python3 for the CLI test's fixture
-# server; node for the store model test.
+# server; node for the store model test; python3 with PIL (python3-pil), bwrap (bubblewrap) and openssl for the commercial
+# list tool's tests (each prints "skipped: needs X" when its tool is missing).
 CC ?= cc
 CFLAGS ?= -O2 -g
 WARN := -Wall -Wextra -Wpedantic -Wshadow -Wformat=2
@@ -40,6 +41,7 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
 	./build/detect-test
 	./build/droid-test
 	sh tests/droid_app_cli_test.sh
+	sh tests/droid_caps_test.sh
 	./build/ctl-test
 	./build/share-test
 	./build/droidhal-test
@@ -52,6 +54,13 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
 	./build/fdroid-test
 	sh store/tests/store_cli_test.sh
 	node store/tests/androidstoremodel_test.mjs
+	@# the commercial list tool (tools/commercial): its offline self-test and the two-sandbox build with sign.sh's guard
+	@if ! command -v python3 >/dev/null; then echo "commercial selftest: skipped: needs python3"; \
+	elif ! python3 -I -c 'import PIL' 2>/dev/null; then echo "commercial selftest: skipped: needs python3-pil"; \
+	else python3 -I -B tools/commercial/selftest.py && echo "commercial selftest: ok"; fi
+	@if ! command -v bwrap >/dev/null; then echo "commercial sandbox test: skipped: needs bwrap"; \
+	elif ! command -v python3 >/dev/null || ! python3 -I -c 'import PIL' 2>/dev/null; then echo "commercial sandbox test: skipped: needs python3-pil"; \
+	else sh tools/commercial/sandbox-test.sh; fi
 build/lord-droid: $(DROID) android/launcher/droid.h android/launcher/pulse.h android/launcher/share.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(DROID)

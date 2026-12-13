@@ -10,6 +10,9 @@
 #     --route-fixup  start without --native-route (the supervisor adds its route), to tell a routing failure
 #             apart from the rest of the checks
 #     --microg  start with --microg (the person's microG choice on: ro.lordos.microg=1; docs/proto/microg-eval.md)
+#     --microg-push  with --microg: turn microG's check-in and push on (its own settings provider, as its Self-Check would)
+#             and look for its Google check-in and the push connection to mtalk.google.com (no FCM sender here: delivery
+#             of one message is not tested)
 #     --microg-check yes|no  the M1 checks (microg_check below): ro.lordos.microg as started, that no app can set it,
 #             and, with microG's APKs and sigprobe.dex next to the images, whether PackageManager reports microG's
 #             two packages with Google's certificate (yes: spoofing expected; no: refused) and never GsfProxy
@@ -19,10 +22,12 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK=
+KEEP=0 WARM=0 EARLY=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
 while [ $# -gt 0 ]; do
     case $1 in
         --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
+        --microg-push) MGPUSH=1 ;;
+        --early) EARLY=1 ;;   # open DocumentsUI from the moment SystemUI runs (retried each second until it opens), before boot_completed (a session opening apps at once)
         --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
         *) echo "unknown $1" >&2; exit 2 ;;
     esac
@@ -190,9 +195,14 @@ T0=$(date +%s.%N)
 "$LD" start $NATIVE $MW $MICROG "$U"
 log "started: $LD start $NATIVE $MW $MICROG $U"
 BOOT=""
-i=0
+i=0 EARLY_DONE=0
 while [ $i -lt 300 ]; do
     if [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOT=$(echo "$(date +%s.%N) - $T0" | bc); break; fi
+    if [ "$EARLY" = 1 ] && [ "$EARLY_DONE" = 0 ] && [ -n "$(sh_ pidof com.android.systemui 2>/dev/null | tr -d '\r')" ]; then
+        EARLY_DONE=1; echo "t=${i}s SystemUI up: launching DocumentsUI" >> "$RES/early.txt"
+        ( t=0; until "$LD" app "$U" launch com.android.documentsui >> "$RES/early.txt" 2>&1 || [ $t -ge 120 ]; do
+              t=$((t + 1)); sleep 1; done; echo "launched after ${t} retries" >> "$RES/early.txt" ) &
+    fi
     systemctl is-active -q "lordos-android-$U.service" || break
     # logd lives only as long as this boot: keep its latest contents (all buffers, crash included), so a
     # service that makes init reboot (critical process, apexd) still leaves its abort message
@@ -246,6 +256,14 @@ if home_up; then
     shot home
     lshot home
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+# SystemUI must not crash in the first session (QA 2026-12-13: "Expected desk in display: 0" in wmshell.main on a
+# first boot); later cases kill the composer on purpose, so this looks only at the boot so far
+if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.txt" ]; then
+    SUI=$(grep -A2 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -c 'Process: com.android.systemui' || true)
+    if [ "$SUI" = 0 ]; then log "PASS systemui: no crash since boot$( [ "$EARLY" = 1 ] && echo " (DocumentsUI opened as SystemUI started)")"
+    else log "FAIL systemui: $SUI crash(es) since boot"
+        grep -A3 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -E 'Exception|Error' | head -4 | sed 's/^/  /' | tee -a "$RES/summary.txt"; fi
+fi
 # A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
 # restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10)
 if [ "$WARM" = 1 ]; then
@@ -254,6 +272,52 @@ if [ "$WARM" = 1 ]; then
     RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE '^(org\.lordos\.home|com\.android\.settings)([.:]|$)' | sort -u | tr '\n' ' ')
     if [ -z "$RT" ]; then log "PASS no task restore: no app task came back from the last run"
     else log "FAIL no task restore: restored at boot: $RT"; fi
+fi
+
+# Sound (LordOS QA 2026-12-13, A-1: no Android app had sound; the 64-bit libasound looked for its pulse plugin in
+# /vendor/lib/hw, which a 64-bit-only image does not have). ShareProbe plays a tone through AudioTrack: the audio HAL
+# must open pcm_out and the person's sound server must see a new playback stream through lord-droid's relay. Then the
+# microphone, lent with mic-on: pcm_in must open, AudioRecord must get frames and the server must see a capture
+# stream. A silent image cannot pass. Needs ShareProbe.apk next to this script and pw-dump on the host.
+PKGP=org.lordos.test.shareprobe
+pwstreams() { as_person env XDG_RUNTIME_DIR="/run/user/$U" pw-dump 2>/dev/null | grep -c "\"media.class\": \"$1\"" || true; }
+if [ ! -f "$HERE/ShareProbe.apk" ] || ! command -v pw-dump > /dev/null; then
+    log "SKIP sound: needs ShareProbe.apk here and pw-dump on the host"
+elif ! as_person env XDG_RUNTIME_DIR="/run/user/$U" pw-dump > /dev/null 2>&1; then
+    log "SKIP sound: no sound server in the person's session"
+else
+    "$LD" shell "$U" 'cat > /data/local/tmp/sp.apk' < "$HERE/ShareProbe.apk" 2>/dev/null
+    sh_ pm install -r /data/local/tmp/sp.apk > "$RES/sound-install.txt" 2>&1 || true
+    sh_ pm grant $PKGP android.permission.RECORD_AUDIO > /dev/null 2>&1 || true
+    sh_ appops set $PKGP RECORD_AUDIO allow > /dev/null 2>&1 || true
+    sh_ logcat -c > /dev/null 2>&1 || true
+    O0=$(pwstreams Stream/Output/Audio)
+    sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.TONE 6 > /dev/null 2>&1 || true
+    sleep 4
+    O1=$(pwstreams Stream/Output/Audio)
+    sleep 5
+    sh_ logcat -d > "$RES/logcat-sound.txt" 2>/dev/null || true
+    PF=$(grep -c 'Failed to open pcm_out' "$RES/logcat-sound.txt" || true)
+    PLAYED=$(sed -n 's/.*ShareProbe: tone done frames=[0-9]* played=\([0-9]*\).*/\1/p' "$RES/logcat-sound.txt" | tail -1)
+    if [ "$PF" = 0 ] && [ "${PLAYED:-0}" -gt 0 ] && [ "$O1" -gt "$O0" ]; then
+        log "PASS sound: pcm_out opened, ${PLAYED} frames played, the host saw a playback stream ($O0 -> $O1)"
+    else log "FAIL sound: pcm_out failures $PF, frames played ${PLAYED:-none}, host playback streams $O0 -> $O1"; fi
+    "$LD" mic-on "$U" > /dev/null 2>&1 || true
+    sleep 2
+    sh_ logcat -c > /dev/null 2>&1 || true
+    I0=$(pwstreams Stream/Input/Audio)
+    sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.RECORD 6 > /dev/null 2>&1 || true
+    sleep 4
+    I1=$(pwstreams Stream/Input/Audio)
+    sleep 5
+    sh_ logcat -d > "$RES/logcat-mic.txt" 2>/dev/null || true
+    "$LD" mic-off "$U" > /dev/null 2>&1 || true
+    MF=$(grep -c 'Failed to open pcm_in' "$RES/logcat-mic.txt" || true)
+    GOT=$(sed -n 's/.*ShareProbe: record done frames=\([0-9]*\).*/\1/p' "$RES/logcat-mic.txt" | tail -1)
+    if [ "$MF" = 0 ] && [ "${GOT:-0}" -gt 0 ] && [ "$I1" -gt "$I0" ]; then
+        log "PASS microphone: pcm_in opened, ${GOT} frames recorded, the host saw a capture stream ($I0 -> $I1)"
+    else log "FAIL microphone: pcm_in failures $MF, frames recorded ${GOT:-none}, host capture streams $I0 -> $I1"; fi
+    sh_ am force-stop $PKGP > /dev/null 2>&1 || true
 fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
@@ -322,6 +386,22 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                       else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" (host != "" ? "; sized by the LordOS session:" host : "") }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
             sh_ logcat -d | grep -E 'first frame|opened at .* display: asking for|the host asked for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            # SystemUI restarting with freeform windows open (as after a crash, or when it starts late on a first
+            # boot): WM Shell gets the existing freeform tasks before its desk exists, and must not crash
+            # ("Expected desk in display: 0", wmshell.main, QA 2026-12-13)
+            SP=$(sh_ pidof com.android.systemui | tr -d '\r')
+            if [ -n "$SP" ]; then
+                sh_ logcat -b crash -c > /dev/null 2>&1 || true
+                sh_ kill "$SP" > /dev/null 2>&1 || true
+                sleep 20
+                sh_ logcat -d -b crash > "$RES/systemui-restart.txt" 2>/dev/null || true
+                SN=$(sh_ pidof com.android.systemui | tr -d '\r')
+                if grep -q 'Process: com.android.systemui' "$RES/systemui-restart.txt"; then
+                    log "FAIL systemui restart: it crashed with freeform windows open"
+                    grep -E 'Exception|Error' "$RES/systemui-restart.txt" | head -3 | sed 's/^/  /' | tee -a "$RES/summary.txt"
+                elif [ -z "$SN" ] || [ "$SN" = "$SP" ]; then log "FAIL systemui restart: no new SystemUI (${SN:-none})"
+                else log "PASS systemui restart: SystemUI came back with freeform windows open, no crash"; fi
+            fi
             # closing an app's window must not take the composer down: it crashed in snapshot_inactive_app_window
             # when the closed task's card had no layers left (hwcomposer 0009), and surfaceflinger, zygote and
             # system_server restarted with it. Five times: open DocumentsUI, remove its task as closing its window
@@ -366,6 +446,28 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 fi
                 sh_ am force-stop "$pkg" > /dev/null 2>&1 || true
             done
+            # Level repaints all the time: the composer's connection was ended every 75-140 s with "wl_display error
+            # 2: no memory" (lord-server caps a wl_region at 16384 add/subtract requests, and the composer refilled
+            # one region every frame; hwcomposer 0013), and the window came back under a new id and took the focus
+            # (LordOS QA 2026-12-13, N-3). Five minutes of Level in front: no display error, no reconnect, its window
+            # made once, and lord-server's fds for this session bounded. LEVEL_SECS shortens it (tests of this script).
+            if [ -f "$HERE/org.woheller69.level-35.apk" ]; then
+                LSV=$(pgrep -u "$PERSON" -x lord-server | head -1)
+                F0=$( [ -n "$LSV" ] && ls "/proc/$LSV/fd" | wc -l || echo 0)
+                sh_ logcat -c > /dev/null 2>&1 || true
+                "$LD" app "$U" launch org.woheller69.level > "$RES/level-long.txt" 2>&1 || true
+                sleep "${LEVEL_SECS:-300}"
+                sh_ logcat -d -s hwcomposer:V wayland-hwc:V > "$RES/logcat-level-long.txt" 2>/dev/null || true
+                F1=$( [ -n "$LSV" ] && ls "/proc/$LSV/fd" | wc -l || echo 0)
+                NM=$(grep -c 'error 2: no memory' "$RES/logcat-level-long.txt" || true)
+                RC=$(grep -c 'rebound wayland globals\|Wayland client was disconnected' "$RES/logcat-level-long.txt" || true)
+                TL=$(grep -c 'creating toplevel task=.* app=org.woheller69.level' "$RES/logcat-level-long.txt" || true)
+                MADE=$(sed -n 's/.*get_wl_buffer: \([0-9]*\) wl_buffers created.*/\1/p' "$RES/logcat-level-long.txt" | tail -1)
+                if [ "$NM" = 0 ] && [ "$RC" = 0 ] && [ "$TL" -le 1 ] && [ $((F1 - F0)) -lt 32 ]; then
+                    log "PASS level ${LEVEL_SECS:-300} s: no display error or reconnect, window made once ($TL), lord-server fds $F0 -> $F1, ${MADE:-?} wl_buffers made"
+                else log "FAIL level ${LEVEL_SECS:-300} s: no-memory errors $NM, reconnects $RC, windows made $TL, lord-server fds $F0 -> $F1"; fi
+                sh_ am force-stop org.woheller69.level > /dev/null 2>&1 || true
+            fi
             # A busy compositor must not break Android's windows: with 6-7 windows on a GPU-less VM lord-server paints
             # 300-400 ms per frame without reading, the hwcomposer's socket filled, and the EAGAIN was fatal: every
             # window recreated with a new id, or none served any more (LordOS QA B9; external/wayland 0001, hwcomposer
@@ -421,10 +523,18 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 sh_ kill -SEGV "$HWC" > /dev/null 2>&1 || true
                 n=0; until [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ] && [ -n "$(cpids | grep -o 'hwc=[0-9]*')" ] \
                     && [ "$(cpids | sed -n 's/.*hwc=\([0-9]*\).*/\1/p')" != "$HWC" ] || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
+                # surfaceflinger restarts with the composer and system_server with it, while sys.boot_completed stays
+                # 1: wait for PackageManager too, and launch again while DocumentsUI has no task yet (a launch during
+                # the restart answers "no launcher activity")
+                n=0; until sh_ service check package | grep -q ': found' || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
                 sleep 15
-                sh_ cmd power wakeup > /dev/null 2>&1 || true
-                "$LD" app "$U" launch com.android.documentsui >> "$RES/after-crash.txt" 2>&1 || true
-                sleep 10
+                for try in 1 2 3; do
+                    sh_ cmd power wakeup > /dev/null 2>&1 || true
+                    "$LD" app "$U" launch com.android.documentsui >> "$RES/after-crash.txt" 2>&1 || true
+                    sleep 10
+                    sh_ dumpsys activity activities | grep -q 'Task{.*com\.android\.documentsui' && break
+                    echo "after-crash launch $try: no DocumentsUI task yet" >> "$RES/after-crash.txt"
+                done
                 lshot after-crash
                 sh_ dumpsys activity activities > "$RES/activities-after-crash.txt" || true
                 DS=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
@@ -507,8 +617,54 @@ microg_check() {
         "com.google.android.gsf $MG_REAL $MG_REAL") log "PASS microG refused: com.google.android.gsf (microG's key, not on the allowlist) keeps its own certificate" ;;
         *) log "FAIL microG gsf: '$line'" ;;
     esac
+    # the same package name with another certificate (microg/vending-othercert.apk: Companion re-signed with a throwaway
+    # key): never reported as Google's, whatever the gate (framework rule 3: microG's real certificate only)
+    if as_person test -f "$HERE/microg/vending-othercert.apk"; then
+        sh_ pm uninstall com.android.vending > /dev/null 2>&1 || true
+        as_person cat "$HERE/microg/vending-othercert.apk" | "$LD" shell "$U" "cat > /data/local/tmp/oc.apk"
+        sh_ pm install -r /data/local/tmp/oc.apk > "$RES/microg-othercert-install.txt" 2>&1 || true
+        if grep -q Success "$RES/microg-othercert-install.txt"; then
+            "$LD" shell "$U" "for v in \$(tr '\\0' '\\n' < /proc/\$(pidof system_server)/environ); do export \"\$v\"; done; CLASSPATH=/data/local/tmp/sigprobe.dex app_process /system/bin SigProbe com.android.vending" \
+                < /dev/null 2>&1 | tr -d '\r' > "$RES/microg-othercert.txt" || true
+            sed 's/^/  sigprobe (other cert): /' "$RES/microg-othercert.txt" | tee -a "$RES/summary.txt"
+            line=$(grep "^com.android.vending " "$RES/microg-othercert.txt" || true)
+            case "$line" in
+                "com.android.vending $MG_FAKE"*|"com.android.vending $MG_REAL"*|"") log "FAIL microG other cert: '$line'" ;;
+                *) log "PASS microG refused: com.android.vending signed by another key keeps that key" ;;
+            esac
+        else log "FAIL microG other cert: the re-signed APK didn't install ($(head -1 "$RES/microg-othercert-install.txt"))"; fi
+        sh_ rm -f /data/local/tmp/oc.apk
+    fi
+}
+# microG's push path, as far as it goes without an FCM sender: check-in with Google, then the MCS connection
+microg_push() {
+    # `content` is an app_process program: it needs Android's own environment (system_server's), as SigProbe does
+    E="for v in \$(tr '\\0' '\\n' < /proc/\$(pidof system_server)/environ); do export \"\$v\"; done;"
+    { "$LD" shell "$U" "$E content update --uri content://com.google.android.gms.microg.settings/check-in --bind checkin_enable_service:b:true" 2>&1
+      "$LD" shell "$U" "$E content update --uri content://com.google.android.gms.microg.settings/gcm --bind gcm_enable_mcs_service:b:true" 2>&1
+      "$LD" shell "$U" "$E content query --uri content://com.google.android.gms.microg.settings/check-in --projection checkin_enable_service" 2>&1
+      "$LD" shell "$U" "$E content query --uri content://com.google.android.gms.microg.settings/gcm --projection gcm_enable_mcs_service" 2>&1
+      "$LD" shell "$U" "am broadcast -a android.server.checkin.CHECKIN -n com.google.android.gms/org.microg.gms.checkin.TriggerReceiver" 2>&1
+    } < /dev/null > "$RES/microg-push-setup.txt"
+    sed 's/^/  push setup: /' "$RES/microg-push-setup.txt" | tee -a "$RES/summary.txt"
+    local i=0 got=""
+    while [ $i -lt 300 ]; do
+        got=$(sh_ logcat -d -s GmsCheckinSvc:D | grep -o 'Checked in as [0-9a-f]*' | tail -1)
+        [ -n "$got" ] && break
+        sleep 2; i=$((i + 2))
+    done
+    if [ -n "$got" ]; then log "PASS microG push: Google check-in done (an Android ID was given)"; else log "FAIL microG push: no check-in in 300 s"; fi
+    i=0; got=""
+    while [ $i -lt 300 ]; do
+        got=$(sh_ logcat -d -s GmsGcmMcsSvc:D | grep -iE 'Logged in|HeartbeatAck' | tail -1)
+        [ -n "$got" ] && break
+        sleep 2; i=$((i + 2))
+    done
+    sh_ logcat -d -s GmsGcmMcsSvc:D GmsCheckinSvc:D GmsCheckinClient:D | tail -40 > "$RES/microg-push.txt" 2>&1 || true
+    if [ -n "$got" ]; then log "PASS microG push: the MCS connection to Google's push servers is up ($got)"; else log "FAIL microG push: no MCS connection in 300 s"; fi
 }
 if [ -n "$MICROG$MGCHECK" ]; then microg_check; fi
+if [ -n "$MGPUSH" ] && [ -n "$MICROG" ]; then microg_push; fi
 
 # RAM idle: container cgroup after 60 s of quiet
 sleep 60

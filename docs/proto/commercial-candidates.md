@@ -12,7 +12,9 @@ No Google Play / Aurora-style source, no APKMirror, APKPure, Aptoide, Uptodown o
 ## Decisions on the open points (coordinator for the maintainer, 2026-12-08)
 
 - (a) Key rotation: pin the signer lineage. Accept the current signer only if the APK's v3 proof-of-rotation chain
-  contains the pinned original certificate (or the pinned current one); never an unrelated certificate.
+  contains the pinned original certificate (or the pinned current one); never an unrelated certificate. (Tightened on
+  2026-12-13 after the security review, M1: a rotation must extend the pinned lineage from a current certificate,
+  never fork from the retired original; store-commercial-design.md §4.3.)
 - (b) GitHub releases: only for the vendor's own official org/repo pinned in the entry
   (`github.com/<org>/<repo>/releases/download/…`), with the single redirect to `release-assets.githubusercontent.com`
   / `objects.githubusercontent.com` allowed for those entries only.

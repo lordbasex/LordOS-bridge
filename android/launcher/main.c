@@ -102,7 +102,11 @@ static int usage(void) {
           "       lord-droid app <uid> install <package> <versionCode> <size> <sha256> <apk\n"
           "       lord-droid app <uid> remove <package>\n"
           "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--microg] [--sensors]\n"
-          "       [--location] [--mem MiB] [--locale <tag>] [--tz <Area/City>] [--nice 0..19] [--display <socket>] <uid>\n",
+          "       [--location] [--mem MiB] [--locale <tag>] [--tz <Area/City>] [--nice 0..19] [--display <socket>] <uid>\n"
+          /* what this lord-droid can do, read by LordOS (js_droidsys.c): --microg and removing microG Companion
+           * (com.android.vending), before it offers microG's card; locale-tz: start takes --locale and --tz (Android's
+           * first-boot language and time zone). Words are only ever added (tests/droid_caps_test.sh). */
+          "lord-droid-caps: microg microg-vending-remove locale-tz\n",
           stderr);
     return 2;
 }

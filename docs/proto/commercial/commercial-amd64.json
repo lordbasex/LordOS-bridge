@@ -1,0 +1,2161 @@
+{
+ "format": 1,
+ "kind": "lordos-android-commercial",
+ "arch": "amd64",
+ "sdk": 36,
+ "sequence": 1,
+ "updated": "2026-12-13T00:00:00Z",
+ "expires": "2027-03-13T00:00:00Z",
+ "entries": [
+  {
+   "id": "signal",
+   "name": "Signal",
+   "vendor": "Signal Messenger, LLC",
+   "trademark_owner": "Signal Technology Foundation",
+   "trademark_source": {
+    "url": "https://signal.org/legal/",
+    "quote": "\"Signal\", Signal logos, and other trademarks are trademarks or registered trademarks of Signal Technology Foundation in the United States and other countries",
+    "named": null
+   },
+   "summary": {
+    "ar": "تطبيق مراسلة مشفر من طرف إلى طرف: رسائل ومكالمات صوتية ومرئية",
+    "az": "Başdan-başa şifrələnmiş mesajlaşma: mesajlar, səsli və görüntülü zənglər",
+    "bg": "Месинджър с криптиране от край до край: съобщения, гласови и видеообаждания",
+    "bn": "এন্ড-টু-এন্ড এনক্রিপ্টেড মেসেঞ্জার: বার্তা, ভয়েস ও ভিডিও কল",
+    "ca": "Missatgeria amb xifratge d'extrem a extrem: missatges, trucades de veu i vídeo",
+    "de": "Ende-zu-Ende-verschlüsselter Messenger: Nachrichten, Sprach- und Videoanrufe",
+    "el": "Εφαρμογή μηνυμάτων με κρυπτογράφηση από άκρο σε άκρο: μηνύματα, φωνητικές και βιντεοκλήσεις",
+    "en": "End-to-end encrypted messenger for messages, voice and video calls",
+    "es": "Mensajería con cifrado de extremo a extremo: mensajes, llamadas de voz y videollamadas",
+    "fa": "پیام رسان با رمزگذاری سرتاسری: پیام، تماس صوتی و تصویری",
+    "fi": "Päästä päähän salattu viestisovellus: viestit, ääni- ja videopuhelut",
+    "fil": "Messenger na may end-to-end encryption: mensahe, voice at video call",
+    "fr": "Messagerie chiffrée de bout en bout : messages, appels vocaux et vidéo",
+    "hi": "एंड-टू-एंड एन्क्रिप्टेड मैसेंजर: संदेश, वॉइस और वीडियो कॉल",
+    "hu": "Végpontok közötti titkosítású üzenetküldő: üzenetek, hang- és videohívások",
+    "id": "Aplikasi pesan terenkripsi end-to-end: pesan, panggilan suara dan video",
+    "it": "Messaggistica con crittografia end-to-end: messaggi, chiamate vocali e video",
+    "ja": "エンドツーエンド暗号化メッセンジャー：メッセージ、音声通話、ビデオ通話",
+    "ko": "종단 간 암호화 메신저: 메시지, 음성 및 영상 통화",
+    "lt": "Visapusiškai šifruojama pokalbių programėlė: žinutės, balso ir vaizdo skambučiai",
+    "ms": "Aplikasi pesanan disulitkan hujung ke hujung: mesej, panggilan suara dan video",
+    "nl": "End-to-end versleutelde messenger: berichten, spraak- en videogesprekken",
+    "pl": "Komunikator z szyfrowaniem end-to-end: wiadomości, połączenia głosowe i wideo",
+    "pt": "Mensageiro com criptografia de ponta a ponta: mensagens, chamadas de voz e vídeo",
+    "ro": "Mesagerie criptată end-to-end: mesaje, apeluri vocale și video",
+    "ru": "Мессенджер со сквозным шифрованием: сообщения, голосовые и видеозвонки",
+    "sv": "End-to-end-krypterad meddelandeapp: meddelanden, röst- och videosamtal",
+    "sw": "Programu ya ujumbe iliyosimbwa mwisho hadi mwisho: ujumbe, simu za sauti na video",
+    "th": "แอปส่งข้อความเข้ารหัสแบบต้นทางถึงปลายทาง: ข้อความ โทรด้วยเสียงและวิดีโอ",
+    "tr": "Uçtan uca şifreli mesajlaşma: mesajlar, sesli ve görüntülü aramalar",
+    "uk": "Месенджер із наскрізним шифруванням: повідомлення, голосові та відеодзвінки",
+    "ur": "اینڈ ٹو اینڈ انکرپٹڈ میسنجر: پیغامات، آواز اور ویڈیو کالز",
+    "vi": "Ứng dụng nhắn tin mã hóa đầu cuối: tin nhắn, gọi thoại và gọi video",
+    "zh-Hans": "端到端加密的即时通讯应用：消息、语音和视频通话",
+    "zh-Hant": "端對端加密的即時通訊應用程式：訊息、語音和視訊通話"
+   },
+   "package": "org.thoughtcrime.securesms",
+   "signer": {
+    "current": [
+     "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8"
+    ],
+    "original": "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+    "lineage": [
+     "29f34e5f27f211b424bc5bf9d67162c0eafba2da35af35c16416fc446276ba26",
+     "4be4f6cd5be844083e900279dc822af65a547fecc26aba7ff1f5203a45518cd8"
+    ]
+   },
+   "download": {
+    "host": "updates.signal.org",
+    "path": "/android/Signal-Android-website-prod-universal-release-{{1}}.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "updates.signal.org",
+      "path": "/android/latest.json",
+      "source": "body",
+      "max": 4096,
+      "regex": "\"url\": \"https://updates\\.signal\\.org/android/Signal-Android-website-prod-universal-release-([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 179102,
+   "max_size": 268435456,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google sign-in, Google Maps, Google Pay, Play Core; falls back to its own WebSocket for messages and notifications",
+   "icon": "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"
+  },
+  {
+   "id": "whatsapp",
+   "name": "WhatsApp",
+   "vendor": "WhatsApp LLC",
+   "trademark_owner": "WhatsApp LLC",
+   "trademark_source": {
+    "url": "https://www.whatsapp.com/legal/terms-of-service",
+    "quote": "We own all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
+    "named": "WhatsApp LLC (\"WhatsApp,\" \"our,\" \"we,\" or \"us\") provides the services described below to you (\"Services\")"
+   },
+   "summary": {
+    "ar": "تطبيق مراسلة: رسائل ومكالمات صوتية ومرئية ومجموعات",
+    "az": "Mesajlaşma: mesajlar, səsli və görüntülü zənglər, qruplar",
+    "bg": "Месинджър: съобщения, гласови и видеообаждания, групи",
+    "bn": "মেসেঞ্জার: বার্তা, ভয়েস ও ভিডিও কল এবং গ্রুপ",
+    "ca": "Missatgeria: missatges, trucades de veu i vídeo, grups",
+    "de": "Messenger: Nachrichten, Sprach- und Videoanrufe, Gruppen",
+    "el": "Εφαρμογή μηνυμάτων: μηνύματα, φωνητικές και βιντεοκλήσεις, ομάδες",
+    "en": "Messenger for messages, voice and video calls, and groups",
+    "es": "Mensajería: mensajes, llamadas de voz y videollamadas, y grupos",
+    "fa": "پیام رسان: پیام، تماس صوتی و تصویری و گروه",
+    "fi": "Viestisovellus: viestit, ääni- ja videopuhelut, ryhmät",
+    "fil": "Messenger: mensahe, voice at video call, at mga grupo",
+    "fr": "Messagerie : messages, appels vocaux et vidéo, groupes",
+    "hi": "मैसेंजर: संदेश, वॉइस और वीडियो कॉल, और ग्रुप",
+    "hu": "Üzenetküldő: üzenetek, hang- és videohívások, csoportok",
+    "id": "Aplikasi pesan: pesan, panggilan suara dan video, grup",
+    "it": "Messaggistica: messaggi, chiamate vocali e video, gruppi",
+    "ja": "メッセンジャー：メッセージ、音声通話、ビデオ通話、グループ",
+    "ko": "메신저: 메시지, 음성 및 영상 통화, 그룹",
+    "lt": "Pokalbių programėlė: žinutės, balso ir vaizdo skambučiai, grupės",
+    "ms": "Aplikasi pesanan: mesej, panggilan suara dan video, kumpulan",
+    "nl": "Messenger: berichten, spraak- en videogesprekken, groepen",
+    "pl": "Komunikator: wiadomości, połączenia głosowe i wideo, grupy",
+    "pt": "Mensageiro: mensagens, chamadas de voz e vídeo, e grupos",
+    "ro": "Mesagerie: mesaje, apeluri vocale și video, grupuri",
+    "ru": "Мессенджер: сообщения, голосовые и видеозвонки, группы",
+    "sv": "Meddelandeapp: meddelanden, röst- och videosamtal, grupper",
+    "sw": "Programu ya ujumbe: ujumbe, simu za sauti na video, na vikundi",
+    "th": "แอปส่งข้อความ: ข้อความ โทรด้วยเสียงและวิดีโอ และกลุ่ม",
+    "tr": "Mesajlaşma: mesajlar, sesli ve görüntülü aramalar, gruplar",
+    "uk": "Месенджер: повідомлення, голосові та відеодзвінки, групи",
+    "ur": "میسنجر: پیغامات، آواز اور ویڈیو کالز، اور گروپس",
+    "vi": "Ứng dụng nhắn tin: tin nhắn, gọi thoại và gọi video, nhóm",
+    "zh-Hans": "即时通讯应用：消息、语音和视频通话、群组",
+    "zh-Hant": "即時通訊應用程式：訊息、語音和視訊通話、群組"
+   },
+   "package": "com.whatsapp",
+   "signer": {
+    "current": [
+     "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2"
+    ],
+    "original": "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+    "lineage": [
+     "3987d043d10aefaf5a8710b3671418fe57e0e19b653c9df82558feb5ffce5d44",
+     "fb920d381bee1b2093f27dc8f13d994da629dc91887d0529b35c9a2dc4f4a6c2"
+    ]
+   },
+   "download": {
+    "host": "www.whatsapp.com",
+    "path": "/android/current/WhatsApp.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 264907516,
+   "max_size": 536870912,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google sign-in, Play Core; keeps its own connection for messages; Google Drive backup and SMS auto-fill need Google services",
+   "icon": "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"
+  },
+  {
+   "id": "torbrowser",
+   "name": "Tor Browser",
+   "vendor": "The Tor Project, Inc.",
+   "trademark_owner": "The Tor Project",
+   "trademark_source": {
+    "url": "https://www.torproject.org/about/trademark/",
+    "quote": "The Tor Marks are any and all trademarks owned or used by Tor, including but not limited to: • our “Tor”, “The Tor Project”, and “Tails” word marks; and • our “Tor”, “Tor Onion”, and “Tails” logo marks.",
+    "named": "Copyright, Trademark and Brand Policy for The Tor Project (“Tor”)"
+   },
+   "summary": {
+    "ar": "متصفح ويب يتصل عبر شبكة Tor",
+    "az": "Tor şəbəkəsi vasitəsilə qoşulan veb brauzer",
+    "bg": "Уеб браузър, който се свързва през мрежата Tor",
+    "bn": "ওয়েব ব্রাউজার যা Tor নেটওয়ার্কের মাধ্যমে সংযুক্ত হয়",
+    "ca": "Navegador web que es connecta a través de la xarxa Tor",
+    "de": "Webbrowser, der sich über das Tor-Netzwerk verbindet",
+    "el": "Πρόγραμμα περιήγησης που συνδέεται μέσω του δικτύου Tor",
+    "en": "Web browser that connects through the Tor network",
+    "es": "Navegador web que se conecta a través de la red Tor",
+    "fa": "مرورگر وب که از طریق شبکه Tor متصل می شود",
+    "fi": "Verkkoselain, joka yhdistää Tor-verkon kautta",
+    "fil": "Web browser na kumokonekta sa pamamagitan ng Tor network",
+    "fr": "Navigateur web qui se connecte via le réseau Tor",
+    "hi": "वेब ब्राउज़र जो Tor नेटवर्क के ज़रिए कनेक्ट होता है",
+    "hu": "Webböngésző, amely a Tor-hálózaton keresztül csatlakozik",
+    "id": "Peramban web yang terhubung melalui jaringan Tor",
+    "it": "Browser web che si connette tramite la rete Tor",
+    "ja": "Tor ネットワーク経由で接続するウェブブラウザ",
+    "ko": "Tor 네트워크를 통해 연결하는 웹 브라우저",
+    "lt": "Interneto naršyklė, kuri jungiasi per Tor tinklą",
+    "ms": "Pelayar web yang bersambung melalui rangkaian Tor",
+    "nl": "Webbrowser die verbinding maakt via het Tor-netwerk",
+    "pl": "Przeglądarka internetowa łącząca się przez sieć Tor",
+    "pt": "Navegador web que se conecta pela rede Tor",
+    "ro": "Browser web care se conectează prin rețeaua Tor",
+    "ru": "Веб-браузер, который подключается через сеть Tor",
+    "sv": "Webbläsare som ansluter via Tor-nätverket",
+    "sw": "Kivinjari cha wavuti kinachounganisha kupitia mtandao wa Tor",
+    "th": "เว็บเบราว์เซอร์ที่เชื่อมต่อผ่านเครือข่าย Tor",
+    "tr": "Tor ağı üzerinden bağlanan web tarayıcısı",
+    "uk": "Веббраузер, що під'єднується через мережу Tor",
+    "ur": "ویب براؤزر جو Tor نیٹ ورک کے ذریعے جڑتا ہے",
+    "vi": "Trình duyệt web kết nối qua mạng Tor",
+    "zh-Hans": "通过 Tor 网络连接的网页浏览器",
+    "zh-Hant": "透過 Tor 網路連線的網頁瀏覽器"
+   },
+   "package": "org.torproject.torbrowser",
+   "signer": {
+    "current": [
+     "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8"
+    ],
+    "original": "20061f045e737c67375c17794cfedb436a03cec6bacb7cb9f96642205ca2cec8",
+    "lineage": null
+   },
+   "download": {
+    "host": "dist.torproject.org",
+    "path": "/torbrowser/{{1}}/tor-browser-android-x86_64-{{1}}.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "download.torproject.org",
+      "path": "/tor-browser-for-android/",
+      "source": "body",
+      "max": 262144,
+      "regex": "href=\"https://dist\\.torproject\\.org/torbrowser/([0-9]{1,3}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?)/tor-browser-android-x86_64-\\1\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 2016200694,
+   "max_size": 268435456,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; the Firefox base declares FCM, Tor Browser does not use it",
+   "icon": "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"
+  },
+  {
+   "id": "protonvpn",
+   "name": "Proton VPN",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "trademark_source": {
+    "url": "https://proton.me/legal/terms",
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
+   },
+   "summary": {
+    "ar": "خدمة VPN من Proton",
+    "az": "Proton-un VPN xidməti",
+    "bg": "VPN услуга от Proton",
+    "bn": "Proton-এর VPN পরিষেবা",
+    "ca": "Servei de VPN de Proton",
+    "de": "VPN-Dienst von Proton",
+    "el": "Υπηρεσία VPN της Proton",
+    "en": "VPN service by Proton",
+    "es": "Servicio de VPN de Proton",
+    "fa": "سرویس VPN از Proton",
+    "fi": "Protonin VPN-palvelu",
+    "fil": "VPN service ng Proton",
+    "fr": "Service VPN de Proton",
+    "hi": "Proton की VPN सेवा",
+    "hu": "A Proton VPN-szolgáltatása",
+    "id": "Layanan VPN dari Proton",
+    "it": "Servizio VPN di Proton",
+    "ja": "Proton の VPN サービス",
+    "ko": "Proton의 VPN 서비스",
+    "lt": "Bendrovės Proton VPN paslauga",
+    "ms": "Perkhidmatan VPN oleh Proton",
+    "nl": "VPN-dienst van Proton",
+    "pl": "Usługa VPN od Proton",
+    "pt": "Serviço de VPN da Proton",
+    "ro": "Serviciu VPN de la Proton",
+    "ru": "VPN-сервис от Proton",
+    "sv": "VPN-tjänst från Proton",
+    "sw": "Huduma ya VPN kutoka Proton",
+    "th": "บริการ VPN จาก Proton",
+    "tr": "Proton'un VPN hizmeti",
+    "uk": "VPN-сервіс від Proton",
+    "ur": "Proton کی VPN سروس",
+    "vi": "Dịch vụ VPN của Proton",
+    "zh-Hans": "Proton 提供的 VPN 服务",
+    "zh-Hant": "Proton 提供的 VPN 服務"
+   },
+   "package": "ch.protonvpn.android",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "host": "protonvpn.com",
+    "path": "/download/ProtonVPN.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 605220300,
+   "max_size": 134217728,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
+   "icon": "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"
+  },
+  {
+   "id": "protondrive",
+   "name": "Proton Drive",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "trademark_source": {
+    "url": "https://proton.me/legal/terms",
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
+   },
+   "summary": {
+    "ar": "تخزين سحابي مشفر لملفاتك وصورك",
+    "az": "Fayllarınız və fotolarınız üçün şifrələnmiş bulud yaddaşı",
+    "bg": "Криптирано облачно хранилище за вашите файлове и снимки",
+    "bn": "আপনার ফাইল ও ছবির জন্য এনক্রিপ্টেড ক্লাউড স্টোরেজ",
+    "ca": "Emmagatzematge xifrat al núvol per als teus fitxers i fotos",
+    "de": "Verschlüsselter Cloud-Speicher für deine Dateien und Fotos",
+    "el": "Κρυπτογραφημένος χώρος αποθήκευσης στο cloud για αρχεία και φωτογραφίες",
+    "en": "Encrypted cloud storage for your files and photos",
+    "es": "Almacenamiento cifrado en la nube para tus archivos y fotos",
+    "fa": "فضای ابری رمزگذاری شده برای فایل ها و عکس های شما",
+    "fi": "Salattu pilvitallennus tiedostoillesi ja kuvillesi",
+    "fil": "Naka-encrypt na cloud storage para sa iyong mga file at larawan",
+    "fr": "Stockage cloud chiffré pour vos fichiers et photos",
+    "hi": "आपकी फ़ाइलों और फ़ोटो के लिए एन्क्रिप्टेड क्लाउड स्टोरेज",
+    "hu": "Titkosított felhőtárhely a fájljaidnak és fotóidnak",
+    "id": "Penyimpanan cloud terenkripsi untuk file dan foto Anda",
+    "it": "Archiviazione cloud crittografata per i tuoi file e foto",
+    "ja": "ファイルや写真のための暗号化クラウドストレージ",
+    "ko": "파일과 사진을 위한 암호화된 클라우드 저장소",
+    "lt": "Šifruojama debesų saugykla jūsų failams ir nuotraukoms",
+    "ms": "Storan awan disulitkan untuk fail dan foto anda",
+    "nl": "Versleutelde cloudopslag voor je bestanden en foto's",
+    "pl": "Szyfrowana chmura na Twoje pliki i zdjęcia",
+    "pt": "Armazenamento em nuvem criptografado para seus arquivos e fotos",
+    "ro": "Stocare în cloud criptată pentru fișierele și fotografiile tale",
+    "ru": "Зашифрованное облачное хранилище для ваших файлов и фото",
+    "sv": "Krypterad molnlagring för dina filer och foton",
+    "sw": "Hifadhi ya wingu iliyosimbwa kwa faili na picha zako",
+    "th": "พื้นที่จัดเก็บบนคลาวด์แบบเข้ารหัสสำหรับไฟล์และรูปภาพของคุณ",
+    "tr": "Dosyalarınız ve fotoğraflarınız için şifreli bulut depolama",
+    "uk": "Зашифроване хмарне сховище для ваших файлів і фото",
+    "ur": "آپ کی فائلوں اور تصاویر کے لیے انکرپٹڈ کلاؤڈ اسٹوریج",
+    "vi": "Lưu trữ đám mây được mã hóa cho tệp và ảnh của bạn",
+    "zh-Hans": "用于存放文件和照片的加密云存储",
+    "zh-Hant": "用於存放檔案和相片的加密雲端儲存空間"
+   },
+   "package": "me.proton.android.drive",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "host": "proton.me",
+    "path": "/download/DriveAndroid/ProtonDrive-Android.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 48931,
+   "max_size": 536870912,
+   "gms": "none",
+   "gms_reason": "manifest declares: Play Core; no push declared; uses Google services only for optional features",
+   "icon": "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"
+  },
+  {
+   "id": "protoncalendar",
+   "name": "Proton Calendar",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "trademark_source": {
+    "url": "https://proton.me/legal/terms",
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
+   },
+   "summary": {
+    "ar": "تقويم مشفر من Proton",
+    "az": "Proton-un şifrələnmiş təqvimi",
+    "bg": "Криптиран календар от Proton",
+    "bn": "Proton-এর এনক্রিপ্টেড ক্যালেন্ডার",
+    "ca": "Calendari xifrat de Proton",
+    "de": "Verschlüsselter Kalender von Proton",
+    "el": "Κρυπτογραφημένο ημερολόγιο της Proton",
+    "en": "Encrypted calendar by Proton",
+    "es": "Calendario cifrado de Proton",
+    "fa": "تقویم رمزگذاری شده از Proton",
+    "fi": "Protonin salattu kalenteri",
+    "fil": "Naka-encrypt na kalendaryo ng Proton",
+    "fr": "Agenda chiffré de Proton",
+    "hi": "Proton का एन्क्रिप्टेड कैलेंडर",
+    "hu": "A Proton titkosított naptára",
+    "id": "Kalender terenkripsi dari Proton",
+    "it": "Calendario crittografato di Proton",
+    "ja": "Proton の暗号化カレンダー",
+    "ko": "Proton의 암호화된 캘린더",
+    "lt": "Bendrovės Proton šifruojamas kalendorius",
+    "ms": "Kalendar disulitkan oleh Proton",
+    "nl": "Versleutelde agenda van Proton",
+    "pl": "Szyfrowany kalendarz od Proton",
+    "pt": "Agenda criptografada da Proton",
+    "ro": "Calendar criptat de la Proton",
+    "ru": "Зашифрованный календарь от Proton",
+    "sv": "Krypterad kalender från Proton",
+    "sw": "Kalenda iliyosimbwa kutoka Proton",
+    "th": "ปฏิทินแบบเข้ารหัสจาก Proton",
+    "tr": "Proton'un şifreli takvimi",
+    "uk": "Зашифрований календар від Proton",
+    "ur": "Proton کا انکرپٹڈ کیلنڈر",
+    "vi": "Lịch được mã hóa của Proton",
+    "zh-Hans": "Proton 的加密日历",
+    "zh-Hant": "Proton 的加密行事曆"
+   },
+   "package": "me.proton.android.calendar",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "host": "protonmail.com",
+    "path": "/download/CalendarAndroid/ProtonCalendar-Android.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 361,
+   "max_size": 268435456,
+   "gms": "none",
+   "gms_reason": "manifest declares: Google sign-in, Play Core; no FCM declared (reminders are local); Google sign-in is optional",
+   "icon": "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"
+  },
+  {
+   "id": "protonmail",
+   "name": "Proton Mail",
+   "vendor": "Proton AG",
+   "trademark_owner": "Proton AG",
+   "trademark_source": {
+    "url": "https://proton.me/legal/terms",
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
+   },
+   "summary": {
+    "ar": "بريد إلكتروني مشفر من Proton",
+    "az": "Proton-un şifrələnmiş e-poçtu",
+    "bg": "Криптирана електронна поща от Proton",
+    "bn": "Proton-এর এনক্রিপ্টেড ইমেল",
+    "ca": "Correu electrònic xifrat de Proton",
+    "de": "Verschlüsselte E-Mail von Proton",
+    "el": "Κρυπτογραφημένο email της Proton",
+    "en": "Encrypted email by Proton",
+    "es": "Correo electrónico cifrado de Proton",
+    "fa": "ایمیل رمزگذاری شده از Proton",
+    "fi": "Protonin salattu sähköposti",
+    "fil": "Naka-encrypt na email ng Proton",
+    "fr": "Messagerie e-mail chiffrée de Proton",
+    "hi": "Proton का एन्क्रिप्टेड ईमेल",
+    "hu": "A Proton titkosított e-mail-szolgáltatása",
+    "id": "Email terenkripsi dari Proton",
+    "it": "Email crittografata di Proton",
+    "ja": "Proton の暗号化メール",
+    "ko": "Proton의 암호화된 이메일",
+    "lt": "Bendrovės Proton šifruojamas el. paštas",
+    "ms": "E-mel disulitkan oleh Proton",
+    "nl": "Versleutelde e-mail van Proton",
+    "pl": "Szyfrowana poczta e-mail od Proton",
+    "pt": "E-mail criptografado da Proton",
+    "ro": "E-mail criptat de la Proton",
+    "ru": "Зашифрованная электронная почта от Proton",
+    "sv": "Krypterad e-post från Proton",
+    "sw": "Barua pepe iliyosimbwa kutoka Proton",
+    "th": "อีเมลแบบเข้ารหัสจาก Proton",
+    "tr": "Proton'un şifreli e-posta hizmeti",
+    "uk": "Зашифрована електронна пошта від Proton",
+    "ur": "Proton کی انکرپٹڈ ای میل",
+    "vi": "Email được mã hóa của Proton",
+    "zh-Hans": "Proton 的加密电子邮件",
+    "zh-Hant": "Proton 的加密電子郵件"
+   },
+   "package": "ch.protonmail.android",
+   "signer": {
+    "current": [
+     "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853"
+    ],
+    "original": "dcc9439ec1a6c6a8d0203f3423ee42bcc8b970628e53cb73a0393f398dd5b853",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/ProtonMail/android-mail/releases/download/{{1}}/{{2}}",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/ProtonMail/android-mail/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/ProtonMail/android-mail/releases/tag/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}\\([0-9]{1,8}\\))$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/ProtonMail/android-mail/releases/expanded_assets/{{1}}",
+      "source": "body",
+      "regex": "href=\"/ProtonMail/android-mail/releases/download/{{1}}/(ProtonMail-[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}_[0-9]{1,8}\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 19432,
+   "max_size": 536870912,
+   "gms": "push",
+   "gms_reason": "manifest declares: FCM push, Play Core; new-mail notifications come by Google push (FCM); reading and sending work without it",
+   "icon": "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"
+  },
+  {
+   "id": "tailscale",
+   "name": "Tailscale",
+   "vendor": "Tailscale Inc.",
+   "trademark_owner": "Tailscale Inc.",
+   "trademark_source": {
+    "url": "https://tailscale.com/terms",
+    "quote": "Tailscale is a registered trademark of Tailscale Inc.",
+    "named": null
+   },
+   "summary": {
+    "ar": "شبكة خاصة متشابكة بين أجهزتك مبنية على WireGuard",
+    "az": "Cihazlarınız arasında WireGuard əsaslı şəxsi mesh şəbəkə",
+    "bg": "Частна mesh мрежа между вашите устройства, базирана на WireGuard",
+    "bn": "আপনার ডিভাইসগুলোর মধ্যে WireGuard-ভিত্তিক ব্যক্তিগত মেশ নেটওয়ার্ক",
+    "ca": "Xarxa privada en malla entre els teus dispositius, basada en WireGuard",
+    "de": "Privates Mesh-Netzwerk zwischen deinen Geräten, basierend auf WireGuard",
+    "el": "Ιδιωτικό δίκτυο mesh ανάμεσα στις συσκευές σας, βασισμένο στο WireGuard",
+    "en": "Private mesh network between your devices, based on WireGuard",
+    "es": "Red privada en malla entre tus dispositivos, basada en WireGuard",
+    "fa": "شبکه خصوصی مش بین دستگاه های شما، بر پایه WireGuard",
+    "fi": "Yksityinen mesh-verkko laitteidesi välillä, perustuu WireGuardiin",
+    "fil": "Pribadong mesh network sa pagitan ng iyong mga device, batay sa WireGuard",
+    "fr": "Réseau privé maillé entre vos appareils, basé sur WireGuard",
+    "hi": "आपके डिवाइसों के बीच WireGuard पर आधारित निजी मेश नेटवर्क",
+    "hu": "Privát mesh-hálózat az eszközeid között, WireGuard alapon",
+    "id": "Jaringan mesh pribadi antarperangkat Anda, berbasis WireGuard",
+    "it": "Rete privata mesh tra i tuoi dispositivi, basata su WireGuard",
+    "ja": "WireGuard ベースの、デバイス間のプライベートなメッシュネットワーク",
+    "ko": "WireGuard 기반의 기기 간 사설 메시 네트워크",
+    "lt": "Privatus mesh tinklas tarp jūsų įrenginių, paremtas WireGuard",
+    "ms": "Rangkaian mesh peribadi antara peranti anda, berasaskan WireGuard",
+    "nl": "Privé meshnetwerk tussen je apparaten, gebaseerd op WireGuard",
+    "pl": "Prywatna sieć mesh między Twoimi urządzeniami, oparta na WireGuard",
+    "pt": "Rede privada em malha entre seus dispositivos, baseada no WireGuard",
+    "ro": "Rețea privată mesh între dispozitivele tale, bazată pe WireGuard",
+    "ru": "Частная mesh-сеть между вашими устройствами на основе WireGuard",
+    "sv": "Privat mesh-nätverk mellan dina enheter, baserat på WireGuard",
+    "sw": "Mtandao binafsi wa mesh kati ya vifaa vyako, unaotegemea WireGuard",
+    "th": "เครือข่ายส่วนตัวแบบเมชระหว่างอุปกรณ์ของคุณ โดยใช้ WireGuard",
+    "tr": "Cihazlarınız arasında WireGuard tabanlı özel mesh ağ",
+    "uk": "Приватна mesh-мережа між вашими пристроями на основі WireGuard",
+    "ur": "آپ کے آلات کے درمیان WireGuard پر مبنی نجی میش نیٹ ورک",
+    "vi": "Mạng riêng dạng lưới giữa các thiết bị của bạn, dựa trên WireGuard",
+    "zh-Hans": "基于 WireGuard 的设备间私有网状网络",
+    "zh-Hant": "基於 WireGuard 的裝置間私人網狀網路"
+   },
+   "package": "com.tailscale.ipn",
+   "signer": {
+    "current": [
+     "5cdb295551bfe1a087fed6acda07141c6c929fa7c29bd273a7092813acc434bf"
+    ],
+    "original": "5cdb295551bfe1a087fed6acda07141c6c929fa7c29bd273a7092813acc434bf",
+    "lineage": null
+   },
+   "download": {
+    "host": "pkgs.tailscale.com",
+    "path": "/stable/tailscale-android-universal-{{1}}.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "pkgs.tailscale.com",
+      "path": "/stable/",
+      "source": "body",
+      "max": 262144,
+      "regex": "href=\"tailscale-android-universal-([0-9]{1,3}\\.[0-9]{1,4}\\.[0-9]{1,4})\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 299504230,
+   "max_size": 268435456,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no push declared",
+   "icon": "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"
+  },
+  {
+   "id": "teamviewer",
+   "name": "TeamViewer Remote Control",
+   "vendor": "TeamViewer Germany GmbH",
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "trademark_source": {
+    "url": "https://www.teamviewer.com/en/legal/imprint/",
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
+    "named": "No trademark statement published on teamviewer.com (checked: the EULA, the imprint; /en/legal/trademark/ is 404); the legal entity named on its own legal page instead."
+   },
+   "summary": {
+    "ar": "تحكم في أجهزة كمبيوتر أخرى عن بعد من هذا الجهاز",
+    "az": "Bu cihazdan digər kompüterləri uzaqdan idarə edin",
+    "bg": "Отдалечено управление на други компютри от това устройство",
+    "bn": "এই ডিভাইস থেকে অন্য কম্পিউটার দূর থেকে নিয়ন্ত্রণ করুন",
+    "ca": "Controla altres ordinadors a distància des d'aquest dispositiu",
+    "de": "Andere Computer von diesem Gerät aus fernsteuern",
+    "el": "Απομακρυσμένος έλεγχος άλλων υπολογιστών από αυτή τη συσκευή",
+    "en": "Control other computers remotely from this device",
+    "es": "Controla otras computadoras a distancia desde este dispositivo",
+    "fa": "کنترل از راه دور رایانه های دیگر از این دستگاه",
+    "fi": "Ohjaa muita tietokoneita etänä tältä laitteelta",
+    "fil": "Kontrolin ang ibang computer nang malayuan mula sa device na ito",
+    "fr": "Contrôlez d'autres ordinateurs à distance depuis cet appareil",
+    "hi": "इस डिवाइस से दूसरे कंप्यूटरों को दूर से नियंत्रित करें",
+    "hu": "Más számítógépek távvezérlése erről az eszközről",
+    "id": "Kendalikan komputer lain dari jarak jauh melalui perangkat ini",
+    "it": "Controlla altri computer da remoto da questo dispositivo",
+    "ja": "このデバイスから他のコンピューターをリモート操作",
+    "ko": "이 기기에서 다른 컴퓨터를 원격으로 제어",
+    "lt": "Nuotoliniu būdu valdykite kitus kompiuterius iš šio įrenginio",
+    "ms": "Kawal komputer lain dari jauh melalui peranti ini",
+    "nl": "Bedien andere computers op afstand vanaf dit apparaat",
+    "pl": "Zdalne sterowanie innymi komputerami z tego urządzenia",
+    "pt": "Controle outros computadores remotamente a partir deste dispositivo",
+    "ro": "Controlează alte calculatoare de la distanță de pe acest dispozitiv",
+    "ru": "Удалённое управление другими компьютерами с этого устройства",
+    "sv": "Fjärrstyr andra datorer från den här enheten",
+    "sw": "Dhibiti kompyuta nyingine ukiwa mbali kupitia kifaa hiki",
+    "th": "ควบคุมคอมพิวเตอร์เครื่องอื่นจากระยะไกลผ่านอุปกรณ์นี้",
+    "tr": "Bu cihazdan diğer bilgisayarları uzaktan kontrol edin",
+    "uk": "Віддалене керування іншими комп'ютерами з цього пристрою",
+    "ur": "اس آلے سے دوسرے کمپیوٹرز کو دور سے کنٹرول کریں",
+    "vi": "Điều khiển máy tính khác từ xa bằng thiết bị này",
+    "zh-Hans": "从本设备远程控制其他电脑",
+    "zh-Hant": "從本裝置遠端控制其他電腦"
+   },
+   "package": "com.teamviewer.teamviewer.market.mobile",
+   "signer": {
+    "current": [
+     "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26"
+    ],
+    "original": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+    "lineage": null
+   },
+   "download": {
+    "host": "dl.teamviewer.com",
+    "path": "/mobile/TeamViewer.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 1584340,
+   "max_size": 536870912,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; remote control works without Google services; FCM only for optional notifications",
+   "icon": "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"
+  },
+  {
+   "id": "teamviewerqs",
+   "name": "TeamViewer QuickSupport",
+   "vendor": "TeamViewer Germany GmbH",
+   "trademark_owner": "TeamViewer Germany GmbH",
+   "trademark_source": {
+    "url": "https://www.teamviewer.com/en/legal/imprint/",
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
+    "named": "No trademark statement published on teamviewer.com (checked: the EULA, the imprint; /en/legal/trademark/ is 404); the legal entity named on its own legal page instead."
+   },
+   "summary": {
+    "ar": "اسمح لفني الدعم برؤية هذا الجهاز والتحكم فيه عن بعد",
+    "az": "Dəstək mütəxəssisinə bu cihazı uzaqdan görməyə və idarə etməyə icazə verin",
+    "bg": "Позволете на специалист да вижда и управлява това устройство отдалечено",
+    "bn": "একজন সহায়তাকারীকে এই ডিভাইস দূর থেকে দেখতে ও নিয়ন্ত্রণ করতে দিন",
+    "ca": "Permet que un tècnic vegi i controli aquest dispositiu a distància",
+    "de": "Einem Helfer erlauben, dieses Gerät aus der Ferne zu sehen und zu steuern",
+    "el": "Επιτρέψτε σε έναν τεχνικό να βλέπει και να ελέγχει αυτή τη συσκευή απομακρυσμένα",
+    "en": "Let a supporter view and control this device remotely",
+    "es": "Permite que un técnico vea y controle este dispositivo a distancia",
+    "fa": "به پشتیبان اجازه دهید این دستگاه را از راه دور ببیند و کنترل کند",
+    "fi": "Anna tukihenkilön nähdä ja ohjata tätä laitetta etänä",
+    "fil": "Hayaang makita at makontrol ng isang tagasuporta ang device na ito nang malayuan",
+    "fr": "Permettez à un technicien de voir et contrôler cet appareil à distance",
+    "hi": "किसी सहायक को इस डिवाइस को दूर से देखने और नियंत्रित करने दें",
+    "hu": "Engedd, hogy egy segítő távolról lássa és vezérelje ezt az eszközt",
+    "id": "Izinkan teknisi melihat dan mengendalikan perangkat ini dari jarak jauh",
+    "it": "Consenti a un tecnico di vedere e controllare questo dispositivo da remoto",
+    "ja": "サポート担当者がこのデバイスをリモートで表示・操作できるようにする",
+    "ko": "지원 담당자가 이 기기를 원격으로 보고 제어할 수 있도록 허용",
+    "lt": "Leiskite pagalbininkui nuotoliniu būdu matyti ir valdyti šį įrenginį",
+    "ms": "Benarkan juruteknik melihat dan mengawal peranti ini dari jauh",
+    "nl": "Laat een helper dit apparaat op afstand bekijken en bedienen",
+    "pl": "Pozwól pomocnikowi zdalnie widzieć to urządzenie i nim sterować",
+    "pt": "Permita que um técnico veja e controle este dispositivo remotamente",
+    "ro": "Permite unui tehnician să vadă și să controleze acest dispozitiv de la distanță",
+    "ru": "Позвольте специалисту видеть это устройство и управлять им удалённо",
+    "sv": "Låt en supportperson se och styra den här enheten på distans",
+    "sw": "Ruhusu msaidizi aone na kudhibiti kifaa hiki akiwa mbali",
+    "th": "อนุญาตให้ผู้ช่วยเหลือดูและควบคุมอุปกรณ์นี้จากระยะไกล",
+    "tr": "Bir destek uzmanının bu cihazı uzaktan görmesine ve kontrol etmesine izin verin",
+    "uk": "Дозвольте фахівцю бачити цей пристрій і керувати ним віддалено",
+    "ur": "کسی معاون کو اس آلے کو دور سے دیکھنے اور کنٹرول کرنے دیں",
+    "vi": "Cho phép người hỗ trợ xem và điều khiển thiết bị này từ xa",
+    "zh-Hans": "让技术支持人员远程查看和控制本设备",
+    "zh-Hant": "讓技術支援人員遠端檢視和控制本裝置"
+   },
+   "package": "com.teamviewer.quicksupport.market",
+   "signer": {
+    "current": [
+     "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26"
+    ],
+    "original": "a7d99ff485f0c55fd4f1f9cc35cb08a1b74eb995fc3f0524318ff662f8d3cd26",
+    "lineage": null
+   },
+   "download": {
+    "host": "dl.teamviewer.com",
+    "path": "/mobile/TeamViewerQS.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 1584325,
+   "max_size": 134217728,
+   "gms": "none",
+   "gms_reason": "manifest declares: Play Core; no push declared",
+   "icon": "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"
+  },
+  {
+   "id": "wikipedia",
+   "name": "Wikipedia",
+   "vendor": "Wikimedia Foundation, Inc.",
+   "trademark_owner": "Wikimedia Foundation, Inc.",
+   "trademark_source": {
+    "url": "https://en.wikipedia.org/wiki/Wikipedia",
+    "quote": "Wikipedia® is a registered trademark of the Wikimedia Foundation, Inc.",
+    "named": null
+   },
+   "summary": {
+    "ar": "الموسوعة الحرة: اقرأ المقالات وابحث فيها",
+    "az": "Azad ensiklopediya: məqalələri oxuyun və axtarın",
+    "bg": "Свободната енциклопедия: четете и търсете статии",
+    "bn": "মুক্ত বিশ্বকোষ: নিবন্ধ পড়ুন ও খুঁজুন",
+    "ca": "L'enciclopèdia lliure: llegeix i cerca articles",
+    "de": "Die freie Enzyklopädie: Artikel lesen und durchsuchen",
+    "el": "Η ελεύθερη εγκυκλοπαίδεια: διαβάστε και αναζητήστε άρθρα",
+    "en": "The free encyclopedia: read and search articles",
+    "es": "La enciclopedia libre: lee y busca artículos",
+    "fa": "دانشنامه آزاد: مقاله ها را بخوانید و جستجو کنید",
+    "fi": "Vapaa tietosanakirja: lue ja hae artikkeleita",
+    "fil": "Ang malayang ensiklopedya: magbasa at maghanap ng mga artikulo",
+    "fr": "L'encyclopédie libre : lisez et recherchez des articles",
+    "hi": "मुक्त विश्वकोश: लेख पढ़ें और खोजें",
+    "hu": "A szabad enciklopédia: cikkek olvasása és keresése",
+    "id": "Ensiklopedia bebas: baca dan cari artikel",
+    "it": "L'enciclopedia libera: leggi e cerca articoli",
+    "ja": "フリー百科事典：記事を読む・検索する",
+    "ko": "자유 백과사전: 문서 읽기 및 검색",
+    "lt": "Laisvoji enciklopedija: skaitykite ir ieškokite straipsnių",
+    "ms": "Ensiklopedia bebas: baca dan cari artikel",
+    "nl": "De vrije encyclopedie: artikelen lezen en zoeken",
+    "pl": "Wolna encyklopedia: czytaj i wyszukuj artykuły",
+    "pt": "A enciclopédia livre: leia e pesquise artigos",
+    "ro": "Enciclopedia liberă: citește și caută articole",
+    "ru": "Свободная энциклопедия: читайте и ищите статьи",
+    "sv": "Den fria encyklopedin: läs och sök artiklar",
+    "sw": "Kamusi elezo huru: soma na tafuta makala",
+    "th": "สารานุกรมเสรี: อ่านและค้นหาบทความ",
+    "tr": "Özgür ansiklopedi: makaleleri okuyun ve arayın",
+    "uk": "Вільна енциклопедія: читайте та шукайте статті",
+    "ur": "آزاد دائرۃ المعارف: مضامین پڑھیں اور تلاش کریں",
+    "vi": "Bách khoa toàn thư mở: đọc và tìm kiếm bài viết",
+    "zh-Hans": "自由的百科全书：阅读和搜索条目",
+    "zh-Hant": "自由的百科全書：閱讀和搜尋條目"
+   },
+   "package": "org.wikipedia",
+   "signer": {
+    "current": [
+     "f540e937419a1fe308e33531359c23ce19dfd84a6601e2ef85c217c823a7087f"
+    ],
+    "original": "f540e937419a1fe308e33531359c23ce19dfd84a6601e2ef85c217c823a7087f",
+    "lineage": null
+   },
+   "download": {
+    "host": "releases.wikimedia.org",
+    "path": "/mobile/android/wikipedia/stable/{{1}}",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "releases.wikimedia.org",
+      "path": "/mobile/android/wikipedia/stable/?C=M;O=D",
+      "source": "body",
+      "max": 1048576,
+      "regex": "href=\"(wikipedia-[0-9]{5,6}-r-20[0-9]{2}-[0-9]{2}-[0-9]{2}\\.apk)\""
+     }
+    ]
+   },
+   "version_code_floor": 50624,
+   "max_size": 268435456,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google Pay; notifications are optional; nothing else depends on Google services",
+   "icon": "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"
+  },
+  {
+   "id": "briar",
+   "name": "Briar",
+   "vendor": "Briar Project",
+   "trademark_owner": "Sublime Software Ltd",
+   "trademark_source": {
+    "url": "https://briarproject.org/copyright/",
+    "quote": "All other content on this website is (c) 2024 Sublime Software Ltd.",
+    "named": "No trademark statement published on briarproject.org (checked: home, /copyright/); the legal entity named on its own legal page instead. This is the site-content copyright holder."
+   },
+   "summary": {
+    "ar": "تطبيق مراسلة من نظير إلى نظير عبر Tor أو Wi-Fi أو Bluetooth دون خوادم",
+    "az": "Tor, Wi-Fi və ya Bluetooth üzərindən serversiz eşlər arası mesajlaşma",
+    "bg": "Месинджър от точка до точка през Tor, Wi-Fi или Bluetooth, без сървъри",
+    "bn": "Tor, Wi-Fi বা Bluetooth-এর মাধ্যমে পিয়ার-টু-পিয়ার মেসেঞ্জার, কোনো সার্ভার ছাড়া",
+    "ca": "Missatgeria entre iguals per Tor, Wi-Fi o Bluetooth, sense servidors",
+    "de": "Peer-to-Peer-Messenger über Tor, WLAN oder Bluetooth, ohne Server",
+    "el": "Ομότιμη εφαρμογή μηνυμάτων μέσω Tor, Wi-Fi ή Bluetooth, χωρίς διακομιστές",
+    "en": "Peer-to-peer messenger over Tor, Wi-Fi or Bluetooth, without servers",
+    "es": "Mensajería entre pares por Tor, Wi-Fi o Bluetooth, sin servidores",
+    "fa": "پیام رسان همتا به همتا از طریق Tor، Wi-Fi یا Bluetooth، بدون سرور",
+    "fi": "Vertaisverkon viestisovellus Torin, Wi-Fin tai Bluetoothin kautta ilman palvelimia",
+    "fil": "Peer-to-peer na messenger sa Tor, Wi-Fi o Bluetooth, walang server",
+    "fr": "Messagerie pair à pair via Tor, Wi-Fi ou Bluetooth, sans serveurs",
+    "hi": "Tor, Wi-Fi या Bluetooth पर पीयर-टू-पीयर मैसेंजर, बिना सर्वर के",
+    "hu": "Peer-to-peer üzenetküldő Toron, Wi-Fin vagy Bluetoothon keresztül, szerverek nélkül",
+    "id": "Aplikasi pesan peer-to-peer lewat Tor, Wi-Fi, atau Bluetooth, tanpa server",
+    "it": "Messaggistica peer-to-peer tramite Tor, Wi-Fi o Bluetooth, senza server",
+    "ja": "Tor、Wi-Fi、Bluetooth で通信するサーバー不要の P2P メッセンジャー",
+    "ko": "Tor, Wi-Fi 또는 Bluetooth로 작동하는 서버 없는 P2P 메신저",
+    "lt": "Lygiarangių pokalbių programėlė per Tor, Wi-Fi ar Bluetooth, be serverių",
+    "ms": "Aplikasi pesanan rakan ke rakan melalui Tor, Wi-Fi atau Bluetooth, tanpa pelayan",
+    "nl": "Peer-to-peer messenger via Tor, wifi of Bluetooth, zonder servers",
+    "pl": "Komunikator peer-to-peer przez Tor, Wi-Fi lub Bluetooth, bez serwerów",
+    "pt": "Mensageiro ponto a ponto via Tor, Wi-Fi ou Bluetooth, sem servidores",
+    "ro": "Mesagerie peer-to-peer prin Tor, Wi-Fi sau Bluetooth, fără servere",
+    "ru": "P2P-мессенджер через Tor, Wi-Fi или Bluetooth, без серверов",
+    "sv": "Peer-to-peer-meddelandeapp via Tor, wifi eller Bluetooth, utan servrar",
+    "sw": "Programu ya ujumbe ya rika kwa rika kupitia Tor, Wi-Fi au Bluetooth, bila seva",
+    "th": "แอปส่งข้อความแบบเพียร์ทูเพียร์ผ่าน Tor, Wi-Fi หรือ Bluetooth โดยไม่ใช้เซิร์ฟเวอร์",
+    "tr": "Tor, Wi-Fi veya Bluetooth üzerinden sunucusuz eşler arası mesajlaşma",
+    "uk": "P2P-месенджер через Tor, Wi-Fi або Bluetooth, без серверів",
+    "ur": "Tor، Wi-Fi یا Bluetooth کے ذریعے پیئر ٹو پیئر میسنجر، سرورز کے بغیر",
+    "vi": "Ứng dụng nhắn tin ngang hàng qua Tor, Wi-Fi hoặc Bluetooth, không cần máy chủ",
+    "zh-Hans": "通过 Tor、Wi-Fi 或蓝牙通信的点对点即时通讯，无需服务器",
+    "zh-Hant": "透過 Tor、Wi-Fi 或藍牙通訊的點對點即時通訊，無需伺服器"
+   },
+   "package": "org.briarproject.briar.android",
+   "signer": {
+    "current": [
+     "501ddf14a6ecf904fb20285c56a565cb987a867f91572ee33c2d43771cca4e37"
+    ],
+    "original": "501ddf14a6ecf904fb20285c56a565cb987a867f91572ee33c2d43771cca4e37",
+    "lineage": null
+   },
+   "download": {
+    "host": "briarproject.org",
+    "path": "/apk/briar.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 10524,
+   "max_size": 134217728,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; peer-to-peer over Tor, no Google components",
+   "icon": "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"
+  },
+  {
+   "id": "mullvad",
+   "name": "Mullvad VPN",
+   "vendor": "Mullvad VPN AB",
+   "trademark_owner": "Mullvad VPN AB",
+   "trademark_source": {
+    "url": "https://mullvad.net/en/press",
+    "quote": "The legal entity operating Mullvad is Mullvad VPN AB",
+    "named": "No trademark statement published on mullvad.net (checked: terms of service, about, press; /en/help/trademark is 404); the legal entity named on its own legal page instead."
+   },
+   "summary": {
+    "ar": "خدمة VPN من Mullvad",
+    "az": "Mullvad-ın VPN xidməti",
+    "bg": "VPN услуга от Mullvad",
+    "bn": "Mullvad-এর VPN পরিষেবা",
+    "ca": "Servei de VPN de Mullvad",
+    "de": "VPN-Dienst von Mullvad",
+    "el": "Υπηρεσία VPN της Mullvad",
+    "en": "VPN service by Mullvad",
+    "es": "Servicio de VPN de Mullvad",
+    "fa": "سرویس VPN از Mullvad",
+    "fi": "Mullvadin VPN-palvelu",
+    "fil": "VPN service ng Mullvad",
+    "fr": "Service VPN de Mullvad",
+    "hi": "Mullvad की VPN सेवा",
+    "hu": "A Mullvad VPN-szolgáltatása",
+    "id": "Layanan VPN dari Mullvad",
+    "it": "Servizio VPN di Mullvad",
+    "ja": "Mullvad の VPN サービス",
+    "ko": "Mullvad의 VPN 서비스",
+    "lt": "Bendrovės Mullvad VPN paslauga",
+    "ms": "Perkhidmatan VPN oleh Mullvad",
+    "nl": "VPN-dienst van Mullvad",
+    "pl": "Usługa VPN od Mullvad",
+    "pt": "Serviço de VPN da Mullvad",
+    "ro": "Serviciu VPN de la Mullvad",
+    "ru": "VPN-сервис от Mullvad",
+    "sv": "VPN-tjänst från Mullvad",
+    "sw": "Huduma ya VPN kutoka Mullvad",
+    "th": "บริการ VPN จาก Mullvad",
+    "tr": "Mullvad'ın VPN hizmeti",
+    "uk": "VPN-сервіс від Mullvad",
+    "ur": "Mullvad کی VPN سروس",
+    "vi": "Dịch vụ VPN của Mullvad",
+    "zh-Hans": "Mullvad 提供的 VPN 服务",
+    "zh-Hant": "Mullvad 提供的 VPN 服務"
+   },
+   "package": "net.mullvad.mullvadvpn",
+   "signer": {
+    "current": [
+     "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb"
+    ],
+    "original": "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb",
+    "lineage": null
+   },
+   "download": {
+    "host": "cdn.mullvad.net",
+    "path": "/app/android/releases/{{1}}/MullvadVPN-{{1}}.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "mullvad.net",
+      "path": "/en/download/app/apk/latest",
+      "source": "location",
+      "max": 65536,
+      "regex": "^https://cdn\\.mullvad\\.net/app/android/releases/([0-9]{4}\\.[0-9]{1,2})/MullvadVPN-\\1\\.apk$"
+     }
+    ]
+   },
+   "version_code_floor": 26129000,
+   "max_size": 134217728,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
+   "icon": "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"
+  },
+  {
+   "id": "vivaldi",
+   "name": "Vivaldi",
+   "vendor": "Vivaldi Technologies AS",
+   "trademark_owner": "Vivaldi Technologies AS",
+   "trademark_source": {
+    "url": "https://vivaldi.com/privacy/browser/",
+    "quote": "At Vivaldi Technologies AS (“Vivaldi AS”), protecting your privacy is a top priority.",
+    "named": "No trademark statement published on vivaldi.com (checked: /legal/, /trademark/, /legal/trademark-policy/ are 404; the EULA and privacy pages); the legal entity named on its own legal page instead."
+   },
+   "summary": {
+    "ar": "متصفح ويب من Vivaldi",
+    "az": "Vivaldi-nin veb brauzeri",
+    "bg": "Уеб браузър от Vivaldi",
+    "bn": "Vivaldi-এর ওয়েব ব্রাউজার",
+    "ca": "Navegador web de Vivaldi",
+    "de": "Webbrowser von Vivaldi",
+    "el": "Πρόγραμμα περιήγησης της Vivaldi",
+    "en": "Web browser by Vivaldi",
+    "es": "Navegador web de Vivaldi",
+    "fa": "مرورگر وب از Vivaldi",
+    "fi": "Vivaldin verkkoselain",
+    "fil": "Web browser ng Vivaldi",
+    "fr": "Navigateur web de Vivaldi",
+    "hi": "Vivaldi का वेब ब्राउज़र",
+    "hu": "A Vivaldi webböngészője",
+    "id": "Peramban web dari Vivaldi",
+    "it": "Browser web di Vivaldi",
+    "ja": "Vivaldi のウェブブラウザ",
+    "ko": "Vivaldi의 웹 브라우저",
+    "lt": "Bendrovės Vivaldi interneto naršyklė",
+    "ms": "Pelayar web oleh Vivaldi",
+    "nl": "Webbrowser van Vivaldi",
+    "pl": "Przeglądarka internetowa Vivaldi",
+    "pt": "Navegador web da Vivaldi",
+    "ro": "Browser web de la Vivaldi",
+    "ru": "Веб-браузер от Vivaldi",
+    "sv": "Webbläsare från Vivaldi",
+    "sw": "Kivinjari cha wavuti kutoka Vivaldi",
+    "th": "เว็บเบราว์เซอร์จาก Vivaldi",
+    "tr": "Vivaldi'nin web tarayıcısı",
+    "uk": "Веббраузер від Vivaldi",
+    "ur": "Vivaldi کا ویب براؤزر",
+    "vi": "Trình duyệt web của Vivaldi",
+    "zh-Hans": "Vivaldi 网页浏览器",
+    "zh-Hant": "Vivaldi 網頁瀏覽器"
+   },
+   "package": "com.vivaldi.browser",
+   "signer": {
+    "current": [
+     "e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e"
+    ],
+    "original": "e8a78544655ba8c09817f732768f5689b1662ec4b2bc5a0bc0ec138d33ca3d1e",
+    "lineage": null
+   },
+   "download": {
+    "host": "downloads.vivaldi.com",
+    "path": "/stable/Vivaldi.{{1}}_x86-64.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "vivaldi.com",
+      "path": "/download/",
+      "source": "body",
+      "max": 1048576,
+      "regex": "href=\"https://downloads\\.vivaldi\\.com/stable/Vivaldi\\.([0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,6}\\.[0-9]{1,6})_x86-64\\.apk\""
+     }
+    ]
+   },
+   "version_code_floor": 741920139,
+   "max_size": 1073741824,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; Chromium-based; sync and browsing work without Google services",
+   "icon": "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"
+  },
+  {
+   "id": "wireguard",
+   "name": "WireGuard",
+   "vendor": "WireGuard LLC",
+   "trademark_owner": "Jason A. Donenfeld",
+   "trademark_source": {
+    "url": "https://www.wireguard.com/",
+    "quote": "\"WireGuard\" and the \"WireGuard\" logo are registered trademarks of Jason A. Donenfeld.",
+    "named": null
+   },
+   "summary": {
+    "ar": "عميل نفق VPN لخوادم WireGuard",
+    "az": "WireGuard serverləri üçün VPN tunel müştərisi",
+    "bg": "VPN тунел клиент за WireGuard сървъри",
+    "bn": "WireGuard সার্ভারের জন্য VPN টানেল ক্লায়েন্ট",
+    "ca": "Client de túnel VPN per a servidors WireGuard",
+    "de": "VPN-Tunnel-Client für WireGuard-Server",
+    "el": "Πρόγραμμα-πελάτης σήραγγας VPN για διακομιστές WireGuard",
+    "en": "VPN tunnel client for WireGuard servers",
+    "es": "Cliente de túnel VPN para servidores WireGuard",
+    "fa": "کلاینت تونل VPN برای سرورهای WireGuard",
+    "fi": "VPN-tunneliasiakas WireGuard-palvelimille",
+    "fil": "VPN tunnel client para sa mga WireGuard server",
+    "fr": "Client de tunnel VPN pour serveurs WireGuard",
+    "hi": "WireGuard सर्वरों के लिए VPN टनल क्लाइंट",
+    "hu": "VPN-alagútkliens WireGuard-szerverekhez",
+    "id": "Klien terowongan VPN untuk server WireGuard",
+    "it": "Client di tunnel VPN per server WireGuard",
+    "ja": "WireGuard サーバー用の VPN トンネルクライアント",
+    "ko": "WireGuard 서버용 VPN 터널 클라이언트",
+    "lt": "VPN tunelio klientas WireGuard serveriams",
+    "ms": "Klien terowong VPN untuk pelayan WireGuard",
+    "nl": "VPN-tunnelclient voor WireGuard-servers",
+    "pl": "Klient tunelu VPN dla serwerów WireGuard",
+    "pt": "Cliente de túnel VPN para servidores WireGuard",
+    "ro": "Client de tunel VPN pentru servere WireGuard",
+    "ru": "Клиент VPN-туннеля для серверов WireGuard",
+    "sv": "VPN-tunnelklient för WireGuard-servrar",
+    "sw": "Mteja wa handaki la VPN kwa seva za WireGuard",
+    "th": "ไคลเอนต์อุโมงค์ VPN สำหรับเซิร์ฟเวอร์ WireGuard",
+    "tr": "WireGuard sunucuları için VPN tünel istemcisi",
+    "uk": "Клієнт VPN-тунелю для серверів WireGuard",
+    "ur": "WireGuard سرورز کے لیے VPN ٹنل کلائنٹ",
+    "vi": "Ứng dụng khách đường hầm VPN cho máy chủ WireGuard",
+    "zh-Hans": "用于 WireGuard 服务器的 VPN 隧道客户端",
+    "zh-Hant": "用於 WireGuard 伺服器的 VPN 通道用戶端"
+   },
+   "package": "com.wireguard.android",
+   "signer": {
+    "current": [
+     "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127"
+    ],
+    "original": "84a13fa2c4e0064b0c11654b8a86574b7a9b9352a3834cee32455b061c3d4127",
+    "lineage": null
+   },
+   "download": {
+    "host": "download.wireguard.com",
+    "path": "/android-client/{{1}}",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "download.wireguard.com",
+      "path": "/android-client/",
+      "source": "body",
+      "max": 65536,
+      "regex": "href=\"(com\\.wireguard\\.android-1\\.0\\.[0-9]{8}\\.apk)\""
+     }
+    ]
+   },
+   "version_code_floor": 519,
+   "max_size": 67108864,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
+   "icon": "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"
+  },
+  {
+   "id": "surfshark",
+   "name": "Surfshark VPN",
+   "vendor": "Surfshark B.V.",
+   "trademark_owner": "Surfshark B.V.",
+   "trademark_source": {
+    "url": "https://surfshark.com/terms-of-service",
+    "quote": "You are forbidden from registration, adoption, or any other use of trademarks, trade names, symbols, or signs that are either identical or confusingly similar to any trademarks owned by Surfshark and/or its affiliated companies.",
+    "named": "Your contract is concluded with Surfshark B.V., a company established in the Netherlands."
+   },
+   "summary": {
+    "ar": "خدمة VPN من Surfshark",
+    "az": "Surfshark-ın VPN xidməti",
+    "bg": "VPN услуга от Surfshark",
+    "bn": "Surfshark-এর VPN পরিষেবা",
+    "ca": "Servei de VPN de Surfshark",
+    "de": "VPN-Dienst von Surfshark",
+    "el": "Υπηρεσία VPN της Surfshark",
+    "en": "VPN service by Surfshark",
+    "es": "Servicio de VPN de Surfshark",
+    "fa": "سرویس VPN از Surfshark",
+    "fi": "Surfsharkin VPN-palvelu",
+    "fil": "VPN service ng Surfshark",
+    "fr": "Service VPN de Surfshark",
+    "hi": "Surfshark की VPN सेवा",
+    "hu": "A Surfshark VPN-szolgáltatása",
+    "id": "Layanan VPN dari Surfshark",
+    "it": "Servizio VPN di Surfshark",
+    "ja": "Surfshark の VPN サービス",
+    "ko": "Surfshark의 VPN 서비스",
+    "lt": "Bendrovės Surfshark VPN paslauga",
+    "ms": "Perkhidmatan VPN oleh Surfshark",
+    "nl": "VPN-dienst van Surfshark",
+    "pl": "Usługa VPN od Surfshark",
+    "pt": "Serviço de VPN da Surfshark",
+    "ro": "Serviciu VPN de la Surfshark",
+    "ru": "VPN-сервис от Surfshark",
+    "sv": "VPN-tjänst från Surfshark",
+    "sw": "Huduma ya VPN kutoka Surfshark",
+    "th": "บริการ VPN จาก Surfshark",
+    "tr": "Surfshark'ın VPN hizmeti",
+    "uk": "VPN-сервіс від Surfshark",
+    "ur": "Surfshark کی VPN سروس",
+    "vi": "Dịch vụ VPN của Surfshark",
+    "zh-Hans": "Surfshark 提供的 VPN 服务",
+    "zh-Hant": "Surfshark 提供的 VPN 服務"
+   },
+   "package": "com.surfshark.vpnclient.android",
+   "signer": {
+    "current": [
+     "4a0dc39f29beeeed408f8c33acbb3b18c14eac24a76208aa566e5cab8f3e3726"
+    ],
+    "original": "4a0dc39f29beeeed408f8c33acbb3b18c14eac24a76208aa566e5cab8f3e3726",
+    "lineage": null
+   },
+   "download": {
+    "host": "downloads.surfshark.com",
+    "path": "/android/Surfshark.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "fixed"
+   },
+   "version_code_floor": 310053246,
+   "max_size": 536870912,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Google sign-in, Play Core; no push needed for the VPN",
+   "icon": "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"
+  },
+  {
+   "id": "thunderbird",
+   "name": "Thunderbird",
+   "vendor": "MZLA Technologies Corporation",
+   "trademark_owner": "Mozilla.org",
+   "trademark_source": {
+    "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
+    "quote": "For all of the above Mozilla trademarks, sample attribution notices are as follows. For example, if using the Firefox wordmark: “Firefox is a trademark of Mozilla.org in the U.S. and other countries.”",
+    "named": null
+   },
+   "summary": {
+    "ar": "عميل بريد إلكتروني لحساباتك الحالية",
+    "az": "Mövcud hesablarınız üçün e-poçt müştərisi",
+    "bg": "Имейл клиент за вашите съществуващи акаунти",
+    "bn": "আপনার বিদ্যমান অ্যাকাউন্টগুলোর জন্য ইমেল ক্লায়েন্ট",
+    "ca": "Client de correu per als teus comptes existents",
+    "de": "E-Mail-Programm für deine bestehenden Konten",
+    "el": "Πρόγραμμα email για τους υπάρχοντες λογαριασμούς σας",
+    "en": "Email client for your existing accounts",
+    "es": "Cliente de correo para tus cuentas existentes",
+    "fa": "برنامه ایمیل برای حساب های فعلی شما",
+    "fi": "Sähköpostiohjelma olemassa oleville tileillesi",
+    "fil": "Email client para sa iyong mga kasalukuyang account",
+    "fr": "Client de messagerie pour vos comptes existants",
+    "hi": "आपके मौजूदा खातों के लिए ईमेल क्लाइंट",
+    "hu": "E-mail-kliens a meglévő fiókjaidhoz",
+    "id": "Klien email untuk akun Anda yang sudah ada",
+    "it": "Client email per i tuoi account esistenti",
+    "ja": "既存のアカウントで使えるメールクライアント",
+    "ko": "기존 계정을 위한 이메일 클라이언트",
+    "lt": "El. pašto programa jūsų esamoms paskyroms",
+    "ms": "Klien e-mel untuk akaun sedia ada anda",
+    "nl": "E-mailprogramma voor je bestaande accounts",
+    "pl": "Klient poczty dla Twoich istniejących kont",
+    "pt": "Cliente de e-mail para suas contas existentes",
+    "ro": "Client de e-mail pentru conturile tale existente",
+    "ru": "Почтовый клиент для ваших существующих аккаунтов",
+    "sv": "E-postklient för dina befintliga konton",
+    "sw": "Programu ya barua pepe kwa akaunti zako zilizopo",
+    "th": "โปรแกรมอีเมลสำหรับบัญชีที่คุณมีอยู่แล้ว",
+    "tr": "Mevcut hesaplarınız için e-posta istemcisi",
+    "uk": "Поштовий клієнт для ваших наявних облікових записів",
+    "ur": "آپ کے موجودہ اکاؤنٹس کے لیے ای میل کلائنٹ",
+    "vi": "Ứng dụng email cho các tài khoản hiện có của bạn",
+    "zh-Hans": "用于现有账户的电子邮件客户端",
+    "zh-Hant": "用於現有帳號的電子郵件用戶端"
+   },
+   "package": "net.thunderbird.android",
+   "signer": {
+    "current": [
+     "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1"
+    ],
+    "original": "b6524779b3dbbc5ac17a5ac271ddb29dcfbf723578c238e03c3c217811356dd1",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/thunderbird/thunderbird-android/releases/download/{{1}}/{{2}}",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/thunderbird/thunderbird-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/thunderbird/thunderbird-android/releases/tag/(THUNDERBIRD_[0-9]{1,3}_[0-9]{1,3}(?:_[0-9]{1,3})?)$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/thunderbird/thunderbird-android/releases/expanded_assets/{{1}}",
+      "source": "body",
+      "regex": "href=\"/thunderbird/thunderbird-android/releases/download/{{1}}/(thunderbird-[0-9]{1,3}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 35,
+   "max_size": 33554432,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; polls/IMAP IDLE itself",
+   "icon": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAADAFBMVEUAAAARdtYVg+X0+v4LW7IObMrI5f0OY7kTfuGx2vu74f4uedkBVaulnPdPhuUAAP+Wx/ACfv1rh+YwiemHuulxlPCpqf6to/4A//+TmPQXgN4uhNkAf3+jy/ALWrIAqv8KWrIKW7IRetUTd9MSd9Yak/oFSZhHft2lm/YAP78KWrFrqej///8LWrITedVXk/AAf79Fhs9/f/8AVf8SeNQQddSa0/0AAH8LWrEOZLsZhucYh+gYiOmdmfOTpPqknPcLZLQEatATdtZRl9h5teuamfWdmPMAZpkOY7w3keRPfOFXpOpuo9iVle4OYrgOYrsWgNwYiOoZjO0Xh+YAmcwakvQakPMAqqouZ6c2dLaqnPi/v//E3fT/f/8NYrgPaskPa8cTf+ISfeMcl/wgWJwmbsSemvaUmPWlmvajm/f7/f4AAFUAJG0AP38ATpwATLIBTaIAX58IUJ8AX8APb8MTfuASfOEUf+MXgdwWgt8bje4fn/8dlfcbmPgqf9QifN85hMwzmcxVVapVVf9Vf9RKg+ZAhuhVqtRVqv9/f79qhN1hgeNpnc5mmf9pkfCAiuOZmcyEsd2/f/+mm/Onmfa6oPnOnfLEpf/P3+/Z5/bZ8P//qv/h7/oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADSAT6QAAABAHRSTlMA/v7+/v7+/v7///8F+/4B/wP+/v/+A/4B/P3/Av+QAy1NFHDT////jwS0/wNurP4E/wIDMEr/As+JTJCuTP/PEQmW//8vbgXM/////xlXdFYUcsgFc5AD//9SBP8CNnKvLtAt//+ux3ehyAMHBA0K/wj/dkBbibK7yS8IRs4GUpwFAwMGH6EGAwT/n/8Fxv8F/wQXOlYVShC2/wP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAxMohUAAAB1FJREFUeNrtmfdD2zgUxyVHlmxixzZJICEJIwNaEmZbSgsttNBe97y7Xnd713V777333uOPvSfb8ZSTtPDTHd9fgDj+fPXe05Mlg9CWtrSl/7OMVmvg8g8DoMuXv7zaMjYXPv/TfPSzgYHWZuHnbfi3Jw/tO7zN1r1Lvwzwz+YHNiOO+asQwaHDd1Z0fZBrP6hYLK5s+/U3HsdGLVoDCB06vMLZxfxMJpuVHGUzM/nik7//jdAXG+Jz/JNA1/MzbbQrRVGkbP7upRayjI3wT27TB/ViPkJ3LTCWMt9d6nWiCPn7VgA/I8LzEGyL7GefFgq9OIwI+Idh+PmsksTnP+rTy++jHgyMp5FRiPEHdT2D8dDQkJhff+3Vm1XU2+jPvbsXhQfyMdqn23xHgvwor9+E75Utq7uBhZYbjeVq0GG+9bPNL61XciUsyr8Cnz6+C6EdvRS4cF6SGsuWVggkaNug3o9LNJVKmYqQz+NSpqs9OBjoLL+vsYQsf6U5qetFLJvATx0X8RU3dRCE1b0Ee51b97ZHAw12b1Cfw9LRCqXNDnwMwdW6zqIRtOTc++ZIwW8wvejO/8QEcdXrdVyzdndxuAAlkPhsPGO3AzQY79+kBg7ylV3WbHXngc74HZChIS4sTfN8Ah8aACLICxzCfKzUe5ikGnqDG9g3VNHuj9Ah3eZnsvEmiPDhUg3NFrpV4Iw05H/9w9bA3UGOxyEl8PmYDKtLk50dkjzMQfSJ3cH5NI5KEfOVg5CCTj0wok1L/tfrO646HcYlO/KjEPBBVsdG0FBNCgWM0J3Bfg7HpbVmDtRcK2HXRchXaoKV2E+QsTP89Z3ovRXoYLyWu5LyRM0ZLLsOMQNcT5qlBYNXYDoUAN6FPl9JyycCdNdj3bYQ8Pk9iSFcQJEAcK2Fvj5OUwLRJhY7QJkvCFe4pRo6gKaDX4VU19Aff6YSVMEyFqoqeOLuQE9I9VlUDdL5jHm59VQqUbQkdtglmKkWekSCitZCeNAHHfhJDsp1NBuvMFoegnxMh/GyTFMdRUUBKDfiC3YBvS3xCVYP4pnMKqkuMkUhyM/EAihDCXjy6i49gxnXXKqr5gQGbBSA0QZ+hxtMO8Nn/TOSbWDSbimipshgLFZlu8bt5LCJvMQNSInSPtqZT2lJkKIptD1i8HDAgN3Ws47Bib8oVa8k81UVDJpCg4diBo9Ksstn30MAtoHJR6iqHfmCHMnycMxghBu4/DQPQIJfmA1IdFDdy0IDLW7QcPnsK50/rDAhrgE1hQ4V96rAgIkMlhounxXzEQPVFLSD6V4UGDCBwaxjwPlpfcZ+3voGAod/zApNMpAJpOjZWJHPNZzeIhN6xjZghPiQiAM1vQDiRQaD+CyyPAPWX3QMZEJynoGaCzrQnM+nzfBiIWNG2FRstYPtaENqGzjbK0xeOEEDDqaYH2k0yDMhZCzWaBZ6y5mZjOXbe1A2PkdFDpzfR8UZgicIN4ivRfaOneeIMG+DiF9iasCg7cD5gQCOyuHxy1A7ogkeacZ5O0cBA4mM/0jDDrAwqWH+upxOhx+CwF80RBu6pQakHez78xnXAI9fpCEHk++LQnwTp235fCAI2oA3wl5napKMZwAh5Ghf0KEC09Pn91G1lI4aEGGNeRGqTvuSuRnPAI8/Rvt8qY68v6nZ5qdDfCiB4ARSRstOCGnfQJLHT1A1bOH92teXK6UnInzbYFL4nmCW79p5CLczGf+cQcZNqooEDvmJY5mJiYkYn0wJMsQf+1UsYehflg0YSOSW2ieiV5qZYxkQd4jwxRnij+WD/KEGOcoGDKAMQQcnTZVc3sFzBfiMOBmyEk4ezr6UyL6BooQdKrnc/v35fD+Xgw+O3w1gNOkE0t5ZE8/AOcGQW7m2Q/NYf1Du8MP8RaPQ5Wwgy6FXQApU+hvXwMymMz6+3cMhPhlLPkJBFZTAEc87wvOWNp0gTL4ZDfRWnD8ZW+cCIRSq/gEveMRToPRzvIcXVPNo/BEf5EMFrI4HtPABz38FwS1yC+rCwkIzfCoI84XLUGC90NAN+3ZY1qNHVAUW+otr6yaYHM9i77AZGf/iarnjS8eyccDdfsl2ELFssPTcWtM0148fLeFof3VNkJOkV7zdOxYdIe2rOF0S86c6H8Kdo9R1//ghPkS6ZPcB6bZvDwXwYtjT3uIxJuMuCuAJm7S0Xt76cgfmqZNFcPSc/7zR01tlwwo5JHmEcm/zn+vQYtFF6XTIATzkKJwREuG/iHb3yOcxnJIjFo6NWx0S1zDqnW/X4dqRqAPppDFUvr+3+hrS9sSDSMJPjvYyP6MO6FQ0CDGdQXvdP98uxOppJncf/7CGCmX0IIJRre5hdlGT+IwMjz7Q8L3FFaI4wuQk+uIUx2/kH08FPrhre44wO1cBNjTZ4vAYXLXKaGMy+B6qPHpqeHLRJrs7k+GpUX5I2r5RvNPYzj5NWx0dszWqOUnXNLRpKm+PbAa1zRl7OFmGpdmyDANtaUv/Jf0LVIXVlecUuNQAAAAASUVORK5CYII="
+  },
+  {
+   "id": "session",
+   "name": "Session",
+   "vendor": "Session Technology Foundation",
+   "trademark_owner": "Session Technology Foundation",
+   "trademark_source": {
+    "url": "https://getsession.org/terms-of-service",
+    "quote": "Session’s Rights — You acknowledge that STF owns all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
+    "named": "These Terms of Service (“Terms”) govern your access to and use of the services made available by the Session Technology Foundation (referred to as “we”, “our”, “STF”)"
+   },
+   "summary": {
+    "ar": "تطبيق مراسلة مشفر من طرف إلى طرف دون رقم هاتف",
+    "az": "Telefon nömrəsi tələb etməyən başdan-başa şifrələnmiş mesajlaşma",
+    "bg": "Месинджър с криптиране от край до край без телефонен номер",
+    "bn": "ফোন নম্বর ছাড়াই এন্ড-টু-এন্ড এনক্রিপ্টেড মেসেঞ্জার",
+    "ca": "Missatgeria amb xifratge d'extrem a extrem sense número de telèfon",
+    "de": "Ende-zu-Ende-verschlüsselter Messenger ohne Telefonnummer",
+    "el": "Εφαρμογή μηνυμάτων με κρυπτογράφηση από άκρο σε άκρο χωρίς αριθμό τηλεφώνου",
+    "en": "End-to-end encrypted messenger that needs no phone number",
+    "es": "Mensajería con cifrado de extremo a extremo sin número de teléfono",
+    "fa": "پیام رسان با رمزگذاری سرتاسری بدون نیاز به شماره تلفن",
+    "fi": "Päästä päähän salattu viestisovellus ilman puhelinnumeroa",
+    "fil": "Messenger na may end-to-end encryption na hindi kailangan ng numero ng telepono",
+    "fr": "Messagerie chiffrée de bout en bout sans numéro de téléphone",
+    "hi": "फ़ोन नंबर के बिना एंड-टू-एंड एन्क्रिप्टेड मैसेंजर",
+    "hu": "Végpontok közötti titkosítású üzenetküldő telefonszám nélkül",
+    "id": "Aplikasi pesan terenkripsi end-to-end tanpa nomor telepon",
+    "it": "Messaggistica con crittografia end-to-end senza numero di telefono",
+    "ja": "電話番号不要のエンドツーエンド暗号化メッセンジャー",
+    "ko": "전화번호 없이 쓰는 종단 간 암호화 메신저",
+    "lt": "Visapusiškai šifruojama pokalbių programėlė be telefono numerio",
+    "ms": "Aplikasi pesanan disulitkan hujung ke hujung tanpa nombor telefon",
+    "nl": "End-to-end versleutelde messenger zonder telefoonnummer",
+    "pl": "Komunikator z szyfrowaniem end-to-end bez numeru telefonu",
+    "pt": "Mensageiro com criptografia de ponta a ponta sem número de telefone",
+    "ro": "Mesagerie criptată end-to-end fără număr de telefon",
+    "ru": "Мессенджер со сквозным шифрованием без номера телефона",
+    "sv": "End-to-end-krypterad meddelandeapp utan telefonnummer",
+    "sw": "Programu ya ujumbe iliyosimbwa mwisho hadi mwisho bila nambari ya simu",
+    "th": "แอปส่งข้อความเข้ารหัสแบบต้นทางถึงปลายทางโดยไม่ต้องใช้เบอร์โทรศัพท์",
+    "tr": "Telefon numarası gerektirmeyen uçtan uca şifreli mesajlaşma",
+    "uk": "Месенджер із наскрізним шифруванням без номера телефону",
+    "ur": "فون نمبر کے بغیر اینڈ ٹو اینڈ انکرپٹڈ میسنجر",
+    "vi": "Ứng dụng nhắn tin mã hóa đầu cuối không cần số điện thoại",
+    "zh-Hans": "无需手机号码的端到端加密即时通讯应用",
+    "zh-Hant": "無需手機號碼的端對端加密即時通訊應用程式"
+   },
+   "package": "network.loki.messenger",
+   "signer": {
+    "current": [
+     "f2a0ecf70686447d1d6c6cbbf58c42890500ccf41af372ae2099303980824edd"
+    ],
+    "original": "f2a0ecf70686447d1d6c6cbbf58c42890500ccf41af372ae2099303980824edd",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/session-foundation/session-android/releases/download/{{1}}/session-{{1}}-x86_64-play-release.apk",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/session-foundation/session-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/session-foundation/session-android/releases/tag/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 4584,
+   "max_size": 134217728,
+   "gms": "push",
+   "gms_reason": "manifest declares: FCM push, Play Core; the \"play\" flavour uses FCM; without it Session falls back to slow background polling",
+   "icon": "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"
+  },
+  {
+   "id": "rustdesk",
+   "name": "RustDesk",
+   "vendor": "Purslane Tech Pte. Ltd.",
+   "trademark_owner": "Purslane Tech Pte. Ltd.",
+   "trademark_source": {
+    "url": "https://rustdesk.com/terms/",
+    "quote": "This Agreement (“Agreement”) is a legal agreement between you (either an individual or an entity) and Purslane Tech Pte. Ltd. (“Company”)",
+    "named": "No trademark statement published on rustdesk.com (checked: terms, home); the legal entity named on its own legal page instead. Its Terms' trademark clause covers Server Pro and the services, not the RustDesk client."
+   },
+   "summary": {
+    "ar": "سطح مكتب بعيد مفتوح المصدر",
+    "az": "Açıq mənbəli uzaq masaüstü",
+    "bg": "Отдалечен работен плот с отворен код",
+    "bn": "ওপেন-সোর্স রিমোট ডেস্কটপ",
+    "ca": "Escriptori remot de codi obert",
+    "de": "Open-Source-Remote-Desktop",
+    "el": "Απομακρυσμένη επιφάνεια εργασίας ανοιχτού κώδικα",
+    "en": "Open-source remote desktop",
+    "es": "Escritorio remoto de código abierto",
+    "fa": "دسکتاپ از راه دور متن باز",
+    "fi": "Avoimen lähdekoodin etätyöpöytä",
+    "fil": "Open-source na remote desktop",
+    "fr": "Bureau à distance open source",
+    "hi": "ओपन-सोर्स रिमोट डेस्कटॉप",
+    "hu": "Nyílt forráskódú távoli asztal",
+    "id": "Desktop jarak jauh sumber terbuka",
+    "it": "Desktop remoto open source",
+    "ja": "オープンソースのリモートデスクトップ",
+    "ko": "오픈 소스 원격 데스크톱",
+    "lt": "Atvirojo kodo nuotolinis darbalaukis",
+    "ms": "Desktop jauh sumber terbuka",
+    "nl": "Opensource extern bureaublad",
+    "pl": "Pulpit zdalny o otwartym kodzie źródłowym",
+    "pt": "Área de trabalho remota de código aberto",
+    "ro": "Desktop la distanță open source",
+    "ru": "Удалённый рабочий стол с открытым исходным кодом",
+    "sv": "Fjärrskrivbord med öppen källkod",
+    "sw": "Kompyuta ya mbali ya chanzo huria",
+    "th": "เดสก์ท็อประยะไกลแบบโอเพนซอร์ส",
+    "tr": "Açık kaynaklı uzak masaüstü",
+    "uk": "Віддалений робочий стіл з відкритим кодом",
+    "ur": "اوپن سورس ریموٹ ڈیسک ٹاپ",
+    "vi": "Máy tính từ xa mã nguồn mở",
+    "zh-Hans": "开源远程桌面",
+    "zh-Hant": "開放原始碼遠端桌面"
+   },
+   "package": "com.carriez.flutter_hbb",
+   "signer": {
+    "current": [
+     "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86"
+    ],
+    "original": "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/rustdesk/rustdesk/releases/download/{{1}}/rustdesk-{{1}}-x86_64-signed.apk",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/rustdesk/rustdesk/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/rustdesk/rustdesk/releases/tag/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 4073,
+   "max_size": 67108864,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
+   "icon": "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"
+  },
+  {
+   "id": "newpipe",
+   "name": "NewPipe",
+   "vendor": "NewPipe e. V.",
+   "trademark_owner": "NewPipe e. V.",
+   "trademark_source": {
+    "url": "https://newpipe.net/legal/license/",
+    "quote": "NewPipe has been registered as a word mark in the European Union by NewPipe e. V..",
+    "named": null
+   },
+   "summary": {
+    "ar": "واجهة خفيفة لـ YouTube: شاهد الفيديوهات ونزلها دون حساب",
+    "az": "Yüngül YouTube müştərisi: hesabsız video izləyin və yükləyin",
+    "bg": "Лек YouTube клиент: гледайте и изтегляйте видеа без акаунт",
+    "bn": "হালকা YouTube ফ্রন্ট-এন্ড: অ্যাকাউন্ট ছাড়াই ভিডিও দেখুন ও ডাউনলোড করুন",
+    "ca": "Client lleuger de YouTube: mira i baixa vídeos sense compte",
+    "de": "Schlanke YouTube-Oberfläche: Videos ohne Konto ansehen und herunterladen",
+    "el": "Ελαφρύ πρόγραμμα για YouTube: δείτε και κατεβάστε βίντεο χωρίς λογαριασμό",
+    "en": "Lightweight YouTube front-end: watch and download videos without an account",
+    "es": "Cliente ligero de YouTube: mira y descarga videos sin cuenta",
+    "fa": "رابط سبک YouTube: تماشا و دانلود ویدیو بدون حساب کاربری",
+    "fi": "Kevyt YouTube-käyttöliittymä: katso ja lataa videoita ilman tiliä",
+    "fil": "Magaan na YouTube front-end: manood at mag-download ng video nang walang account",
+    "fr": "Client YouTube léger : regardez et téléchargez des vidéos sans compte",
+    "hi": "हल्का YouTube फ़्रंट-एंड: बिना खाते के वीडियो देखें और डाउनलोड करें",
+    "hu": "Könnyű YouTube-felület: videók nézése és letöltése fiók nélkül",
+    "id": "Klien YouTube ringan: tonton dan unduh video tanpa akun",
+    "it": "Client YouTube leggero: guarda e scarica video senza account",
+    "ja": "軽量な YouTube フロントエンド：アカウントなしで動画を視聴・ダウンロード",
+    "ko": "가벼운 YouTube 프런트엔드: 계정 없이 동영상 시청 및 다운로드",
+    "lt": "Lengva YouTube sąsaja: žiūrėkite ir atsisiųskite vaizdo įrašus be paskyros",
+    "ms": "Klien YouTube ringan: tonton dan muat turun video tanpa akaun",
+    "nl": "Lichte YouTube-frontend: video's kijken en downloaden zonder account",
+    "pl": "Lekki klient YouTube: oglądaj i pobieraj filmy bez konta",
+    "pt": "Cliente leve do YouTube: assista e baixe vídeos sem conta",
+    "ro": "Client YouTube ușor: vizionează și descarcă videoclipuri fără cont",
+    "ru": "Лёгкий клиент YouTube: смотрите и скачивайте видео без аккаунта",
+    "sv": "Lätt YouTube-klient: titta på och ladda ner videor utan konto",
+    "sw": "Kiolesura chepesi cha YouTube: tazama na pakua video bila akaunti",
+    "th": "ไคลเอนต์ YouTube แบบเบา: ดูและดาวน์โหลดวิดีโอโดยไม่ต้องมีบัญชี",
+    "tr": "Hafif YouTube istemcisi: hesap olmadan video izleyin ve indirin",
+    "uk": "Легкий клієнт YouTube: дивіться й завантажуйте відео без облікового запису",
+    "ur": "YouTube کا ہلکا فرنٹ اینڈ: اکاؤنٹ کے بغیر ویڈیوز دیکھیں اور ڈاؤن لوڈ کریں",
+    "vi": "Giao diện YouTube nhẹ: xem và tải video mà không cần tài khoản",
+    "zh-Hans": "轻量级 YouTube 前端：无需账户即可观看和下载视频",
+    "zh-Hant": "輕量級 YouTube 前端：無需帳號即可觀看和下載影片"
+   },
+   "package": "org.schabi.newpipe",
+   "signer": {
+    "current": [
+     "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab"
+    ],
+    "original": "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/TeamNewPipe/NewPipe/releases/download/v{{1}}/NewPipe_v{{1}}.apk",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/TeamNewPipe/NewPipe/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/TeamNewPipe/NewPipe/releases/tag/v([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 1017,
+   "max_size": 67108864,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; no Google components declared",
+   "icon": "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"
+  },
+  {
+   "id": "joplin",
+   "name": "Joplin",
+   "vendor": "Laurent Cozic",
+   "trademark_owner": "JOPLIN SAS",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/laurent22/joplin/dev/LICENSE",
+    "quote": "Joplin® is a trademark of JOPLIN SAS registered in the European Union, with filing number 018544315.",
+    "named": null
+   },
+   "summary": {
+    "ar": "ملاحظات وقوائم مهام مع المزامنة",
+    "az": "Sinxronizasiyalı qeydlər və tapşırıq siyahıları",
+    "bg": "Бележки и списъци със задачи със синхронизация",
+    "bn": "সিঙ্কসহ নোট ও করণীয় তালিকা",
+    "ca": "Notes i llistes de tasques amb sincronització",
+    "de": "Notizen und Aufgabenlisten mit Synchronisierung",
+    "el": "Σημειώσεις και λίστες εργασιών με συγχρονισμό",
+    "en": "Notes and to-do lists with sync",
+    "es": "Notas y listas de tareas con sincronización",
+    "fa": "یادداشت و فهرست کارها با همگام سازی",
+    "fi": "Muistiinpanot ja tehtävälistat synkronoinnilla",
+    "fil": "Mga tala at listahan ng gagawin na may sync",
+    "fr": "Notes et listes de tâches avec synchronisation",
+    "hi": "सिंक के साथ नोट्स और टू-डू सूचियाँ",
+    "hu": "Jegyzetek és teendőlisták szinkronizálással",
+    "id": "Catatan dan daftar tugas dengan sinkronisasi",
+    "it": "Note e liste di cose da fare con sincronizzazione",
+    "ja": "同期機能付きのメモと ToDo リスト",
+    "ko": "동기화되는 메모 및 할 일 목록",
+    "lt": "Užrašai ir užduočių sąrašai su sinchronizavimu",
+    "ms": "Nota dan senarai tugasan dengan penyegerakan",
+    "nl": "Notities en takenlijsten met synchronisatie",
+    "pl": "Notatki i listy zadań z synchronizacją",
+    "pt": "Notas e listas de tarefas com sincronização",
+    "ro": "Notițe și liste de sarcini cu sincronizare",
+    "ru": "Заметки и списки дел с синхронизацией",
+    "sv": "Anteckningar och att göra-listor med synkronisering",
+    "sw": "Madokezo na orodha za kazi zenye usawazishaji",
+    "th": "โน้ตและรายการสิ่งที่ต้องทำพร้อมการซิงค์",
+    "tr": "Senkronizasyonlu notlar ve yapılacaklar listeleri",
+    "uk": "Нотатки та списки справ із синхронізацією",
+    "ur": "ہم آہنگی کے ساتھ نوٹس اور کاموں کی فہرستیں",
+    "vi": "Ghi chú và danh sách việc cần làm có đồng bộ",
+    "zh-Hans": "支持同步的笔记和待办事项应用",
+    "zh-Hant": "支援同步的筆記和待辦事項應用程式"
+   },
+   "package": "net.cozic.joplin",
+   "signer": {
+    "current": [
+     "55f25cfd1ec9e4dea2c2ed79a61e9728815096c74b3d2c8f0fa218a6ed68326d"
+    ],
+    "original": "55f25cfd1ec9e4dea2c2ed79a61e9728815096c74b3d2c8f0fa218a6ed68326d",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/laurent22/joplin-android/releases/download/android-v{{1}}/joplin-v{{1}}.apk",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "joplinapp.org",
+      "path": "/help/install/",
+      "source": "body",
+      "max": 1048576,
+      "regex": "https://objects\\.joplinusercontent\\.com/v([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})/joplin-v\\1\\.apk"
+     }
+    ]
+   },
+   "version_code_floor": 2097821,
+   "max_size": 536870912,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; sync is its own; no push",
+   "icon": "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"
+  },
+  {
+   "id": "kiwix",
+   "name": "Kiwix",
+   "vendor": "Kiwix Association",
+   "trademark_owner": "Association Kiwix",
+   "trademark_source": {
+    "url": "https://get.kiwix.org/en/terms-conditions/",
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of Kiwix displayed on this website are trademarks or registered trademarks.",
+    "named": "The Services are operated by Association Kiwix."
+   },
+   "summary": {
+    "ar": "قارئ دون اتصال لـ Wikipedia ومحتوى آخر في ملفات ZIM",
+    "az": "Wikipedia və digər məzmun üçün oflayn oxuyucu (ZIM faylları)",
+    "bg": "Офлайн четец за Wikipedia и друго съдържание във файлове ZIM",
+    "bn": "Wikipedia ও ZIM ফাইলের অন্যান্য কনটেন্টের জন্য অফলাইন রিডার",
+    "ca": "Lector fora de línia de Wikipedia i altres continguts en fitxers ZIM",
+    "de": "Offline-Reader für Wikipedia und andere Inhalte in ZIM-Dateien",
+    "el": "Αναγνώστης εκτός σύνδεσης για τη Wikipedia και άλλο περιεχόμενο σε αρχεία ZIM",
+    "en": "Offline reader for Wikipedia and other content in ZIM files",
+    "es": "Lector sin conexión de Wikipedia y otros contenidos en archivos ZIM",
+    "fa": "خواننده آفلاین برای Wikipedia و محتوای دیگر در فایل های ZIM",
+    "fi": "Offline-lukija Wikipedialle ja muulle sisällölle ZIM-tiedostoissa",
+    "fil": "Offline na reader para sa Wikipedia at iba pang nilalaman sa mga ZIM file",
+    "fr": "Lecteur hors ligne de Wikipedia et d'autres contenus (fichiers ZIM)",
+    "hi": "Wikipedia और ZIM फ़ाइलों में अन्य सामग्री के लिए ऑफ़लाइन रीडर",
+    "hu": "Offline olvasó a Wikipedia és más tartalmak ZIM-fájljaihoz",
+    "id": "Pembaca offline untuk Wikipedia dan konten lain dalam file ZIM",
+    "it": "Lettore offline di Wikipedia e altri contenuti in file ZIM",
+    "ja": "Wikipedia などのコンテンツ（ZIM ファイル）のオフラインリーダー",
+    "ko": "Wikipedia 및 기타 콘텐츠(ZIM 파일)용 오프라인 리더",
+    "lt": "Neprisijungus veikianti Wikipedia ir kito turinio ZIM failuose skaityklė",
+    "ms": "Pembaca luar talian untuk Wikipedia dan kandungan lain dalam fail ZIM",
+    "nl": "Offline lezer voor Wikipedia en andere inhoud in ZIM-bestanden",
+    "pl": "Czytnik offline serwisu Wikipedia i innych treści w plikach ZIM",
+    "pt": "Leitor offline da Wikipedia e de outros conteúdos em arquivos ZIM",
+    "ro": "Cititor offline pentru Wikipedia și alt conținut în fișiere ZIM",
+    "ru": "Офлайн-читалка для Wikipedia и другого контента в файлах ZIM",
+    "sv": "Offlineläsare för Wikipedia och annat innehåll i ZIM-filer",
+    "sw": "Kisomaji nje ya mtandao cha Wikipedia na maudhui mengine katika faili za ZIM",
+    "th": "โปรแกรมอ่านแบบออฟไลน์สำหรับ Wikipedia และเนื้อหาอื่นในไฟล์ ZIM",
+    "tr": "Wikipedia ve diğer içerikler için çevrimdışı okuyucu (ZIM dosyaları)",
+    "uk": "Офлайн-читач для Wikipedia та іншого вмісту у файлах ZIM",
+    "ur": "Wikipedia اور ZIM فائلوں میں دیگر مواد کے لیے آف لائن ریڈر",
+    "vi": "Trình đọc ngoại tuyến cho Wikipedia và nội dung khác ở dạng tệp ZIM",
+    "zh-Hans": "Wikipedia 等内容（ZIM 文件）的离线阅读器",
+    "zh-Hant": "Wikipedia 等內容（ZIM 檔案）的離線閱讀器"
+   },
+   "package": "org.kiwix.kiwixmobile.standalone",
+   "signer": {
+    "current": [
+     "6dfbfc62e16587a78aa2d9585ae9bb7f6973c2bf84034b7b90101a401409f5aa"
+    ],
+    "original": "6dfbfc62e16587a78aa2d9585ae9bb7f6973c2bf84034b7b90101a401409f5aa",
+    "lineage": null
+   },
+   "download": {
+    "host": "master.download.kiwix.org",
+    "path": "/release/kiwix-android/org.kiwix.kiwixmobile.standalone-{{1}}.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "master.download.kiwix.org",
+      "path": "/release/kiwix-android/kiwix.apk",
+      "source": "location",
+      "max": 65536,
+      "regex": "^https://master\\.download\\.kiwix\\.org/release/kiwix-android/org\\.kiwix\\.kiwixmobile\\.standalone-([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})\\.apk$"
+     }
+    ]
+   },
+   "version_code_floor": 7231955,
+   "max_size": 268435456,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; offline reader, no Google components",
+   "icon": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAADAFBMVEX8/PwAAAALCwv+/v7n5+cTExMAAABRUVH///+EhIS0tLQ4ODjX19d3d3fJycknJydoaGiXl5dYWFi2trZGRkaHh4empqYYGBj8/PzIyMgXFxc0NDRBQUFVVVV/f3+ZmZmlpaXZ2dnT09P///8oKChERERWVlZsbGxnZ2eTk5OhoaGvr6/Ozs7Pz8/s7Ozj4+P9/f0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADm6wo+AAABAHRSTlP+AP8B+v8nVCI1L//8//3//////////w/TKCBCTgMEBaGN3H8TNDIvTzIpmhXdKdWCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAhB66hAAAAzBJREFUeNrtmemSoyAQgEUhM7scgqBm5z72vt//6bYxJqI4nvhjq+yqHJVY/dE0fQAR2liiHbADQgOSADIA6P65TNpaXEBi/7xeKVZ90g9IUPJ6jFbL8TVxCZGj/zqA+grx2yFEjnsD6QfCz8YPDQD9jYLJM/IB6OEYDvCn9KYoQR/C6Y/wu4sJGwG+bQ3os+D9DtgB/zMAY7wdQOSZSdOUGlmw8ACsaNwIyYrAgCK1akmt3r7RIiAAZ7XWxgR4ZSwUgNGO+lpSHQbA0n798KNieZZJxdYBTL/+xh0x4XgFgA/ot44n1veULQawIfWNISleChg2AEQqTuCZbCEApyODV/CQtmMQywB6RD8FFSzKwAS5DJCPzBC1qzi380iXAeQIgDAFb3Ye33DzGCAb8zHl5DJZW1hwCTaItkUAHk+Jg9oGsQCgpgJSeI6o+QAxLZBjhVkOH3x+JNP+Gb/koaoKnRI3M7EfDaMAPxBAZ0qI82t6SaY89lLGKKCTKygvBIPeggldKM6llLl2AkB5SWk8XbdMUGMFrOjmjAkFxy2YXQAWWrdLQdF5aAKgWUhd+4Wsmg2au1kCFraYWfTV2bnwwq1S0Vv+ZStrTGpbKk2ZsMuwcNNU3DRKzrRgGudzGy96ymXM9aCbpeCbdmsIYTMBqo5R0yRl3Qk/d1oyx4RpgPPQ82aknTxO3MkTsZnbm5rTCGFB8f5mo73ATDYXkNdFnZ6nwq/Vqbt+8VzAeej8vMiVD8DLu+tq6KYeeL4NgNdLrwb1TBGNVgF0FUuYQXRxAaI9J8t1AMjaZri86ZWbQAhcLCRUAJvfDHx2wsCs3WUW54Jrt4O2RclbqYKIdQBtbG2mxlBqOCuoDSt52X+Afr1ul4kpqdrD2FZj6+2Cn+rjUEc0ywJclRfYZ0BtadY7y6ntAAY3zbOOEpj0nIkZwyHPKhgnYuPTlg0PQ/YDqR2wA4ICvocEfPEACH0MeMXygh68O5xH9BwO8APUdQH35WcWSr/4VN77t1Al+hqIIK5Q2XfVWKLbp192M7lOXp5uHf2ty9LycDjcXa2UO1BSvnmffHMIIDf7nf4O2AEd+Qc4azyZ/a8b2gAAAABJRU5ErkJggg=="
+  },
+  {
+   "id": "wire",
+   "name": "Wire",
+   "vendor": "Wire Swiss GmbH",
+   "trademark_owner": "Wire Swiss GmbH",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/wireapp/wire-android/develop/README.md",
+    "quote": "No license is granted to the Wire trademark and its associated logos, all of which will continue to be owned exclusively by Wire Swiss GmbH.",
+    "named": null
+   },
+   "summary": {
+    "ar": "مراسلة مشفرة وتعاون: رسائل ومكالمات وملفات",
+    "az": "Şifrələnmiş mesajlaşma və əməkdaşlıq: mesajlar, zənglər və fayllar",
+    "bg": "Криптиран месинджър и сътрудничество: съобщения, обаждания и файлове",
+    "bn": "এনক্রিপ্টেড মেসেঞ্জার ও সহযোগিতা: বার্তা, কল ও ফাইল",
+    "ca": "Missatgeria xifrada i col·laboració: missatges, trucades i fitxers",
+    "de": "Verschlüsselter Messenger und Zusammenarbeit: Nachrichten, Anrufe und Dateien",
+    "el": "Κρυπτογραφημένα μηνύματα και συνεργασία: μηνύματα, κλήσεις και αρχεία",
+    "en": "Encrypted messaging and collaboration: messages, calls and files",
+    "es": "Mensajería cifrada y colaboración: mensajes, llamadas y archivos",
+    "fa": "پیام رسان رمزگذاری شده و همکاری: پیام، تماس و فایل",
+    "fi": "Salattu viestintä ja yhteistyö: viestit, puhelut ja tiedostot",
+    "fil": "Naka-encrypt na messenger at kolaborasyon: mensahe, tawag at file",
+    "fr": "Messagerie chiffrée et collaboration : messages, appels et fichiers",
+    "hi": "एन्क्रिप्टेड मैसेंजर और सहयोग: संदेश, कॉल और फ़ाइलें",
+    "hu": "Titkosított üzenetküldés és együttműködés: üzenetek, hívások és fájlok",
+    "id": "Pesan terenkripsi dan kolaborasi: pesan, panggilan, dan file",
+    "it": "Messaggistica crittografata e collaborazione: messaggi, chiamate e file",
+    "ja": "暗号化メッセンジャーとコラボレーション：メッセージ、通話、ファイル",
+    "ko": "암호화된 메신저 및 협업: 메시지, 통화, 파일",
+    "lt": "Šifruojami pokalbiai ir bendradarbiavimas: žinutės, skambučiai ir failai",
+    "ms": "Pesanan disulitkan dan kerjasama: mesej, panggilan dan fail",
+    "nl": "Versleutelde messenger en samenwerking: berichten, gesprekken en bestanden",
+    "pl": "Szyfrowany komunikator i współpraca: wiadomości, połączenia i pliki",
+    "pt": "Mensageiro criptografado e colaboração: mensagens, chamadas e arquivos",
+    "ro": "Mesagerie criptată și colaborare: mesaje, apeluri și fișiere",
+    "ru": "Зашифрованный мессенджер и совместная работа: сообщения, звонки и файлы",
+    "sv": "Krypterad meddelandeapp och samarbete: meddelanden, samtal och filer",
+    "sw": "Ujumbe uliosimbwa na ushirikiano: ujumbe, simu na faili",
+    "th": "การส่งข้อความเข้ารหัสและการทำงานร่วมกัน: ข้อความ การโทร และไฟล์",
+    "tr": "Şifreli mesajlaşma ve iş birliği: mesajlar, aramalar ve dosyalar",
+    "uk": "Зашифрований месенджер і співпраця: повідомлення, дзвінки та файли",
+    "ur": "انکرپٹڈ میسنجر اور تعاون: پیغامات، کالز اور فائلیں",
+    "vi": "Nhắn tin mã hóa và cộng tác: tin nhắn, cuộc gọi và tệp",
+    "zh-Hans": "加密通讯与协作：消息、通话和文件",
+    "zh-Hant": "加密通訊與協作：訊息、通話和檔案"
+   },
+   "package": "com.wire",
+   "signer": {
+    "current": [
+     "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014"
+    ],
+    "original": "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+    "lineage": [
+     "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+     "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014"
+    ]
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/wireapp/wire-android/releases/download/{{1}}/{{2}}",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/wireapp/wire-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/wireapp/wire-android/releases/tag/(v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/wireapp/wire-android/releases/expanded_assets/{{1}}",
+      "source": "body",
+      "regex": "href=\"/wireapp/wire-android/releases/download/{{1}}/(com\\.wire\\.android-v[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}-[0-9]{1,8}-prod-compatrelease\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 100256291,
+   "max_size": 268435456,
+   "gms": "push",
+   "gms_reason": "manifest declares: FCM push; notifications by FCM; its \"keep connection to websocket\" setting works without Google services",
+   "icon": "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"
+  },
+  {
+   "id": "jellyfin",
+   "name": "Jellyfin",
+   "vendor": "Jellyfin project",
+   "trademark_owner": "Jellyfin project",
+   "trademark_source": {
+    "url": "https://jellyfin.org/docs/general/contributing/branding/",
+    "quote": "The name \"Jellyfin\" is reserved for the Jellyfin project itself and its official clients.",
+    "named": "No trademark registration or legal entity published on jellyfin.org (home, docs, about; no legal, terms or imprint page); its branding page reserves the name for the project."
+   },
+   "summary": {
+    "ar": "عميل لخادم الوسائط Jellyfin الخاص بك",
+    "az": "Öz Jellyfin media serveriniz üçün müştəri",
+    "bg": "Клиент за вашия собствен медиен сървър Jellyfin",
+    "bn": "আপনার নিজের Jellyfin মিডিয়া সার্ভারের জন্য ক্লায়েন্ট",
+    "ca": "Client per al teu propi servidor multimèdia Jellyfin",
+    "de": "Client für deinen eigenen Jellyfin-Medienserver",
+    "el": "Πρόγραμμα-πελάτης για τον δικό σας διακομιστή πολυμέσων Jellyfin",
+    "en": "Client for your own Jellyfin media server",
+    "es": "Cliente para tu propio servidor multimedia Jellyfin",
+    "fa": "کلاینت برای سرور رسانه Jellyfin شخصی شما",
+    "fi": "Asiakasohjelma omalle Jellyfin-mediapalvelimellesi",
+    "fil": "Client para sa sarili mong Jellyfin media server",
+    "fr": "Client pour votre propre serveur multimédia Jellyfin",
+    "hi": "आपके अपने Jellyfin मीडिया सर्वर के लिए क्लाइंट",
+    "hu": "Kliens a saját Jellyfin médiaszerveredhez",
+    "id": "Klien untuk server media Jellyfin milik Anda",
+    "it": "Client per il tuo server multimediale Jellyfin",
+    "ja": "自分の Jellyfin メディアサーバー用クライアント",
+    "ko": "내 Jellyfin 미디어 서버용 클라이언트",
+    "lt": "Klientas jūsų nuosavam Jellyfin medijos serveriui",
+    "ms": "Klien untuk pelayan media Jellyfin anda sendiri",
+    "nl": "Client voor je eigen Jellyfin-mediaserver",
+    "pl": "Klient Twojego własnego serwera multimediów Jellyfin",
+    "pt": "Cliente para o seu próprio servidor de mídia Jellyfin",
+    "ro": "Client pentru propriul tău server media Jellyfin",
+    "ru": "Клиент для вашего собственного медиасервера Jellyfin",
+    "sv": "Klient för din egen Jellyfin-medieserver",
+    "sw": "Mteja wa seva yako mwenyewe ya media ya Jellyfin",
+    "th": "ไคลเอนต์สำหรับเซิร์ฟเวอร์สื่อ Jellyfin ของคุณเอง",
+    "tr": "Kendi Jellyfin medya sunucunuz için istemci",
+    "uk": "Клієнт для вашого власного медіасервера Jellyfin",
+    "ur": "آپ کے اپنے Jellyfin میڈیا سرور کے لیے کلائنٹ",
+    "vi": "Ứng dụng khách cho máy chủ đa phương tiện Jellyfin của riêng bạn",
+    "zh-Hans": "用于你自己的 Jellyfin 媒体服务器的客户端",
+    "zh-Hant": "用於你自己的 Jellyfin 媒體伺服器的用戶端"
+   },
+   "package": "org.jellyfin.mobile",
+   "signer": {
+    "current": [
+     "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131"
+    ],
+    "original": "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/jellyfin/jellyfin-android/releases/download/v{{1}}/jellyfin-android-v{{1}}-libre-release.apk",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/jellyfin/jellyfin-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/jellyfin/jellyfin-android/releases/tag/v([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 2070399,
+   "max_size": 33554432,
+   "gms": "none",
+   "gms_reason": "manifest declares: no Google services component; the libre flavour has no Google components",
+   "icon": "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"
+  },
+  {
+   "id": "firefox",
+   "name": "Firefox",
+   "vendor": "Mozilla Corporation",
+   "trademark_owner": "Mozilla.org",
+   "trademark_source": {
+    "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
+    "quote": "Firefox is a trademark of Mozilla.org in the U.S. and other countries.",
+    "named": null
+   },
+   "summary": {
+    "ar": "متصفح ويب من Mozilla",
+    "az": "Mozilla-nın veb brauzeri",
+    "bg": "Уеб браузър от Mozilla",
+    "bn": "Mozilla-এর ওয়েব ব্রাউজার",
+    "ca": "Navegador web de Mozilla",
+    "de": "Webbrowser von Mozilla",
+    "el": "Πρόγραμμα περιήγησης της Mozilla",
+    "en": "Web browser by Mozilla",
+    "es": "Navegador web de Mozilla",
+    "fa": "مرورگر وب از Mozilla",
+    "fi": "Mozillan verkkoselain",
+    "fil": "Web browser ng Mozilla",
+    "fr": "Navigateur web de Mozilla",
+    "hi": "Mozilla का वेब ब्राउज़र",
+    "hu": "A Mozilla webböngészője",
+    "id": "Peramban web dari Mozilla",
+    "it": "Browser web di Mozilla",
+    "ja": "Mozilla のウェブブラウザ",
+    "ko": "Mozilla의 웹 브라우저",
+    "lt": "Mozilla interneto naršyklė",
+    "ms": "Pelayar web oleh Mozilla",
+    "nl": "Webbrowser van Mozilla",
+    "pl": "Przeglądarka internetowa fundacji Mozilla",
+    "pt": "Navegador web da Mozilla",
+    "ro": "Browser web de la Mozilla",
+    "ru": "Веб-браузер от Mozilla",
+    "sv": "Webbläsare från Mozilla",
+    "sw": "Kivinjari cha wavuti kutoka Mozilla",
+    "th": "เว็บเบราว์เซอร์จาก Mozilla",
+    "tr": "Mozilla'nın web tarayıcısı",
+    "uk": "Веббраузер від Mozilla",
+    "ur": "Mozilla کا ویب براؤزر",
+    "vi": "Trình duyệt web của Mozilla",
+    "zh-Hans": "Mozilla 出品的网页浏览器",
+    "zh-Hant": "Mozilla 推出的網頁瀏覽器"
+   },
+   "package": "org.mozilla.firefox",
+   "signer": {
+    "current": [
+     "a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04"
+    ],
+    "original": "a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04",
+    "lineage": null
+   },
+   "download": {
+    "host": "archive.mozilla.org",
+    "path": "/pub/fenix/releases/{{1}}/android/fenix-{{1}}-android-x86_64/fenix-{{1}}.multi.android-x86_64.apk",
+    "redirect": null
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "product-details.mozilla.org",
+      "path": "/1.0/mobile_versions.json",
+      "source": "body",
+      "max": 65536,
+      "regex": "\"version\": \"([0-9]{2,4}\\.[0-9]{1,3}(?:\\.[0-9]{1,3})?)\""
+     }
+    ]
+   },
+   "version_code_floor": 2016200158,
+   "max_size": 536870912,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; declares FCM for Mozilla push (web push, Send Tab); browsing does not depend on it",
+   "icon": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAADAFBMVEUgEjoAAAAdETkAKU8MGkoDHEsAAHf9OEf+SDv+VjT+50YVCjn92UQAAD0TGDkNHEr+Zi7+1zgAAP/+xzTZDWfpDG61Ouf+tyr+pxirRO5YOLH+di38x0f+iBf+mBT9py/9QkP7uEmNVvf9hzTwJ1N1Wun+ljL+9Uv6qEuSSOv7mE1nVddsR83oE2cAAFWNNtQEI0xnNrRZRLnkGlr6hU7+tBgANzdINDx0OcqNK8qIDVfZEl3+fB41JTtcUsvxVlOuDGGqONpbSsJxKrjMtkf3aFP/4zYdEjoeETpPEUawlkPltG0AKi41EkFtDlByJsS3R8zDZqr4dVUaFTxKKDuTWS3ZyEdvSzd3SeZ0WDiaPeGSeDyZh0OnK+SpRoesZi2oczTZDl7BSmTXe0bTgxvVkzfYllPyJ2QbEz0AVVUgEjpZLbtYRz11HcFoLDZyRp2MK7eOMLCJRzyXZHmNeUGjDV62RTO5R2yrRq+7pETeEGPUTlXRaCPJa5XSeI/GrUT/R2MAJ2IAMFUAM2YAf38kDz4vDkJAD0VKHWpWIHheUD90EFFnKkZzKJh/OzF8OpxoR6F9Zz5+aUCMEFedHuGdK+SSNjabNFCMT0eVRYGDQt6CU0SOUoGLUKuQX9mSYDuzF1+hK8y8NVegR02oVUyhXoS+WLqtVeeiaZ28Yaauc0iveaKqjz2jj0HMLl7HI2DAPPDWRjfTUlPBX7/DXcPSZF7NbGHZexvKczvFjTrZgXnamX/GlJ7dpTb/Mmj+WWDinW7hrmj/9C8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADGl9QQAAABAHRSTlP+APYLLhMC////////BBRN//8B////////////////////////////////////A/8m//////8E/////////////////////5Tb////B////////yr//////////////////////////6UD3f////////////////////////////8NFQUC//////////////////////////////////////////////////////////////////////////////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAy4A9cAAABrVJREFUeNrt2odTGksYAPBzzxNwOQQBRUCKKBCiKArYYuzd2NNeiun15eWl9/J677333nuvf9n7du8O7sAEzjtn3kzyOTIZHL5fvm/32i5MySoHcxv4XwJlK46CAK/H/5m/IQB/sXDwoyHIx5VEFiibKrGMjiHNMTZqKUkvA5SxJQtHGF3iyEIJW5kH8IcXEIP0yA9pFg7zZTlAnLt/lNEtRsss8RyA57gx/YAxzsLnACxXivQDmFKOVQJx7h49AVTKcvEcgFtdgFfdIqQOKJtSByBcoAKO45WAugow3j6Ebg6wfOXKAdwzFIk8igsAK68A92yKlEc23WQYtAFC/vLIdrxKLUJDkD0Cv3fiVQHw6Ui5AJh78CoAuL0cIkJfrmGkGch7E1+gyWlEvsAaATie0HIFZIRtWBOAmV1bhQyZXuDPR8xyYivWAGBmX2ozpgduj1gJZuw2m01OwFTCKwQgv8u1EdNCfpGAzTYSMsDcjnvyzkxFAZj5yecjAG7fb98lpsDbbHaFYC7fxLRP5BZRDIDQZV+tz7WE8clw2P+WmAHtt9ntdnmTzOUT+MJQjlAMgDfW1tb6fPvwyVAo5CedAhNt+IPmB8Fszghb2yMTqgG8WFtLhSXIHwovkfn68BMn+mdnZ+euRqkhIPBibh+KPIvVAYi5vG4dFVw+l8vv/xmjR5qrvq6isaPqw79tNskAZeJ0zmmjMICf9HjWiTWA4PJvHqySx445bxYwm7eblU0qCCDG6lEK1VcUQP+O2aBMGPKS6aoCwHdZQRCbJAipq1U1NTVS/v7+598JkhlrlqJ8myrgrDUriDWkfq0hBDW+n5z87ZPzINizwJDstFUIQIyJAjmCf65GjKrvvP+OBKMwZe1er0TIelQIIB2iQi2dQn6XKKRiElHVPzkyMmIj+WmQEp5RAbxopSXQrNUk/GS2EiL6kSjMkmmUBegRXXyLzppMRKBJKQC9oK8jk2IJ/S/MkUlkDwYzwLXsIBQAEPONAFChWhIg38hk3Zo6sUedUQEIEoOMgVcFYDRlhFRKAoL/TP5eR2INxB3NnVegQ6IQhPRmb/ZgLg6ggifs85P8Bz57sy4TAnCeTCJ7NEoAmw361F40MG7MClZruDrl/3jLlgYIOdDcGRQACK9aICAXwin/Gx2NaxsaMgQAzQDEMgBplRrgIYNRFEwU+GCmsVESGiSgs/MAmVnRWCxGSoE+FQ88WG80SoTVFPInEh0ArJUIsYC7w2T0IT+pxAtA8YP8QHcgK5g8ruPuBAVEYsuaVyngr4ajPJaM0SkWDUaLnqYM6jMYZYLv1NFE68DA+vXrKbK2sbED8s/s9JNIJqNklsFkOqAC6Ko3GgIZwbPf7Xa3tkoCjEdHR0fnsR/9YYj5GD1OorHgpypOFdNNBoOsCN8pKlCiUcg/M3MiRPInk1AFHYroayqADY56ELIDEXraLRIDAyR/YnDw2A8hGrRPdC4tYhWXzD5SgigAYd3b6haJ1gTE4ODMzhBcLzykCmEkYntVXHAY9JiTlJApwmjae9wtBQV2ejxwHgnRNoVhKiVjL2NVF31Hk1wAw/p6RnAfTewRLki0SWQk5pPJRazqvqjL2WYQhIDUqG9fSQgVPHWulx7jtEdESA7PJ99Xd18EwywJsipMl/ac23Op15Q91wrE8PD8/KI6gJTgqDfkEuKRZ1ISw73Dw++pvHUkoyAXDIGMIVcoMdwLoXzUKur2fdypEBSEUXa27Q0Eev96XP3tO22SQpANuAwJwLvXX8IreYRCZ0BoUxLEUCAG+Pv1dxFaEcD0gdCdI0gKhQz1bQcP/vll3tN0kU+ZgpBXRIaB9E1NTQe/yn9aL/Y5GTFnnM6Lju62+uUMmr6p6e1llnWKf9KHkSZF7M4z6sX0zucQ0rZWMe6ghKO7uw0QMdraLjpIdqdjHGldbUHMtEhAIbu7Ici/nDQcXTdY9VK1nAPPrl00IU0s5abpNyDtyzkCwUz3ZRML2fumGYR0W/GCR3BmvKvPIUZf1zR9S9c1OyTLiG6aXcOSmrSLUsTatbaF2VsD4NLK5X2OK9Vzi6UlF0hzLKvnJtG9nEUJxC0sq1+PSIcsOVssLMu1VOiVvwKy5WwS0VFuqTiEdIhDFS2lLJe3UWeBEoDQISCNhWPTlTkVpDmYSC0tpZoDUkCqdG4FlXEykbQT8HmOY7l0vDJvNzaetoDMgqIhyMdZ1pKOly2znxznp0RCQ0ACC89n8yt2xIHg72PZqZWnh4+meV6xt6/c06/U8IWBzBcHKm9/ceNWA/4Dx2hmpmuoEKoAAAAASUVORK5CYII="
+  },
+  {
+   "id": "brave",
+   "name": "Brave",
+   "vendor": "Brave Software, Inc.",
+   "trademark_owner": "Brave Software, Inc.",
+   "trademark_source": {
+    "url": "https://brave.com/terms-of-use/",
+    "quote": "Trademarks & Patents All Brave logos, marks and designations are trademarks or registered trademarks of Brave.",
+    "named": "© 2015 - 2026 Brave Software, Inc."
+   },
+   "summary": {
+    "ar": "متصفح ويب يحظر الإعلانات وأدوات التتبع",
+    "az": "Reklamları və izləyiciləri bloklayan veb brauzer",
+    "bg": "Уеб браузър, който блокира реклами и тракери",
+    "bn": "ওয়েব ব্রাউজার যা বিজ্ঞাপন ও ট্র্যাকার ব্লক করে",
+    "ca": "Navegador web que bloqueja anuncis i rastrejadors",
+    "de": "Webbrowser, der Werbung und Tracker blockiert",
+    "el": "Πρόγραμμα περιήγησης που αποκλείει διαφημίσεις και ιχνηλάτες",
+    "en": "Web browser that blocks ads and trackers",
+    "es": "Navegador web que bloquea anuncios y rastreadores",
+    "fa": "مرورگر وب که تبلیغات و ردیاب ها را مسدود می کند",
+    "fi": "Verkkoselain, joka estää mainokset ja seurannan",
+    "fil": "Web browser na humaharang sa mga ad at tracker",
+    "fr": "Navigateur web qui bloque les publicités et les traqueurs",
+    "hi": "वेब ब्राउज़र जो विज्ञापनों और ट्रैकरों को ब्लॉक करता है",
+    "hu": "Webböngésző, amely blokkolja a hirdetéseket és a nyomkövetőket",
+    "id": "Peramban web yang memblokir iklan dan pelacak",
+    "it": "Browser web che blocca pubblicità e tracker",
+    "ja": "広告とトラッカーをブロックするウェブブラウザ",
+    "ko": "광고와 추적기를 차단하는 웹 브라우저",
+    "lt": "Interneto naršyklė, blokuojanti reklamas ir sekiklius",
+    "ms": "Pelayar web yang menyekat iklan dan penjejak",
+    "nl": "Webbrowser die advertenties en trackers blokkeert",
+    "pl": "Przeglądarka blokująca reklamy i elementy śledzące",
+    "pt": "Navegador web que bloqueia anúncios e rastreadores",
+    "ro": "Browser web care blochează reclamele și elementele de urmărire",
+    "ru": "Веб-браузер, блокирующий рекламу и трекеры",
+    "sv": "Webbläsare som blockerar annonser och spårare",
+    "sw": "Kivinjari cha wavuti kinachozuia matangazo na vifuatiliaji",
+    "th": "เว็บเบราว์เซอร์ที่บล็อกโฆษณาและตัวติดตาม",
+    "tr": "Reklamları ve izleyicileri engelleyen web tarayıcısı",
+    "uk": "Веббраузер, що блокує рекламу та трекери",
+    "ur": "ویب براؤزر جو اشتہارات اور ٹریکرز کو بلاک کرتا ہے",
+    "vi": "Trình duyệt web chặn quảng cáo và trình theo dõi",
+    "zh-Hans": "可拦截广告和跟踪器的网页浏览器",
+    "zh-Hant": "可封鎖廣告和追蹤器的網頁瀏覽器"
+   },
+   "package": "com.brave.browser",
+   "signer": {
+    "current": [
+     "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac"
+    ],
+    "original": "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/brave/brave-browser/releases/download/v{{1}}/BraveMonox64.apk",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/brave/brave-browser/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/brave/brave-browser/releases/tag/v([0-9]{1,3}\\.[0-9]{1,4}\\.[0-9]{1,4})$",
+      "max": 65536
+     }
+    ]
+   },
+   "version_code_floor": 430106308,
+   "max_size": 1073741824,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; Chromium-based; browsing does not depend on Google services",
+   "icon": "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"
+  },
+  {
+   "id": "bitwarden",
+   "name": "Bitwarden",
+   "vendor": "Bitwarden Inc.",
+   "trademark_owner": "Bitwarden, Inc.",
+   "trademark_source": {
+    "url": "https://raw.githubusercontent.com/bitwarden/server/main/TRADEMARK_GUIDELINES.md",
+    "quote": "This document outlines the policy for allowable uses of trademarks owned by Bitwarden, Inc.",
+    "named": null
+   },
+   "summary": {
+    "ar": "مدير كلمات المرور",
+    "az": "Parol meneceri",
+    "bg": "Мениджър на пароли",
+    "bn": "পাসওয়ার্ড ম্যানেজার",
+    "ca": "Gestor de contrasenyes",
+    "de": "Passwortmanager",
+    "el": "Διαχείριση κωδικών πρόσβασης",
+    "en": "Password manager",
+    "es": "Gestor de contraseñas",
+    "fa": "مدیر رمز عبور",
+    "fi": "Salasanojen hallinta",
+    "fil": "Password manager",
+    "fr": "Gestionnaire de mots de passe",
+    "hi": "पासवर्ड मैनेजर",
+    "hu": "Jelszókezelő",
+    "id": "Pengelola kata sandi",
+    "it": "Gestore di password",
+    "ja": "パスワードマネージャー",
+    "ko": "비밀번호 관리자",
+    "lt": "Slaptažodžių tvarkyklė",
+    "ms": "Pengurus kata laluan",
+    "nl": "Wachtwoordbeheerder",
+    "pl": "Menedżer haseł",
+    "pt": "Gerenciador de senhas",
+    "ro": "Manager de parole",
+    "ru": "Менеджер паролей",
+    "sv": "Lösenordshanterare",
+    "sw": "Kidhibiti cha manenosiri",
+    "th": "โปรแกรมจัดการรหัสผ่าน",
+    "tr": "Parola yöneticisi",
+    "uk": "Менеджер паролів",
+    "ur": "پاس ورڈ مینیجر",
+    "vi": "Trình quản lý mật khẩu",
+    "zh-Hans": "密码管理器",
+    "zh-Hant": "密碼管理器"
+   },
+   "package": "com.x8bit.bitwarden",
+   "signer": {
+    "current": [
+     "24e06c04c208048f19f1c993b4dda4430ea8b06db8375ea0e37b834696b9ac3a"
+    ],
+    "original": "24e06c04c208048f19f1c993b4dda4430ea8b06db8375ea0e37b834696b9ac3a",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/bitwarden/android/releases/download/v{{1}}-bwpm/com.x8bit.bitwarden.apk",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/bitwarden/android/releases.atom",
+      "source": "body",
+      "max": 1048576,
+      "regex": "releases/tag/v([0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,2})-bwpm\""
+     }
+    ]
+   },
+   "version_code_floor": 22118,
+   "max_size": 536870912,
+   "gms": "none",
+   "gms_reason": "manifest declares: FCM push, Play Core; vault sync is its own; push only speeds up sync",
+   "icon": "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"
+  },
+  {
+   "id": "elementx",
+   "name": "Element X",
+   "vendor": "Element Creations Limited",
+   "trademark_owner": "Element Creations Ltd",
+   "trademark_source": {
+    "url": "https://element.io/en/legal/trademark-policy",
+    "quote": "All Rights Reserved. The Element name, logo and device are registered trade marks of Element Creations Ltd",
+    "named": null
+   },
+   "summary": {
+    "ar": "تطبيق مراسلة لشبكة Matrix",
+    "az": "Matrix şəbəkəsi üçün mesajlaşma tətbiqi",
+    "bg": "Месинджър за мрежата Matrix",
+    "bn": "Matrix নেটওয়ার্কের জন্য মেসেঞ্জার",
+    "ca": "Missatgeria per a la xarxa Matrix",
+    "de": "Messenger für das Matrix-Netzwerk",
+    "el": "Εφαρμογή μηνυμάτων για το δίκτυο Matrix",
+    "en": "Messenger for the Matrix network",
+    "es": "Mensajería para la red Matrix",
+    "fa": "پیام رسان برای شبکه Matrix",
+    "fi": "Viestisovellus Matrix-verkkoon",
+    "fil": "Messenger para sa Matrix network",
+    "fr": "Messagerie pour le réseau Matrix",
+    "hi": "Matrix नेटवर्क के लिए मैसेंजर",
+    "hu": "Üzenetküldő a Matrix-hálózathoz",
+    "id": "Aplikasi pesan untuk jaringan Matrix",
+    "it": "Messaggistica per la rete Matrix",
+    "ja": "Matrix ネットワーク用メッセンジャー",
+    "ko": "Matrix 네트워크용 메신저",
+    "lt": "Pokalbių programėlė Matrix tinklui",
+    "ms": "Aplikasi pesanan untuk rangkaian Matrix",
+    "nl": "Messenger voor het Matrix-netwerk",
+    "pl": "Komunikator dla sieci Matrix",
+    "pt": "Mensageiro para a rede Matrix",
+    "ro": "Mesagerie pentru rețeaua Matrix",
+    "ru": "Мессенджер для сети Matrix",
+    "sv": "Meddelandeapp för Matrix-nätverket",
+    "sw": "Programu ya ujumbe kwa mtandao wa Matrix",
+    "th": "แอปส่งข้อความสำหรับเครือข่าย Matrix",
+    "tr": "Matrix ağı için mesajlaşma uygulaması",
+    "uk": "Месенджер для мережі Matrix",
+    "ur": "Matrix نیٹ ورک کے لیے میسنجر",
+    "vi": "Ứng dụng nhắn tin cho mạng Matrix",
+    "zh-Hans": "Matrix 网络的即时通讯应用",
+    "zh-Hant": "Matrix 網路的即時通訊應用程式"
+   },
+   "package": "io.element.android.x",
+   "signer": {
+    "current": [
+     "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16"
+    ],
+    "original": "c6db9b9c8cbdd65d16e8ec8c8b91c831b9efc95cbf98ae41f6a9d835151a7e16",
+    "lineage": null
+   },
+   "download": {
+    "host": "github.com",
+    "path": "/element-hq/element-x-android/releases/download/{{1}}/{{2}}",
+    "redirect": "github"
+   },
+   "latest": {
+    "kind": "rule",
+    "steps": [
+     {
+      "host": "github.com",
+      "path": "/element-hq/element-x-android/releases/latest",
+      "source": "location",
+      "regex": "^https://github\\.com/element-hq/element-x-android/releases/tag/(v[0-9]{2}\\.[0-9]{1,2}\\.[0-9]{1,3})$",
+      "max": 65536
+     },
+     {
+      "host": "github.com",
+      "path": "/element-hq/element-x-android/releases/expanded_assets/{{1}}",
+      "source": "body",
+      "regex": "href=\"/element-hq/element-x-android/releases/download/{{1}}/([0-9]{9}\\.apk)\"",
+      "max": 262144
+     }
+    ]
+   },
+   "version_code_floor": 202612000,
+   "max_size": 1073741824,
+   "gms": "push",
+   "gms_reason": "manifest declares: FCM push; the Play build gets notifications by FCM; the app works without it, notifications only while open",
+   "icon": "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"
+  }
+ ],
+ "revoked": []
+}
