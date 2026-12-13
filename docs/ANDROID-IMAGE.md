@@ -732,3 +732,16 @@ it (no BPF) and is not fatal there (Waydroid's Connectivity patch). Not a host-k
 limits as §5.1. Scope units now carry the base (`lordos-android-lineage-24.0-<step>-<pid>`), so `status`, `stop`
 and `retune` of one base never touch the other base's build. Test VM: a new VM of ours on the Proxmox host,
 `lordos-android-l24`, a full clone of the lord-droid test VM setup, stopped when idle (`TEST_VM=<its ssh name>`).
+
+**First TEST build, 2026-12-13.** `lineage-24.0-userdebug-20261213-TEST`: Android 17, security patch 2026-12-01,
+`system.img` 2.2 GB, `vendor.img` 336 MB, 41 flattened APEXes checked in the images. It includes microG (M1) and
+every 23.2 patch ported so far. Getting there took seven compile rounds (§11.2 lists the ports), plus one change to
+the image step: in 24.0 every `m` regenerates Kati's ninja and rewrites `file_list.txt`, so `build-host.sh` now
+packs the two images with the build's own `build_image` call right after `flatten-apex.py`, not with a second `m`.
+
+**First boot test (VM `lordos-android-l24`, no GPU): FAIL.**
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `sys.boot_completed` never set; SurfaceFlinger and the composer abort with `gralloc-mapper is missing` | Android 17's libui refuses gralloc 2/3 at device API level 36+; without a GPU lord-droid uses the software gralloc (`ro.hardware.gralloc=default`), whose only mapper is HIDL 2.0 | `BoardConfig.mk` sets LineageOS's `libui:legacy_gralloc`, which keeps 2/3 as a fallback; with a GPU, minigbm's mapper 5/4 is still tried first |
+| first start after the VM boots: `lord-droid: no free loop device` | the loop module loads on the first `/dev/loop-control` use, and devtmpfs creates `/dev/loopN` a moment later, after lord-droid's retries | the test loads `loop` first; lord-droid's `loop_mount` should wait briefly on ENOENT (reported) |
