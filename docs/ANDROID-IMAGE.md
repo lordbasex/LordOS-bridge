@@ -781,7 +781,7 @@ packs the two images with the build's own `build_image` call right after `flatte
 | (second test, after the gralloc fix) system_server aborts on every start in `LocalNetEventHandler::GetRingbuf()` while ConnectivityService starts | Android 17's new BPF ring buffers (local network access, loopback access) are opened unconditionally, and `BpfRingbuf`'s constructor aborts when the pinned map is missing; there is no BPF in the container | `packages/modules/Connectivity` 0002: no map, no ring buffer (events off); with BPF nothing changes |
 | first start after the VM boots: `lord-droid: no free loop device` | the loop module loads on the first `/dev/loop-control` use, and devtmpfs creates `/dev/loopN` a moment later, after lord-droid's retries | lord-droid's `droid_loop_acquire` backs off on ENOENT (bridge main); it holds on this VM with no `modprobe loop` first, on every run since |
 
-**Boot-check passes, 2026-12-13 (build 12).** With Connectivity 0003 and hardware/waydroid 0017 (then numbered 0015), `--multiwin` fresh
+**Boot-check passes, 2026-12-13 (build 12).** With Connectivity 0003 and hardware/waydroid 0017 (numbered 0014 in build 12), `--multiwin` fresh
 and warm pass every check: boot, cgroups, HOME, no task restore, network (table eth0, ping, DNS, f-droid.org),
 F-Droid and DocumentsUI windows, closing five windows, Level and NewPipe, a busy compositor, the freezer, and a window
 after a composer crash. Before them (build 11) Android 17 booted to HOME and opened windows, but had no network and
