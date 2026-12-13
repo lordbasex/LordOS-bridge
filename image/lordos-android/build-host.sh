@@ -521,7 +521,10 @@ test_boot() {
         "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
     # Nivel (F-Droid, org.woheller69.level 3.5, fetched and checked against the signed index with
     # lordos-bridge-store download): a SurfaceView app; it crashed the composer before hwcomposer 0011
-    [ -f "$BUILD_ROOT/fdroid/org.woheller69.level-35.apk" ] && trsync -a "$BUILD_ROOT/fdroid/org.woheller69.level-35.apk" "$TEST_VM:lordos-android-test/"
+    # NewPipe 0.29.3 (same source and check) crashed it the same way (LordOS QA 2026-12-13)
+    for a in org.woheller69.level-35 org.schabi.newpipe-1017; do
+        [ -f "$BUILD_ROOT/fdroid/$a.apk" ] && trsync -a "$BUILD_ROOT/fdroid/$a.apk" "$TEST_VM:lordos-android-test/"
+    done
     # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure
     # does not hide the other results, the same image with the supervisor's route (second boot). TEST_ARGS
     # replaces both with one run.
