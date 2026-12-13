@@ -296,6 +296,28 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                       else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" (host != "" ? "; sized by the LordOS session:" host : "") }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
             sh_ logcat -d | grep -E 'first frame|opened at .* display: asking for|the host asked for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            # closing an app's window must not take the composer down: it crashed in snapshot_inactive_app_window
+            # when the closed task's card had no layers left (hwcomposer 0009), and surfaceflinger, zygote and
+            # system_server restarted with it. Five times: open DocumentsUI, remove its task as closing its window
+            # does, and the composer, surfaceflinger and system_server keep their pids, with no new tombstone.
+            cpids() { sh_ 'echo sf=$(pidof surfaceflinger) ss=$(pidof system_server); for p in /proc/[0-9]*; do case $(tr "\0" " " < $p/cmdline 2>/dev/null) in *composer*) echo hwc=${p#/proc/};; esac; done' | tr -d '\r' | sort | tr '\n' ' '; }
+            tombs() { sh_ 'ls /data/tombstones 2>/dev/null | grep -c tombstone' | tr -d '\r'; }
+            P0=$(cpids) T0=$(tombs) closed=0
+            for n in 1 2 3 4 5; do
+                "$LD" app "$U" launch com.android.documentsui >> "$RES/close-window.txt" 2>&1 || true
+                sleep 6
+                tid=$(sh_ am stack list | tr -d '\r' | sed -n 's/.*taskId=\([0-9]*\): com\.android\.documentsui.*/\1/p' | head -1)
+                if [ -n "$tid" ] && sh_ am stack remove "$tid" >> "$RES/close-window.txt" 2>&1; then closed=$((closed + 1))
+                else sh_ am force-stop com.android.documentsui >> "$RES/close-window.txt" 2>&1 || true; closed=$((closed + 1)); fi
+                sleep 4
+            done
+            P1=$(cpids) T1=$(tombs)
+            if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then
+                log "PASS close window: $closed app windows closed, composer stayed up ($P1)"
+            else
+                log "FAIL close window: composer or system services restarted (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
+                sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
+            fi
         fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"
         grep -icE 'index.*(update|download)|IndexV[12]|RepoUpdate|Downloading' "$RES/logcat-fdroid.txt" | sed 's/^/  fdroid index log lines: /' | tee -a "$RES/summary.txt"
