@@ -2,7 +2,8 @@
 """selftest.py — offline checks of build-list.py's decisions (no network): the pin rule (a pinned signer, a verified
 rotation extending the pinned lineage from its current certificate, a fork from the retired original, an unverified or
 unrelated one), the --apk-verify output reader against the helper's real output on the
-vapks fixtures, and the static checks. Run from the repository root after make: python3 -I tools/commercial/selftest.py"""
+vapks fixtures, and the static checks. Run from the repository root after make: python3 -I tools/commercial/selftest.py
+(run-sandboxed.sh and sign.sh's guard: sh tools/commercial/sandbox-test.sh)"""
 import importlib.util, json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))

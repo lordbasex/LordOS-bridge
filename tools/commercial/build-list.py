@@ -4,8 +4,14 @@ tools/commercial/sources.json, re-verifying every entry against the vendor's ser
 release key holder signs it with tools/commercial/sign.sh.
 
   python3 -I tools/commercial/build-list.py --check <list.json>      (what sign.sh runs first)
-  python3 -I tools/commercial/build-list.py --scratch <new empty dir> [--prev <last published list>] \\
-      [--out docs/proto/commercial/commercial-amd64.json] [--sequence N] [--only id,id]
+  tools/commercial/run-sandboxed.sh --out <new empty dir> [--prev <last published list>] [--sequence N] [--only id,id]
+
+run-sandboxed.sh runs this file twice, each time in bubblewrap (security review L6: the vendors' APKs are untrusted and
+the build machine may hold the release key): --fetch-only (the network phase: rules and downloads into a scratch
+directory; nothing in an APK is read) and --decode-only (no network, no $HOME, the fetched files and the sources read
+only, a new output directory: the helper's verification, the pin, the icon decoded with PIL and rsvg-convert, the
+list written). --decode-only refuses to run where it sees a network interface other than loopback. sign.sh refuses to
+run inside either sandbox or under this tool; sign the list afterwards, from a shell of your own.
 
 Why here (tools/commercial/, not docs/proto/commercial-tools/): this is the release tool that makes a published,
 signed artifact, kept and run every time the list changes; docs/proto/commercial-tools/ holds the 2026-12-08 research
@@ -34,10 +40,12 @@ Per entry, in order (any failure drops the entry and is reported; nothing is gue
     or no native code, size <= 2 GiB; max_size = 2 × today's size rounded up to a power of two (at least 1 MiB);
  7. the icon (apkicon.py): decoded from the APK's resources and re-encoded as a 96 × 96 palette PNG <= 16 KiB, base64;
     null with a note when it can't be made.
-Every APK is deleted after its entry is done. Writes the list (deterministic bytes: fixed key order, indent 1, UTF-8)
-and <out>.report.json (review data never published: versions seen, sizes, SHA-256s, hops, icon and pin notes,
-trademark citations status). Downloaded pages and APKs are untrusted data: this runs under python3 -I and reads them
-only as bytes."""
+Steps 1-3 are --fetch-only's, 4-7 --decode-only's (which checks the APK's size and SHA-256 against the fetch record
+and the URL against the entry first). The APKs stay in the wrapper's scratch directory until it ends (it deletes
+them). Writes the list (deterministic bytes: fixed key order, indent 1, UTF-8) and <out>.report.json (review data never
+published: versions seen, sizes, SHA-256s, hops, icon and pin notes, trademark citations status). Downloaded pages and
+APKs are untrusted data: this runs under python3 -I, the pages are only matched by the closed regex dialect, and the
+APKs are opened only in the decode sandbox."""
 import argparse, base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -287,7 +295,17 @@ def cap(n):
     return min(c, APK_MAX)
 
 
-def build_entry(e, prev, args):
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for blk in iter(lambda: f.read(1 << 20), b''):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def fetch_entry(e, args):
+    """the network phase for one entry: the rule run and the APK downloaded into <scratch>/<id>/app.apk; nothing in the
+    APK is read (no zip, no image, no helper) → the fetch record"""
     work = os.path.join(args.scratch, e['id'])
     os.makedirs(work)
     rep = {'id': e['id']}
@@ -298,12 +316,53 @@ def build_entry(e, prev, args):
         size = os.path.getsize(apk)
         if size > APK_MAX:
             raise Drop('over 2 GiB')
-        h = hashlib.sha256()
-        with open(apk, 'rb') as f:
-            for blk in iter(lambda: f.read(1 << 20), b''):
-                h.update(blk)
-        with open(apk, 'rb') as f:
-            r = subprocess.run([args.helper, '--apk-verify'], stdin=f, capture_output=True, timeout=600)
+        for f in os.listdir(work):
+            if f != 'app.apk':
+                os.unlink(os.path.join(work, f))
+        rep.update({'ok': True, 'captures': caps, 'url': url, 'hops': hops + dhops, 'size': size, 'sha256': sha256_file(apk)})
+    except Drop as x:
+        rep.update({'ok': False, 'why': str(x)})
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, UnicodeDecodeError) as x:
+        rep.update({'ok': False, 'why': 'error: %s' % x})
+    if not rep['ok']:
+        shutil.rmtree(work, ignore_errors=True)
+    return rep
+
+
+def fetched_ok(f, ids):
+    """a fetch record from the network phase, read as untrusted data → the record, or Drop"""
+    if not isinstance(f, dict) or f.get('id') not in ids or not isinstance(f.get('ok'), bool):
+        raise Drop('fetch record shape')
+    if not f['ok']:
+        raise Drop('fetch: %s' % str(f.get('why', '?'))[:300])
+    caps, hops = f.get('captures'), f.get('hops')
+    if not isinstance(caps, list) or len(caps) > 2 or not all(isinstance(c, str) and re.fullmatch(r'[A-Za-z0-9._()+-]{1,80}', c) for c in caps) \
+            or not isinstance(hops, list) or len(hops) > 4 or not all(isinstance(h, str) and len(h) < 2100 for h in hops) \
+            or not isinstance(f.get('url'), str) or len(f['url']) > 2100 or not isinstance(f.get('size'), int) \
+            or not 0 < f['size'] <= APK_MAX or not isinstance(f.get('sha256'), str) or not HEX64.fullmatch(f['sha256']):
+        raise Drop('fetch record fields')
+    return f
+
+
+def decode_entry(e, prev, f, args):
+    """the decode phase for one entry (no network): the fetched APK checked against its fetch record, verified by the
+    bridge's sandboxed reader, pinned, its icon decoded → (list entry, report) or (None, report)"""
+    rep = {'id': e['id']}
+    try:
+        check_static(e)
+        f = fetched_ok(f, {e['id']})
+        caps, url, hops = f['captures'], f['url'], f['hops']
+        if url != 'https://%s%s' % (e['download']['host'], sub(e['download']['path'], caps)):
+            raise Drop('fetch record URL is not the one the entry builds')
+        apk = os.path.join(args.fetched, e['id'], 'app.apk')
+        size = os.path.getsize(apk)
+        if size != f['size'] or size > APK_MAX:
+            raise Drop('APK size is not the fetched one')
+        sha = sha256_file(apk)
+        if sha != f['sha256']:
+            raise Drop('APK SHA-256 is not the fetched one')
+        with open(apk, 'rb') as fh:
+            r = subprocess.run([args.helper, '--apk-verify'], stdin=fh, capture_output=True, timeout=600)
         if r.returncode:
             raise Drop('--apk-verify refused: %s' % r.stderr.decode('utf-8', 'replace').strip())
         v = vparse(r.stdout.decode('ascii'))
@@ -337,7 +396,7 @@ def build_entry(e, prev, args):
             'gms': e['gms'], 'gms_reason': e['gms_reason'],
             'icon': base64.b64encode(png).decode() if png else None,
         }
-        rep.update({'ok': True, 'captures': caps, 'url': url, 'hops': hops + dhops, 'size': size, 'sha256': h.hexdigest(),
+        rep.update({'ok': True, 'captures': caps, 'url': url, 'hops': hops, 'size': size, 'sha256': sha,
                     'version_code': v['version_code'], 'min_sdk': v['min_sdk'], 'abis': v['abis'], 'scheme': v['scheme'],
                     'alg': v['alg'], 'signer': v['signer'], 'chain': v['chain'], 'pin': note,
                     'pin_basis': e['signer'].get('basis'), 'icon': inote, 'icon_bytes': len(png) if png else 0,
@@ -351,8 +410,15 @@ def build_entry(e, prev, args):
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, UnicodeDecodeError) as x:
         rep.update({'ok': False, 'why': 'error: %s' % x})
         return None, rep
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+
+
+def no_network():
+    """True when this process sees no network interface but loopback (the decode sandbox: bwrap --unshare-net)"""
+    try:
+        lines = open('/proc/net/dev').read().split('\n')[2:]
+    except OSError:
+        return False
+    return [l.split(':')[0].strip() for l in lines if ':' in l] == ['lo']
 
 
 KEYS = ['id', 'name', 'vendor', 'trademark_owner', 'trademark_source', 'summary', 'package', 'signer', 'download', 'latest',
@@ -404,9 +470,13 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == '--check':
         return check_list(sys.argv[2])
     ap = argparse.ArgumentParser()
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--fetch-only', action='store_true', help='the network phase (run-sandboxed.sh runs it)')
+    mode.add_argument('--decode-only', action='store_true', help='the decode phase, no network (run-sandboxed.sh)')
     ap.add_argument('--sources', default=os.path.join(HERE, 'sources.json'))
     ap.add_argument('--out', default=os.path.join(ROOT, 'docs', 'proto', 'commercial', 'commercial-amd64.json'))
-    ap.add_argument('--scratch', required=True)
+    ap.add_argument('--scratch', help='--fetch-only: an existing empty directory for the APKs and fetch.json')
+    ap.add_argument('--fetched', help='--decode-only: the --fetch-only scratch directory (read only)')
     ap.add_argument('--prev')
     ap.add_argument('--helper', default=os.path.join(ROOT, 'build', 'lordos-bridge-fdroid'))
     ap.add_argument('--sequence', type=int)
@@ -414,16 +484,34 @@ def main():
     ap.add_argument('--only')
     ap.add_argument('--jobs', type=int, default=4)
     args = ap.parse_args()
-    if not os.access(args.helper, os.X_OK):
-        sys.exit('no %s: build it first (make build/lordos-bridge-fdroid)' % args.helper)
-    if not os.path.isdir(args.scratch) or os.listdir(args.scratch):
-        sys.exit('--scratch must be an existing empty directory')
     src = json.load(open(args.sources))['entries']
     ids = [e['id'] for e in src]
     if len(set(ids)) != len(ids) or len({e['package'] for e in src}) != len(src) or len(src) > 128:
         sys.exit('ids or packages repeat, or over 128 entries')
     if args.only:
         src = [e for e in src if e['id'] in args.only.split(',')]
+    if args.fetch_only:
+        if not args.scratch or not os.path.isdir(args.scratch) or os.listdir(args.scratch):
+            sys.exit('--scratch must be an existing empty directory')
+        with ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            reps = list(ex.map(lambda e: fetch_entry(e, args), src))
+        for r in reps:
+            print('%-15s %s' % (r['id'], ('fetched %d bytes' % r['size']) if r['ok'] else 'DROPPED: ' + r['why']))
+        open(os.path.join(args.scratch, 'fetch.json'), 'w').write(json.dumps({'date': args.date, 'entries': reps}, indent=1) + '\n')
+        return 0 if all(r['ok'] for r in reps) else 1
+    # the decode phase reads the vendors' APKs (zip, resources, images, rsvg-convert): only without a network, which
+    # run-sandboxed.sh gives it (no $HOME, read-only inputs, an empty output directory)
+    if not no_network():
+        sys.exit('--decode-only reads untrusted APKs: run it through tools/commercial/run-sandboxed.sh (no network here)')
+    if not os.access(args.helper, os.X_OK):
+        sys.exit('no %s: build it first (make build/lordos-bridge-fdroid)' % args.helper)
+    if not args.fetched or not os.path.isdir(args.fetched):
+        sys.exit('--fetched must be the --fetch-only directory')
+    fetch = json.load(open(os.path.join(args.fetched, 'fetch.json')))
+    fmap = {}
+    for f in fetch.get('entries', []) if isinstance(fetch, dict) else []:
+        if isinstance(f, dict) and f.get('id') in ids and f['id'] not in fmap:
+            fmap[f['id']] = f
     prev, prevmap = None, {}
     if args.prev:
         prev = json.load(open(args.prev))
@@ -434,7 +522,7 @@ def main():
     if prev and seq <= prev['sequence']:
         sys.exit('sequence %d is not above the previous %d' % (seq, prev['sequence']))
     with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        res = list(ex.map(lambda e: build_entry(e, prevmap.get(e['id']), args), src))
+        res = list(ex.map(lambda e: decode_entry(e, prevmap.get(e['id']), fmap.get(e['id'], {'id': e['id'], 'ok': False, 'why': 'not fetched'}), args), src))
     entries = [o for o, _ in res if o]
     report = [r for _, r in res]
     day = datetime.date.fromisoformat(args.date)

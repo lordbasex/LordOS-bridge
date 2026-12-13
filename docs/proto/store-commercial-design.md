@@ -52,7 +52,8 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 
 Key order is fixed (`id`, `name`, `vendor`, `trademark_owner`, `trademark_source`, `summary`, `package`, `signer`,
 `download`, `latest`, `version_code_floor`, `max_size`, `gms`, `gms_reason`, `icon`); the file is UTF-8 JSON, indent 1,
-built by `tools/commercial/build-list.py` and checked by its `--check` before `tools/commercial/sign.sh` signs it.
+built by `tools/commercial/build-list.py` (through `run-sandboxed.sh`, §2.2) and checked by its `--check` before
+`tools/commercial/sign.sh` signs it.
 `summary` has exactly the 35 LordOS UI languages (`assets/locales`). Pins (question 7, approved): signers without a
 vendor-published fingerprint were pinned on first use when the list's sources were written (2026-12-08,
 `tools/commercial/sources.json` `signer.basis`); the tool never takes a pin from a download: a different signer is
@@ -94,6 +95,26 @@ GitHub hop checked by hand): 28/28 answered 200 with the Content-Length of the A
 something the tag doesn't contain (`7.12.4(19338)` → `ProtonMail-7.12.4_19338.apk`, `THUNDERBIRD_26_0` →
 `thunderbird-26.0.apk`, build number, versionCode). Decision (e) said "fixed page + fixed regex"; **the second step is
 an extension to approve** (question 2), otherwise those four leave the list.
+
+### 2.2 Building the list: two sandboxes, then signing apart (security review L6, 2026-12-13)
+
+The list tool decodes the vendors' APKs (zip, `resources.arsc`, PNG/WebP with PIL, vector drawables with
+`rsvg-convert`) on a machine that may hold the release key. So it never runs unsandboxed:
+`tools/commercial/run-sandboxed.sh --out <new dir> [--prev <last list>]` runs `build-list.py` twice in bubblewrap:
+
+1. **fetch** (`--fetch-only`, network): each rule and the APK download into a scratch directory; nothing in an APK is
+   read. It sees `/usr`, the TLS and DNS files of `/etc`, the tool read only and the scratch directory; no `$HOME`.
+2. **decode** (`--decode-only`, `--unshare-net`: loopback only, no user namespace inside): each APK checked against its
+   fetch record (size, SHA-256, the URL the entry builds), `lordos-bridge-fdroid --apk-verify` (itself sandboxed), the
+   pin rule (§4.3), the icon, the list written. It sees `/usr`, `/etc/fonts`, the tool, the sources, the helper and the
+   fetched files read only, and writes only the new output directory; no `$HOME`, so no key. `--decode-only` refuses
+   to run where it sees any network interface but loopback.
+
+`sign.sh` refuses inside either sandbox (their environment marker, PID 1 `bwrap`) and under the build (a parent
+process that is `build-list.py`, `apkicon.py`, `run-sandboxed.sh` or `bwrap`): the release key holder reviews the
+list and its report and signs it afterwards from a shell of their own. `tools/commercial/sandbox-test.sh` checks all
+of this offline on the bridge's synthetic fixtures (the decode sandbox's view, a swapped APK dropped, the unsandboxed
+decode refused, `sign.sh` refused three ways and signing with a throwaway key from a plain shell).
 
 ## 3. Fetching: a new lord-fetch job `FQ_ACOMM`
 

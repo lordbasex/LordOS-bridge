@@ -8,11 +8,27 @@
 #
 #   tools/commercial/sign.sh [list.json] [private-key.pem]
 #
-# Run only by the release key holder, on the maintainer's LordOS machine; the private key never leaves it and this
-# repository never holds a .sig of a test key. Default list: docs/proto/commercial/commercial-amd64.json; default key:
+# Run only by the release key holder, on the maintainer's LordOS machine, from a shell of their own after
+# run-sandboxed.sh built the list (it refuses inside the build's sandboxes or under the build, design §2.2); the
+# private key never leaves it and this repository never holds a .sig of a test key. Default list: docs/proto/commercial/commercial-amd64.json; default key:
 # ~/.config/lordos-release/release-ed25519.key.pem; the LordOS tree: $LORDOS_REPO, else ../LordOS next to this one. A
 # throwaway key can be tried with its public key in CODE_PUB=<public.pem> (on a scratch copy of the list).
 set -eu
+# Never next to the untrusted decode (security review L6): not inside run-sandboxed.sh's sandboxes, and not in a process
+# tree that runs the list build (build-list.py, apkicon.py, run-sandboxed.sh, bwrap). Sign from a shell of your own.
+refuse() { echo "sign.sh: refused: $1. Sign from a shell of your own, after run-sandboxed.sh has ended." >&2; exit 1; }
+[ -z "${LORDOS_COMMERCIAL_DECODE:-}${LORDOS_COMMERCIAL_FETCH:-}" ] || refuse "inside the list build's sandbox"
+[ "$(cat /proc/1/comm 2>/dev/null)" != bwrap ] || refuse "inside a bubblewrap sandbox"
+p=$PPID
+while [ "${p:-0}" -gt 1 ] && [ -r "/proc/$p/cmdline" ]; do
+    # the program and its script: the first three arguments' file names (python3 -I -B build-list.py, sh run-sandboxed.sh)
+    for a in $(tr '\0' '\n' < "/proc/$p/cmdline" | head -n 3 | sed 's|.*/||' | tr -c 'A-Za-z0-9._\n-' '_'); do
+        case "$a" in
+            build-list.py|apkicon.py|run-sandboxed.sh|bwrap) refuse "run under the list build ($a, process $p)" ;;
+        esac
+    done
+    p=$(sed 's/^.*) //' "/proc/$p/stat" | cut -d' ' -f2)
+done
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 list=${1:-$repo/docs/proto/commercial/commercial-amd64.json}
