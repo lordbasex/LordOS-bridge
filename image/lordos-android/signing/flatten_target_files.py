@@ -158,7 +158,11 @@ def main():
                         shutil.copyfileobj(r, w, 1 << 20)
                 for n, k, v in new:
                     if k == "d":
-                        zout.writestr(zipfile.ZipInfo(n + "/"), b"")
+                        # a directory mode in the entry: the releasetools extract with the entry's mode, and a
+                        # directory entry without one became a 0000 directory nothing could be written into
+                        zi = zipfile.ZipInfo(n + "/")
+                        zi.external_attr = (0o040755 << 16) | 0x10
+                        zout.writestr(zi, b"")
                     elif k == "l":
                         zi = zipfile.ZipInfo(n)
                         zi.external_attr = 0o120777 << 16

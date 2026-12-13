@@ -236,6 +236,8 @@ class Flatten(unittest.TestCase):
         with zipfile.ZipFile(flat) as z:
             self.assertEqual(z.read("SYSTEM/apex/com.a/lordos-apex-file"), b"com.a.apex\n")
             self.assertEqual(z.read("SYSTEM/system_ext/apex/com.v/apex_manifest.pb"), b"manifest v")
+            d = z.getinfo("SYSTEM/apex/com.a/bin/")
+            self.assertEqual((d.external_attr >> 16) & 0o170777, 0o040755)
             link = z.getinfo("SYSTEM/apex/com.a/lib64/liby.so")
             self.assertEqual((link.external_attr >> 16) & 0o170000, 0o120000)
             self.assertIn("system/apex/com.a/bin/tool 0 2000 755 capabilities=0x0",
