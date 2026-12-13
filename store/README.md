@@ -14,7 +14,8 @@ fingerprint). What LordOS needs to use it is in `docs/proto/store-lordos-needs.m
 ```
 fdroid/     the reader: runs only inside lordos-bridge-fdroid (fdhelper.c), except fdline_parse (the trusted check)
   jar.c       entry.jar: strict ZIP, JAR manifest + .SF + PKCS#7, RSA against the pinned certificate's SHA-256
-  apk.c       an APK's identity for --apk: package, versionCode, minSdk, signer certificate SHA-256 (self-contained)
+  apk.c       an APK's identity for --apk: package, versionCode, minSdk, signer certificate SHA-256 (self-contained);
+              --apk-verify: the same plus the signer's signature and content digest, ABIs (apk_verify / apk_vparse)
   inflate.c   raw DEFLATE for the jar's entries
   json.c      strict JSON: validate once, then walk in place; duplicate keys refused where read
   fdindex.c   entry.json and index-v2.json → line index in the person's language; fdline_parse
@@ -116,6 +117,38 @@ is its original DSA certificate, in the v3.1 signer's proof-of-rotation but behi
 passes the every-signer check and stays out of field 6 (empty). With every signer checked (2026-12-08): the same P
 lines on Signal, AnyDesk, WhatsApp and 16 F-Droid APKs (all v1+v2+v3 by one key); no v1-only, v2/v3-only, IzzyOnDroid
 or multi-v1-file real APK tried since, only fixtures.
+
+### The `--apk-verify` mode (the Store's commercial origin)
+
+`lordos-bridge-fdroid --apk-verify <the.apk` (LordOS: `lord-fdroid --apk-verify`, exception C7 of
+docs/proto/store-commercial-design.md, approved 2026-12-08) is for APKs no index hash pins: everything `--apk`
+checks, plus the full verification of the signer Android 16 binds (v3.1, else v3, else v2; v1-only refused):
+
+- the signature algorithm Android itself would check (the best-ranked supported record: chunked SHA-512 > verity
+  SHA-256 > chunked SHA-256, first of a rank) must be RSA PKCS#1 v1.5 SHA-256 (0x0103) or SHA-512 (0x0104); RSA-PSS,
+  ECDSA, DSA or a verity algorithm there → refused (never a weaker record verified instead); an algorithm twice, or
+  digest records not naming the signature records' algorithms in the same order → refused;
+- the signer's public key field is its certificate's subjectPublicKeyInfo byte for byte, RSA 1024–8192 bits, and the
+  signature verifies over the signed data;
+- the content digest it signed, chunked (1 MiB, `0xa5`/`0x5a` prefixes) over the bytes before the signing block, the
+  central directory, and the end record with its CD offset replaced by the block's offset; streamed through fd 0;
+- a v3 signer with the rotation-min-SDK attribute (0x559f8b02) and no v3.1 block → refused (stripped);
+- the proof-of-rotation as `--apk` reads it; the native ABIs (`lib/<abi>/<name>.so`, the closed list).
+
+Output (read back on the trusted side by `apk_vparse`, which takes exactly this and nothing more):
+
+```
+P\t<package>\t<versionCode>\t<signer sha256>\t<minSdk or -1>\t<lineage>\n   (the --apk P line, unchanged)
+L\t<i>\t<sha256>\t<0|1>\n     per certificate older than the signer, oldest first, i = 0, 1, …; 1 = every link from
+                              it up to the signer verified (the flag-1 lines are a tail and equal P's lineage field)
+A\t<abi,…>\n                 arm64-v8a, armeabi-v7a, armeabi, x86_64, x86, riscv64, mips, mips64 in that order; empty
+                              when there is no native code
+E\tverified\t<31|3|2>\t<0103|0104>\n
+```
+
+Exit status as `--apk`. Tests: `store/tests/fixtures/vapks` (gen/make-vapks.sh: real openssl signatures, digests and
+links; 13 accepted with their exact output, 19 refusals), content digest vectors across chunk boundaries, every
+filler-signed `--apk` fixture refused, the parser's refusals; fuzz targets 7 (an APK) and 8 (the output alone).
 
 ### Trust chain
 

@@ -20,6 +20,13 @@ static int fails = 0, oks = 0;
 #define CHECK(name, cond) do { if (cond) oks++; else { fails++; fprintf(stderr, "FAIL %s (line %d)\n", name, __LINE__); } } while (0)
 
 #define FX "store/tests/fixtures/"
+typedef struct { const uint8_t *b; size_t n; } MemSrcT;
+static int memsrc_read(void *ud, uint64_t off, void *buf, size_t n) {
+    const MemSrcT *m = ud;
+    if (off > m->n || n > m->n - off) return -1;
+    memcpy(buf, m->b + off, n);
+    return 0;
+}
 static const char *FDROID_FP = "43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab";
 static const char *IZZY_FP = "3bf0d6abfeae2f401707b6d966be743bf0eee49c2561b9ba39073711f628937a";
 
@@ -543,6 +550,174 @@ static void test_apk(void) {
     CHECK("axml: a chunk size past the end", apk_manifest(lie, sizeof lie, &id, why, sizeof why));
 }
 
+
+/* ---- --apk-verify (apk.c apk_verify) on store/tests/fixtures/vapks (gen/make-vapks.sh: real signatures and digests) ---- */
+
+static int vapk_case(const char *file, const char *kind, const char *rest) {
+    char p[256], why[256], out[APK_VOUT_MAX], want[APK_VOUT_MAX];
+    snprintf(p, sizeof p, FX "vapks/%s", file);
+    size_t n;
+    uint8_t *b = slurp(p, &n);
+    static ApkVerified v, v2, back;
+    int r = apk_verify_mem(b, n, &v, why, sizeof why), ok;
+    if (!strcmp(kind, "refuse")) {
+        ok = r == -1 && why[0] && strstr(why, rest) != NULL;
+        if (!ok) fprintf(stderr, "  %s: %s\n", file, r ? why : "accepted, should be refused");
+    } else {
+        snprintf(want, sizeof want, "%s", rest);
+        for (char *q = want; *q; q++) if (*q == '|') *q = '\n';
+        int k = r ? -1 : apk_vlines(&v, out, sizeof out);
+        ok = k > 0 && (size_t)k == strlen(want) && !memcmp(out, want, (size_t)k);
+        if (!ok) fprintf(stderr, "  %s: %s\n", file, r ? why : out);
+        /* the trusted side takes it back, and writing what it read gives the same bytes */
+        char again[APK_VOUT_MAX];
+        ok = ok && !apk_vparse(out, (size_t)k, &back) && apk_vlines(&back, again, sizeof again) == k && !memcmp(again, out, (size_t)k);
+        ok = ok && back.alg == v.alg && back.abis == v.abis && back.id.nchain == v.id.nchain && back.id.nlineage == v.id.nlineage;
+        /* --apk reads the same identity */
+        static ApkId id;
+        ok = ok && !apk_identity_mem(b, n, &id, why, sizeof why) && !strcmp(id.signer, v.id.signer) && id.nlineage == v.id.nlineage;
+    }
+    /* the same through a file descriptor */
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    int r2 = fd >= 0 ? apk_verify_fd(fd, &v2, why, sizeof why) : -2;
+    if (fd >= 0) close(fd);
+    ok = ok && r2 == r && (r || !memcmp(&v, &v2, sizeof v));
+    free(b);
+    return ok;
+}
+
+static void test_vapk(void) {
+    size_t n;
+    char *ex = (char *)slurp(FX "vapks/expected.txt", &n);
+    int cases = 0, goods = 0;
+    for (char *line = strtok(ex, "\n"); line; line = strtok(NULL, "\n")) {
+        char *t1 = strchr(line, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+        if (!t1 || !t2) continue;
+        *t1 = *t2 = 0;
+        cases++;
+        goods += !strcmp(t1 + 1, "ok");
+        CHECK(line, vapk_case(line, t1 + 1, t2 + 1));
+    }
+    free(ex);
+    CHECK("verify: every fixture named", cases >= 32 && goods >= 13);
+
+    /* every --apk fixture has filler signatures: verify refuses each one, the good ones too */
+    char *ax = (char *)slurp(FX "apks/expected.txt", &n);
+    int refused = 0, total = 0;
+    for (char *line = strtok(ax, "\n"); line; line = strtok(NULL, "\n")) {
+        char *sp = strchr(line, ' '), p[256], why[256];
+        if (!sp) continue;
+        *sp = 0;
+        snprintf(p, sizeof p, FX "apks/%s", line);
+        size_t an;
+        uint8_t *b = slurp(p, &an);
+        static ApkVerified v;
+        total++;
+        refused += apk_verify_mem(b, an, &v, why, sizeof why) == -1 && why[0];
+        free(b);
+    }
+    free(ax);
+    CHECK("verify: every filler-signed --apk fixture refused", total >= 69 && refused == total);
+
+    /* the content digest across chunk boundaries, against the generator's vectors */
+    char *dv = (char *)slurp(FX "vapks/digests.txt", &n);
+    int vecs = 0;
+    for (char *line = strtok(dv, "\n"); line; line = strtok(NULL, "\n")) {
+        unsigned long l1, gap, l2, com;
+        char h256[65], h512[129];
+        if (sscanf(line, "%lu %lu %lu %lu %64s %128s", &l1, &gap, &l2, &com, h256, h512) != 6) continue;
+        size_t total_n = l1 + gap + l2 + 22 + com;
+        uint8_t *buf = malloc(total_n);
+        for (size_t i = 0; i < l1 + gap + l2; i++) buf[i] = (uint8_t)(i * 31 + 7);
+        memset(buf + l1, 0xee, gap);
+        uint8_t *e = buf + l1 + gap + l2;
+        memset(e, 0, 22);
+        memcpy(e, "PK\x05\x06", 4);
+        e[16] = 0xef; e[17] = 0xbe; e[18] = 0xad; e[19] = 0xde;
+        e[20] = (uint8_t)com; e[21] = (uint8_t)(com >> 8);
+        memset(e + 22, 'c', com);
+        MemSrcT m = { buf, total_n };
+        ApkSrc src = { memsrc_read, &m, total_n };
+        uint8_t d[64];
+        char hx[129];
+        int ok = !apk_content_digest(&src, l1, l1 + gap, l1 + gap + l2, 0, d);
+        hex_encode(d, 32, hx);
+        ok = ok && !strcmp(hx, h256);
+        ok = ok && !apk_content_digest(&src, l1, l1 + gap, l1 + gap + l2, 1, d);
+        hex_encode(d, 64, hx);
+        ok = ok && !strcmp(hx, h512);
+        char nm[96];
+        snprintf(nm, sizeof nm, "content digest %lu+%lu+%lu+%lu", l1, gap, l2, com);
+        CHECK(nm, ok);
+        vecs++;
+        /* bad section bounds are refused, never read past */
+        CHECK("content digest: sections out of order", apk_content_digest(&src, l1 + gap + 1, l1 + gap, l1 + gap + l2, 0, d) == -1);
+        CHECK("content digest: end record short", apk_content_digest(&src, l1, l1 + gap, total_n - 21, 0, d) == -1);
+        free(buf);
+    }
+    free(dv);
+    CHECK("content digest: every vector", vecs >= 7);
+
+    /* the trusted side's parser: refusals around a good output */
+    const char *A = "6b86eb587e6d3f34b0d7d58ff63b9ed2bd47cc098738753078f14c839498509b",
+               *B = "9f02f89c088547b11aa28b82793930d42b6b6891572f8b143fab922251b43f75",
+               *S = "800a64a7d8a24097dd1bfb1ac013ba0b6da3d9d8f0f3d14f783ffed79e830fea";
+    char g[2048];
+    static ApkVerified pv;
+#define VP(name, expect_ok, ...) do { snprintf(g, sizeof g, __VA_ARGS__); \
+        CHECK(name, (apk_vparse(g, strlen(g), &pv) == 0) == (expect_ok)); } while (0)
+    VP("vparse: good", 1, "P\torg.a.b\t5\t%s\t23\t%s\nL\t0\t%s\t0\nL\t1\t%s\t1\nA\tx86_64\nE\tverified\t31\t0104\n", S, B, A, B);
+    CHECK("vparse: good fields", pv.id.nchain == 2 && pv.id.nlineage == 1 && pv.alg == 0x0104 && pv.id.scheme == 31 &&
+                                 pv.abis == 1u << 3 && !strcmp(pv.id.chain[0], A) && pv.id.min_sdk == 23);
+    VP("vparse: no lineage, no ABI", 1, "P\torg.a.b\t5\t%s\t-1\t\nA\t\nE\tverified\t2\t0103\n", S);
+    VP("vparse: flag 1 before flag 0", 0, "P\torg.a.b\t5\t%s\t23\t%s\nL\t0\t%s\t1\nL\t1\t%s\t0\nA\t\nE\tverified\t31\t0104\n", S, A, A, B);
+    VP("vparse: lineage field not the flag-1 tail", 0, "P\torg.a.b\t5\t%s\t23\t%s\nL\t0\t%s\t0\nL\t1\t%s\t1\nA\t\nE\tverified\t31\t0104\n", S, A, A, B);
+    VP("vparse: lineage field without L lines", 0, "P\torg.a.b\t5\t%s\t23\t%s\nA\t\nE\tverified\t31\t0104\n", S, A);
+    VP("vparse: L numbered wrong", 0, "P\torg.a.b\t5\t%s\t23\t\nL\t1\t%s\t0\nA\t\nE\tverified\t31\t0104\n", S, A);
+    VP("vparse: L is the signer", 0, "P\torg.a.b\t5\t%s\t23\t\nL\t0\t%s\t0\nA\t\nE\tverified\t31\t0104\n", S, S);
+    VP("vparse: L twice", 0, "P\torg.a.b\t5\t%s\t23\t\nL\t0\t%s\t0\nL\t1\t%s\t0\nA\t\nE\tverified\t31\t0104\n", S, A, A);
+    VP("vparse: flag 2", 0, "P\torg.a.b\t5\t%s\t23\t\nL\t0\t%s\t2\nA\t\nE\tverified\t31\t0104\n", S, A);
+    VP("vparse: unknown ABI", 0, "P\torg.a.b\t5\t%s\t23\t\nA\tsparc\nE\tverified\t31\t0104\n", S);
+    VP("vparse: ABIs out of order", 0, "P\torg.a.b\t5\t%s\t23\t\nA\tx86_64,arm64-v8a\nE\tverified\t31\t0104\n", S);
+    VP("vparse: ABI twice", 0, "P\torg.a.b\t5\t%s\t23\t\nA\tx86_64,x86_64\nE\tverified\t31\t0104\n", S);
+    VP("vparse: ABI trailing comma", 0, "P\torg.a.b\t5\t%s\t23\t\nA\tx86_64,\nE\tverified\t31\t0104\n", S);
+    VP("vparse: no A", 0, "P\torg.a.b\t5\t%s\t23\t\nE\tverified\t31\t0104\n", S);
+    VP("vparse: no E", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\n", S);
+    VP("vparse: E not verified", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\nE\tok\t31\t0104\n", S);
+    VP("vparse: E scheme 1", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\nE\tverified\t1\t0104\n", S);
+    VP("vparse: E alg 0201", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\nE\tverified\t31\t0201\n", S);
+    VP("vparse: a line after E", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\nE\tverified\t31\t0104\nA\t\n", S);
+    VP("vparse: no final newline", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\nE\tverified\t31\t0104", S);
+    VP("vparse: L after A", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\nL\t0\t%s\t0\nE\tverified\t31\t0104\n", S, A);
+    VP("vparse: bad package", 0, "P\t1org.a\t5\t%s\t23\t\nA\t\nE\tverified\t31\t0104\n", S);
+    VP("vparse: versionCode past 2^63-1", 0, "P\torg.a.b\t9223372036854775808\t%s\t23\t\nA\t\nE\tverified\t31\t0104\n", S);
+    VP("vparse: max versionCode", 1, "P\torg.a.b\t9223372036854775807\t%s\t23\t\nA\t\nE\tverified\t31\t0104\n", S);
+    VP("vparse: minSdk 0", 0, "P\torg.a.b\t5\t%s\t0\t\nA\t\nE\tverified\t31\t0104\n", S);
+    VP("vparse: uppercase hex", 0, "P\torg.a.b\t5\t%.63sF\t23\t\nA\t\nE\tverified\t31\t0104\n", S);
+    VP("vparse: an --apk P line alone", 0, "P\torg.a.b\t5\t%s\t23\t\n", S);
+    VP("vparse: an index E line", 0, "P\torg.a.b\t5\t%s\t23\t\nA\t\nE\t%s\t1\t%s\t1\t0\n", S, A, B);
+#undef VP
+    /* every truncation of a good output is refused (it always ends in "E verified …\n") */
+    snprintf(g, sizeof g, "P\torg.a.b\t5\t%s\t23\t%s\nL\t0\t%s\t0\nL\t1\t%s\t1\nA\tx86_64\nE\tverified\t31\t0104\n", S, B, A, B);
+    size_t gl = strlen(g);
+    int accepted = 0;
+    for (size_t k = 0; k < gl; k++) accepted += apk_vparse(g, k, &pv) == 0;
+    CHECK("vparse: every truncation refused", accepted == 0);
+    /* every single-byte change either is refused or reads back to the same bytes */
+    int bad = 0;
+    for (size_t k = 0; k < gl; k++)
+        for (int x = 1; x < 256; x <<= 1) {
+            char m[2048], again[APK_VOUT_MAX];
+            memcpy(m, g, gl);
+            m[k] ^= (char)x;
+            if (!apk_vparse(m, gl, &pv)) {
+                int al = apk_vlines(&pv, again, sizeof again);
+                if (al != (int)gl || memcmp(again, m, gl)) bad++;
+            }
+        }
+    CHECK("vparse: a changed byte is refused or read exactly", bad == 0);
+}
+
 int main(void) {
     uint8_t fp[32], other[32];
     char hex[65];
@@ -556,6 +731,7 @@ int main(void) {
     test_lines();
     test_mutations(fp);
     test_apk();
+    test_vapk();
     printf("fdroid-test: %d ok, %d failed\n", oks, fails);
     return fails ? 1 : 0;
 }
