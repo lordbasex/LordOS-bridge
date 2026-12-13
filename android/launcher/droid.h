@@ -95,9 +95,9 @@ int droid_path_beneath(const char *path, const char *dir);
 
 /* The shared folder (docs/ANDROID.md §7, X6): the person's ~/Android bound onto Android's /data/media/0/LordOS (the
  * lower path MediaProvider's FUSE serves as /sdcard/LordOS). An idmapped bind: only the person's uid and gid are
- * mapped: the uid to MediaProvider's own uid, the gid to media_rw (1023); every other owner shows as the overflow id. nosuid, nodev, noexec, private.
+ * mapped, to MediaProvider's own uid and gid (an app's gid is its uid); every other owner shows as the overflow id. nosuid, nodev, noexec, private.
  *   droid_shared_map_line: the helper user namespace's uid_map / gid_map line, "<host id> <base + android id> 1\n"
- *     (uid: MediaProvider's uid, droid_media_uid; gid: media_rw); on an idmapped mount the on-disk id is read as
+ *     (uid and gid: MediaProvider's, droid_media_uid); on an idmapped mount the on-disk id is read as
  *     the namespace id and shown as the host id beside it
  *   droid_shared_attr: the mount_setattr attributes
  *   droid_shared_dir_ok: the opened ~/Android may be bound: a folder (not a link: opened O_NOFOLLOW), owned by the
@@ -110,8 +110,8 @@ int droid_path_beneath(const char *path, const char *dir);
 #define DROID_SWEEP_DEPTH   16
 #define DROID_SWEEP_ENTRIES 200000
 int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base, unsigned long android_id);
-/* MediaProvider's own uid, the one the person's uid is mapped to (its FUSE daemon reads and writes the lower
- * filesystem as that uid with the media_rw group; owner-only files need the owner):
+/* MediaProvider's own uid, the one the person's uid and gid are mapped to (its FUSE daemon reads and writes the
+ * lower filesystem as that uid and gid; owner-only files need the owner, new files get its gid):
  *   droid_pkglist_uid: from packages.list text, the one line "<pkg> <uid> ..."; 0, or -1 when the line is missing,
  *     repeated or malformed (fields split by one space, the uid digits only), or the uid is not an app uid
  *     (10000..19999)
@@ -138,7 +138,8 @@ int droid_shared_dir_open(const char *home, uid_t person);
  * or -1. droid_sweep_max_entries is DROID_SWEEP_ENTRIES (tests lower it). */
 extern long droid_sweep_max_entries;
 int droid_shared_sweep(int dir);
-/* The state file's (and `lord-droid status`'s) shared= value: "on" (the bind is up), or "off limit" (the sweep hit
+/* The state file's (and `lord-droid status`'s) shared= value: "on" (the bind is up), "on readonly" (up, but the
+ * person's primary group is shared with others, so it stays unmapped and Android's writes fail), or "off limit" (the sweep hit
  * a limit), "off refused" (not the person's own folder, or a link), "off mapfail" (the idmapped bind failed). */
 int droid_shared_state_ok(const char *v);
 /* droid_shared_dir_open + droid_shared_sweep (the whole folder, "From LordOS" included): the fd to bind, or -1 (the

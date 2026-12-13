@@ -363,6 +363,8 @@ int main(void) {
         char l[64];
         uid_t base = droid_map_base(1000);
         CHECK(droid_shared_map_line(l, sizeof l, 1000, base, 10068) > 0 && !strcmp(l, "1000 1073751892 1\n"));
+        /* the gid line: the person's gid to MediaProvider's gid, which is its uid (an app's primary group) */
+        CHECK(droid_shared_map_line(l, sizeof l, 1000, base, 10072) > 0 && !strcmp(l, "1000 1073751896 1\n"));
         CHECK(droid_shared_map_line(l, sizeof l, 1000, base, DROID_AID_MEDIA_RW) > 0 && !strcmp(l, "1000 1073742847 1\n"));
         CHECK(droid_shared_map_line(l, sizeof l, 100, droid_map_base(1001), DROID_AID_MEDIA_RW) > 0 &&
               !strcmp(l, "100 1074791423 1\n"));                       /* a shared primary group: still one id */
@@ -404,6 +406,8 @@ int main(void) {
         CHECK(!(a & MOUNT_ATTR_RDONLY));                                    /* Android may write there */
         CHECK(droid_shared_state_ok("on") && droid_shared_state_ok("off limit") && droid_shared_state_ok("off refused") &&
               droid_shared_state_ok("off mapfail"));
+        CHECK(droid_shared_state_ok("on readonly"));                     /* the person's group is shared */
+        CHECK(!droid_shared_state_ok("on read") && !droid_shared_state_ok("on readonly ") && !droid_shared_state_ok("off readonly"));
         CHECK(!droid_shared_state_ok("") && !droid_shared_state_ok("off") && !droid_shared_state_ok("on ") &&
               !droid_shared_state_ok("off other") && !droid_shared_state_ok(NULL));
         CHECK(droid_shared_dir_ok(S_IFDIR | 0700, 1000, 1000));

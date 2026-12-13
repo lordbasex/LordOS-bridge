@@ -1,0 +1,48 @@
+vold: AppFuse mounts without SELinux labels when the kernel has no SELinux (lordos-android)
+
+Under lord-droid Android runs on the host's kernel, which may have no SELinux (Debian's default LSMs). Then no LSM
+takes AppFuse's context= and fscontext= mount options and fuse refuses them with EINVAL, so every
+StorageManager.openProxyFileDescriptor failed ("Failed to mount"): LordOSShare fell back to a plain fd and could not
+see a drop's copy read to the end (docs/proto/android-share-dnd.md §10). Reproduced outside Android: in a user
+namespace on such a host, the same options give EINVAL and the options without the two labels mount. On EINVAL, and
+only when SELinux is not enabled, the mount is tried again without the labels; with SELinux nothing changes.
+
+diff --git a/AppFuseUtil.cpp b/AppFuseUtil.cpp
+index 711e70b..053dbbc 100644
+--- a/AppFuseUtil.cpp
++++ b/AppFuseUtil.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include "AppFuseUtil.h"
+ 
++#include <selinux/selinux.h>
+ #include <sys/mount.h>
+ #include <utils/Errors.h>
+ 
+@@ -59,9 +60,25 @@ static android::status_t Mount(int device_fd, const std::string& path) {
+         "fscontext=u:object_r:app_fusefs:s0",
+         device_fd);
+ 
+-    const int result =
++    int result =
+         TEMP_FAILURE_RETRY(mount("/dev/fuse", path.c_str(), "fuse",
+                                  MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME, opts.c_str()));
++    // lordos-android: under lord-droid the kernel is the host's, which may run without SELinux; then no
++    // LSM takes the context= and fscontext= options and fuse refuses them with EINVAL, so every
++    // StorageManager.openProxyFileDescriptor failed ("Failed to mount"). Without SELinux the labels
++    // mean nothing: mount again without them.
++    if (result != 0 && errno == EINVAL && is_selinux_enabled() <= 0) {
++        const auto plain = StringPrintf(
++            "fd=%i,"
++            "rootmode=40000,"
++            "default_permissions,"
++            "allow_other,"
++            "user_id=0,group_id=0",
++            device_fd);
++        result = TEMP_FAILURE_RETRY(mount("/dev/fuse", path.c_str(), "fuse",
++                                          MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME,
++                                          plain.c_str()));
++    }
+     if (result != 0) {
+         PLOG(ERROR) << "Failed to mount " << path;
+         return -errno;
