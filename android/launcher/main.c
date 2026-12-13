@@ -119,6 +119,24 @@ static int run_wait(char *const argv[]) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+static int run_capture(char *const argv[], char *out, size_t cap, int secs);
+
+int droid_locale_apply(pid_t pid, const char *tag, int seed) {
+    if (!ctl_locale_ok(tag)) return 1;
+    char t[16], out[4096];
+    snprintf(t, sizeof t, "%d", (int)pid);
+    if (seed) {
+        char *g[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "get", "system", "system_locales", NULL };
+        if (run_capture(g, out, sizeof out, 5) != 0) return 1;
+        if (!droid_locales_unset(out, strlen(out))) return 0;
+    } else {
+        char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "persist.sys.locale", (char *)tag, NULL };
+        if (run_capture(a1, out, sizeof out, 5) != 0) return 1;
+    }
+    char *a2[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "put", "system", "system_locales", (char *)tag, NULL };
+    return run_capture(a2, out, sizeof out, 5) != 0;
+}
+
 /* Runs argv (no shell), stdin /dev/null, stdout into out (at most cap - 1 bytes, NUL-terminated), stderr kept; killed
  * after secs seconds. The exit status, or -1. */
 static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
@@ -664,10 +682,7 @@ int main(int argc, char **argv) {
         for (int k = 0; k < rq.argc; k++) {
             const char *kv = rq.argv[k], *v = strchr(kv, '=') + 1;
             if (kv[0] == 'l') {
-                char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "persist.sys.locale", (char *)v, NULL };
-                char *a2[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "put", "system", "system_locales", (char *)v, NULL };
-                bad |= run_capture(a1, out, sizeof out, 5) != 0;
-                bad |= run_capture(a2, out, sizeof out, 5) != 0;
+                bad |= droid_locale_apply(pid, v, 0);
             } else if (kv[0] == 't') {
                 char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "alarm", "set-timezone", (char *)v, NULL };
                 bad |= run_capture(a1, out, sizeof out, 5) != 0;
