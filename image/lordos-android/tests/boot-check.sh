@@ -421,10 +421,18 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 sh_ kill -SEGV "$HWC" > /dev/null 2>&1 || true
                 n=0; until [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ] && [ -n "$(cpids | grep -o 'hwc=[0-9]*')" ] \
                     && [ "$(cpids | sed -n 's/.*hwc=\([0-9]*\).*/\1/p')" != "$HWC" ] || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
+                # surfaceflinger restarts with the composer and system_server with it, while sys.boot_completed stays
+                # 1: wait for PackageManager too, and launch again while DocumentsUI has no task yet (a launch during
+                # the restart answers "no launcher activity")
+                n=0; until sh_ service check package | grep -q ': found' || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
                 sleep 15
-                sh_ cmd power wakeup > /dev/null 2>&1 || true
-                "$LD" app "$U" launch com.android.documentsui >> "$RES/after-crash.txt" 2>&1 || true
-                sleep 10
+                for try in 1 2 3; do
+                    sh_ cmd power wakeup > /dev/null 2>&1 || true
+                    "$LD" app "$U" launch com.android.documentsui >> "$RES/after-crash.txt" 2>&1 || true
+                    sleep 10
+                    sh_ dumpsys activity activities | grep -q 'Task{.*com\.android\.documentsui' && break
+                    echo "after-crash launch $try: no DocumentsUI task yet" >> "$RES/after-crash.txt"
+                done
                 lshot after-crash
                 sh_ dumpsys activity activities > "$RES/activities-after-crash.txt" || true
                 DS=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
