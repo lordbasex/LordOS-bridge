@@ -226,6 +226,12 @@ sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | te
 # HOME's process is started)
 home_up() { sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; }
 n=0; until home_up || [ $n -ge 10 ]; do n=$((n + 1)); sleep 2; done
+if ! home_up; then
+    # an asleep Android pauses every activity, HOME included (lord-droid wakes it before each launch)
+    sh_ dumpsys power | grep -m1 mWakefulness= | sed 's/^ */  HOME not resumed; /' | tee -a "$RES/summary.txt" || true
+    sh_ cmd power wakeup > /dev/null 2>&1 || true
+    n=0; until home_up || [ $n -ge 5 ]; do n=$((n + 1)); sleep 2; done
+fi
 if home_up; then
     log "PASS home: org.lordos.home resumed"
     shot home
