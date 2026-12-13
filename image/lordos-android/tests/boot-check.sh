@@ -366,6 +366,24 @@ microg_check() {
         "com.google.android.gsf $MG_REAL $MG_REAL") log "PASS microG refused: com.google.android.gsf (microG's key, not on the allowlist) keeps its own certificate" ;;
         *) log "FAIL microG gsf: '$line'" ;;
     esac
+    # the same package name with another certificate (microg/vending-othercert.apk: Companion re-signed with a throwaway
+    # key): never reported as Google's, whatever the gate (framework rule 3: microG's real certificate only)
+    if as_person test -f "$HERE/microg/vending-othercert.apk"; then
+        sh_ pm uninstall com.android.vending > /dev/null 2>&1 || true
+        as_person cat "$HERE/microg/vending-othercert.apk" | "$LD" shell "$U" "cat > /data/local/tmp/oc.apk"
+        sh_ pm install -r /data/local/tmp/oc.apk > "$RES/microg-othercert-install.txt" 2>&1 || true
+        if grep -q Success "$RES/microg-othercert-install.txt"; then
+            "$LD" shell "$U" "for v in \$(tr '\\0' '\\n' < /proc/\$(pidof system_server)/environ); do export \"\$v\"; done; CLASSPATH=/data/local/tmp/sigprobe.dex app_process /system/bin SigProbe com.android.vending" \
+                < /dev/null 2>&1 | tr -d '\r' > "$RES/microg-othercert.txt" || true
+            sed 's/^/  sigprobe (other cert): /' "$RES/microg-othercert.txt" | tee -a "$RES/summary.txt"
+            line=$(grep "^com.android.vending " "$RES/microg-othercert.txt" || true)
+            case "$line" in
+                "com.android.vending $MG_FAKE"*|"com.android.vending $MG_REAL"*|"") log "FAIL microG other cert: '$line'" ;;
+                *) log "PASS microG refused: com.android.vending signed by another key keeps that key" ;;
+            esac
+        else log "FAIL microG other cert: the re-signed APK didn't install ($(head -1 "$RES/microg-othercert-install.txt"))"; fi
+        sh_ rm -f /data/local/tmp/oc.apk
+    fi
 }
 if [ -n "$MICROG$MGCHECK" ]; then microg_check; fi
 
