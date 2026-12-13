@@ -99,7 +99,10 @@ static int usage(void) {
           "       lord-droid app <uid> install <package> <versionCode> <size> <sha256> <apk\n"
           "       lord-droid app <uid> remove <package>\n"
           "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--microg] [--sensors]\n"
-          "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
+          "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n"
+          /* what this lord-droid can do, read by LordOS (js_droidsys.c) before it offers microG's card: --microg, and
+           * removing microG Companion (com.android.vending) */
+          "lord-droid-caps: microg microg-vending-remove\n",
           stderr);
     return 2;
 }
