@@ -120,6 +120,56 @@ int main(void) {
     CHECK(droid_ready_next(0, 1, 4343, 4242) == 1);
     CHECK(droid_ready_next(0, 0, 4343, 4242) == 0);       /* launcher found but system_server not back */
     CHECK(droid_ready_next(0, 1, 0, 0) == 0);
+    {   /* droid_proc_role_ok: the uids, not the self-written name, say which process is Android's */
+        const uid_t B = 0x40000000u;
+        char ss[256], ln[256];
+        snprintf(ss, sizeof ss, "Name:\tsystem_server\nUmask:\t0077\nUid:\t%u\t%u\t%u\t%u\nGid:\t%u\t%u\t%u\t%u\n",
+                 B + 1000, B + 1000, B + 1000, B + 1000, B + 1000, B + 1000, B + 1000, B + 1000);
+        CHECK(droid_proc_role_ok(ss, strlen(ss), B, DROID_ROLE_SYSTEM_SERVER) == 1);
+        CHECK(droid_proc_role_ok(ss, strlen(ss), B, DROID_ROLE_LAUNCHER) == 0);
+        CHECK(droid_proc_role_ok(ss, strlen(ss), B + 0x100000u, DROID_ROLE_SYSTEM_SERVER) == 0);   /* another person's */
+        CHECK(droid_proc_role_ok(ss, strlen("Name:\tsystem_server\nUmask:\t0077\nUid:\t"), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Name:\tx\nUid:\t%u\t%u\t%u\t%u\n", B + 10123, B + 10123, B + 10123, B + 10123);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 1);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u", B + 110123, B + 110123, B + 110123, B + 110123);   /* user 1, no \n */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 1);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 2000, B + 2000, B + 2000, B + 2000);         /* shell */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 9999, B + 9999, B + 9999, B + 9999);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 20000, B + 20000, B + 20000, B + 20000);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 0x100000u + 10123, B + 0x100000u + 10123,
+                 B + 0x100000u + 10123, B + 0x100000u + 10123);                                         /* past the map */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", 10123, 10123, 10123, 10123);                  /* below base */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_LAUNCHER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 1000, B, B + 1000, B + 1000);             /* uids differ */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\n", B + 1000, B + 1000, B + 1000);                    /* three ids */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\t5\n", B + 1000, B + 1000, B + 1000, B + 1000);    /* five ids */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("Uid:\t99999999999\t99999999999\t99999999999\t99999999999\n", 53, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("Uid:\t-1\t-1\t-1\t-1\n", 17, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("Name:\tx\n", 8, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok("", 0, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        CHECK(droid_proc_role_ok(NULL, 10, B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "XUid:\t%u\t%u\t%u\t%u\n", B + 1000, B + 1000, B + 1000, B + 1000);     /* not the line's start */
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, DROID_ROLE_SYSTEM_SERVER) == 0);
+        snprintf(ln, sizeof ln, "Uid:\t%u\t%u\t%u\t%u\n", B + 1000, B + 1000, B + 1000, B + 1000);
+        CHECK(droid_proc_role_ok(ln, strlen(ln), B, 7) == 0);
+        /* droid_stale_next: the old launcher's pid is skipped for DROID_STALE_S after the drop, then forgotten */
+        CHECK(droid_stale_next(4242, 100.0, 100.5) == 4242);
+        CHECK(droid_stale_next(4242, 100.0, 100.0 + DROID_STALE_S - 0.1) == 4242);
+        CHECK(droid_stale_next(4242, 100.0, 100.0 + DROID_STALE_S) == 0);
+        CHECK(droid_stale_next(4242, 100.0, 1e6) == 0);
+        CHECK(droid_stale_next(0, 100.0, 100.5) == 0);
+        /* a new launcher that reuses the old host pid becomes ready once the skip has expired */
+        int st = droid_stale_next(4242, 100.0, 161.0);
+        CHECK(droid_ready_next(0, 1, 4242, st) == 1);
+    }
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android/x\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));

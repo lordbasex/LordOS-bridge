@@ -441,3 +441,41 @@ int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid) {
     if (ready) return ss_alive;
     return ss_alive && launcher_pid > 0 && launcher_pid != stale_pid;
 }
+
+int droid_proc_role_ok(const char *status, size_t n, uid_t base, int role) {
+    if (!status) return 0;
+    size_t i = 0;
+    while (i < n) {                                  /* the line that starts with "Uid:" */
+        size_t e = i;
+        while (e < n && status[e] != '\n' && status[e]) e++;
+        if (e - i >= 4 && !memcmp(status + i, "Uid:", 4)) {
+            unsigned long long v[4];
+            size_t j = i + 4;
+            for (int k = 0; k < 4; k++) {
+                if (j >= e || (status[j] != '\t' && status[j] != ' ')) return 0;
+                while (j < e && (status[j] == '\t' || status[j] == ' ')) j++;
+                if (j >= e || status[j] < '0' || status[j] > '9') return 0;
+                unsigned long long x = 0;
+                while (j < e && status[j] >= '0' && status[j] <= '9') {
+                    x = x * 10 + (unsigned)(status[j] - '0');
+                    if (x > 0xffffffffull) return 0;
+                    j++;
+                }
+                v[k] = x;
+            }
+            while (j < e && (status[j] == '\t' || status[j] == ' ')) j++;
+            if (j != e || v[1] != v[0] || v[2] != v[0] || v[3] != v[0]) return 0;
+            if (v[0] < base || v[0] - base >= DROID_MAP_COUNT) return 0;
+            unsigned long long a = v[0] - base;
+            if (role == DROID_ROLE_SYSTEM_SERVER) return a == DROID_AID_SYSTEM;
+            if (role == DROID_ROLE_LAUNCHER) return a % 100000 >= 10000 && a % 100000 <= 19999;
+            return 0;
+        }
+        if (e >= n || !status[e]) return 0;
+        i = e + 1;
+    }
+    return 0;
+}
+int droid_stale_next(int stale, double dropped_at, double now) {
+    return stale > 0 && now - dropped_at < DROID_STALE_S ? stale : 0;
+}

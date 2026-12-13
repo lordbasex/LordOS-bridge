@@ -1003,9 +1003,10 @@ static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
     return p;
 }
 
-/* one of Android's processes by its name (its cmdline's first word) among the container's: its host pid, or 0 */
-static int is_named(const char *pid, ino_t pidns, const char *const *names) {
-    char p[300], cmd[64] = "";
+/* one of Android's processes, by its name (its cmdline's first word) among the container's, and by its uids: the
+ * name alone is the process's own to write (droid_proc_role_ok). 1 or 0 */
+static int is_named(const char *pid, ino_t pidns, const char *const *names, uid_t base, int role) {
+    char p[300], cmd[64] = "", st_text[2048];
     struct stat st;
     snprintf(p, sizeof p, "/proc/%s/ns/pid", pid);
     if (stat(p, &st) || st.st_ino != pidns) return 0;
@@ -1014,16 +1015,27 @@ static int is_named(const char *pid, ino_t pidns, const char *const *names) {
     if (fd < 0) return 0;
     ssize_t r = read(fd, cmd, sizeof cmd - 1);
     close(fd);
-    for (int i = 0; r > 0 && names[i]; i++) if (!strcmp(cmd, names[i])) return 1;
-    return 0;
+    int named = 0;
+    for (int i = 0; r > 0 && names[i]; i++) if (!strcmp(cmd, names[i])) named = 1;
+    if (!named) return 0;
+    snprintf(p, sizeof p, "/proc/%s/status", pid);
+    fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    r = read(fd, st_text, sizeof st_text);
+    close(fd);
+    return r > 0 && droid_proc_role_ok(st_text, (size_t)r, base, role);
 }
-static int find_proc(ino_t pidns, const char *const *names) {
+/* the first such process that is not skip (the launcher from before a drop, while it may still be dying): its host
+ * pid, or 0 */
+static int find_proc(ino_t pidns, const char *const *names, uid_t base, int role, int skip) {
     DIR *d = opendir("/proc");
     struct dirent *e;
     int found = 0;
     while (d && !found && (e = readdir(d))) {
         if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
-        if (is_named(e->d_name, pidns, names)) found = atoi(e->d_name);
+        int pid = atoi(e->d_name);
+        if (pid == skip) continue;
+        if (is_named(e->d_name, pidns, names, base, role)) found = pid;
     }
     if (d) closedir(d);
     return found;
@@ -1031,11 +1043,11 @@ static int find_proc(ino_t pidns, const char *const *names) {
 /* Android's launcher process (Trebuchet is com.android.launcher3; lordos-android's HOME is org.lordos.home) */
 static const char *const launcher_names[] = { "com.android.launcher3", "org.lordos.home", NULL };
 static const char *const ss_names[] = { "system_server", NULL };
-/* that pid is still Android's system_server (checked by name and namespace: a reused pid is not) */
-static int ss_alive(int pid, ino_t pidns) {
+/* that pid is still Android's system_server (checked by name, namespace and uid: a reused pid is not) */
+static int ss_alive(int pid, ino_t pidns, uid_t base) {
     char b[16];
     snprintf(b, sizeof b, "%d", pid);
-    return pid > 0 && is_named(b, pidns, ss_names);
+    return pid > 0 && is_named(b, pidns, ss_names, base, DROID_ROLE_SYSTEM_SERVER);
 }
 
 static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher) {
@@ -1153,8 +1165,8 @@ int droid_run(DroidCfg *c) {
     struct stat nst;
     snprintf(p, sizeof p, "/proc/%d/ns/pid", (int)C);
     ino_t pidns = stat(p, &nst) == 0 ? nst.st_ino : 0;
-    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0;
-    int ss_pid = 0, launcher_pid = 0, stale_lp = 0;      /* host pids: system_server, the launcher, the one before a drop */
+    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0, dropped_at = 0;
+    int ss_pid = 0, launcher_pid = 0, stale_lp = 0, dropped = 0;      /* host pids: system_server, the launcher, the one before a drop */
     pid_t recv = -1;
     int net_ok = -1;
     write_state(c, C, t0, launcher);
@@ -1220,31 +1232,35 @@ int droid_run(DroidCfg *c) {
         /* launcher_s follows Android's readiness both ways (droid_ready_next): set once system_server and the
          * launcher run, back to -1 while Android restarts its system services (a composer crash takes surfaceflinger,
          * zygote and system_server down, ws237) and set again once they are back, so LordOS's `ready` and
-         * lord-droid-wm's wait see the restart. One stat and one read a second while ready; a /proc scan every 0.5 s
+         * lord-droid-wm's wait see the restart. One stat and two reads a second while ready; a /proc scan every 0.5 s
          * while not. */
         if (t >= next_scan && pidns) {
             if (launcher < 0) {
                 next_scan = t + 0.5;
-                int ss = find_proc(pidns, ss_names);
-                int lp = ss ? find_proc(pidns, launcher_names) : 0;
+                stale_lp = droid_stale_next(stale_lp, dropped_at, t);
+                int ss = find_proc(pidns, ss_names, c->base, DROID_ROLE_SYSTEM_SERVER, 0);
+                int lp = ss ? find_proc(pidns, launcher_names, c->base, DROID_ROLE_LAUNCHER, stale_lp) : 0;
                 if (droid_ready_next(0, ss > 0, lp, stale_lp)) {
                     launcher = t - t0;
                     ss_pid = ss;
                     launcher_pid = lp;
-                    if (!stale_lp)
+                    if (!dropped)
                         logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
                               lp, launcher, cgroup_read("android", "memory.current") / 1048576);
                     else
                         logf_("Android's system services and launcher (host pid %d) are back; ready again", lp);
                     write_state(c, C, t0, launcher);
+                    stale_lp = 0;
                 }
             } else {
                 next_scan = t + 1;
-                if (!droid_ready_next(1, ss_alive(ss_pid, pidns), 0, 0)) {
+                if (!droid_ready_next(1, ss_alive(ss_pid, pidns, c->base), 0, 0)) {
                     logf_("system_server (host pid %d) is gone: Android is restarting its system services; not ready "
                           "until they and the launcher are back", ss_pid);
                     launcher = -1;
                     stale_lp = launcher_pid;
+                    dropped_at = t;
+                    dropped = 1;
                     ss_pid = 0;
                     write_state(c, C, t0, launcher);
                 }

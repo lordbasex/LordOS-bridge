@@ -233,6 +233,18 @@ int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
  * restarts surfaceflinger, zygote and system_server (ws237), and nothing can be opened until they are back. The
  * launcher alone dying (Android's low-memory killer, home not shown) is not a drop: Android is still fine. */
 int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
+/* Which process is Android's, beyond its name (cmdline is writable by the process itself: a native process in the
+ * container's pid namespace could name itself system_server or org.lordos.home). status: /proc/<pid>/status text
+ * as the host sees it (n bytes, need not end in NUL); its Uid: line (real, effective, saved, fs) must be four equal
+ * ids and, for DROID_ROLE_SYSTEM_SERVER, base + AID_SYSTEM; for DROID_ROLE_LAUNCHER (an unshared app: Trebuchet,
+ * org.lordos.home), an app uid of some Android user (n*100000 + 10000..19999) inside the container's map. 1, else 0 */
+enum { DROID_ROLE_SYSTEM_SERVER, DROID_ROLE_LAUNCHER };
+int droid_proc_role_ok(const char *status, size_t n, uid_t base, int role);
+/* The launcher pid from before a drop is skipped only for DROID_STALE_S seconds after the drop (dropped_at): long
+ * enough for the old zygote's processes to go, short enough that a new launcher reusing that host pid cannot keep
+ * Android from being ready forever. stale, or 0 once expired */
+#define DROID_STALE_S 60.0
+int droid_stale_next(int stale, double dropped_at, double now);
 /* 1 when <run>/busy says "install" */
 int droid_busy_marker(const char *run);
 /* A loop device for an image (plan.c; container.c's loop_mount gives the real calls, tests/droid_test.c fakes).
