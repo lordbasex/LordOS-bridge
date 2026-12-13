@@ -52,14 +52,16 @@ sandboxed() {
         --chdir "$scratch" -- "$@"
 }
 
-# Signing: the keys and the passphrase dir read-only, WORK read-write (the signed zip), TOOLS read-only. It runs
-# before any no-key step, on the sanitized input only.
+# Signing: a RAM copy of the keys read-write (the releasetools chmod every file they zip, the OTA certificate
+# included, then restore it; the real key dir is never bound), the passphrase dir read-only, WORK read-write (the
+# signed zip), TOOLS read-only. It runs before any no-key step, on the sanitized input only. Whatever the step does
+# to the copy is thrown away; the certificates sign.sh accepts are read from the real key dir afterwards.
 #   signing_sandbox <keys dir> <passphrase dir> cmd...
 signing_sandbox() {
     local keys=$1 pw=$2
     shift 2
     bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /dev/shm --tmpfs "$SIGNHOME" --bind "$WORK" "$WORK" \
-        --ro-bind "$TOOLS" "$TOOLS" --ro-bind "$keys" "$keys" --ro-bind "$pw" "$pw" \
+        --ro-bind "$TOOLS" "$TOOLS" --bind "$keys" "$keys" --ro-bind "$pw" "$pw" \
         --unshare-all --die-with-parent --new-session --clearenv \
         --setenv PATH "$TOOLS/bin:/usr/bin:/bin:/usr/sbin:/sbin" --setenv HOME "$WORK" --setenv TMPDIR "$WORK/tmp" \
         --setenv ANDROID_PW_FILE "$pw/pw" --chdir "$WORK" -- "$@"

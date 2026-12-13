@@ -424,7 +424,10 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     hand-made debugfs output: a duplicate name, a second capability result, v3, wrong-magic, effective-flag and
     inheritable capabilities, unsafe names, a fake empty slot, and extra, missing or reordered commands).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
-    `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
+    `sign_target_files_apks` sees a RAM copy of the keys (tmpfs, deleted right after) and the password file, and
+    nothing else of the signing home. The copy is read-write because the releasetools chmod every file they zip,
+    the OTA certificate included. Whatever the step does to it is thrown away, and the certificates `sign.sh`
+    accepts are read from the real key directory, which no sandbox ever mounts.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
     with no keys, no trusted hashes and no passphrase; each gets its own fresh scratch dir as its only writable
     place. `avbtool extract_public_key` runs in its own sandbox with only that APEX payload key (read-only) and a

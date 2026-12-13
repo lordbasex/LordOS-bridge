@@ -61,7 +61,8 @@ SAFE=$(mktemp -d "$SIGNHOME/safe.XXXXXX")
 IMG=$(mktemp -d "$SIGNHOME/img.XXXXXX")
 SCR=$(mktemp -d "$SIGNHOME/scr.XXXXXX")
 PWDIR=$(mktemp -d /dev/shm/lordos-sign.XXXXXX)
-trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$SAFE" "$IMG" "$SCR" "$PWDIR"' EXIT
+SK=$(mktemp -d /dev/shm/lordos-keys.XXXXXX)   # the signing step's RAM copy of the keys (signing_sandbox)
+trap 'chmod -R u+w "$TOOLDIR" 2>/dev/null; rm -rf "$WORK" "$TOOLDIR" "$REF" "$SAFE" "$IMG" "$SCR" "$PWDIR" "$SK"' EXIT
 TOOLS=$TOOLDIR/otatools
 # shellcheck source=signing/sandbox.sh
 . "$HERE/signing/sandbox.sh"
@@ -116,27 +117,30 @@ mkdir -p "$WORK/tmp"
 chmod -R u+x "$TOOLS/bin"
 chmod -R a-w "$TOOLS"                 # read-only on disk too, besides the read-only binds
 
-# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools.
+# 2. Passphrase once, into a password file in a private tmpfs dir, read only by the trusted otatools. The signing
+# step works on a RAM copy of the keys (SK, tmpfs): the releasetools chmod the files they zip, the OTA certificate
+# included, which a read-only key dir refuses; the real key dir stays read-only and unmounted in every sandbox.
+cp -a -- "$KEYS/." "$SK/"
 read -rsp "lordos-android key passphrase: " PASS; echo
 {
-    for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/$k"; done
-    for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apex/$n"; done
-    for n in $(printf '%s\n' "${MODKEYS[@]}" | sort -u); do printf '[[[ %s ]]] %s\n' "$PASS" "$KEYS/apk/$n"; done
+    for k in $BASE_KEYS; do printf '[[[ %s ]]] %s\n' "$PASS" "$SK/$k"; done
+    for a in "${APEXES[@]}"; do n=${a%.apex}; n=${n%.capex}; printf '[[[ %s ]]] %s\n' "$PASS" "$SK/apex/$n"; done
+    for n in $(printf '%s\n' "${MODKEYS[@]}" | sort -u); do printf '[[[ %s ]]] %s\n' "$PASS" "$SK/apk/$n"; done
 } > "$PWDIR/pw"
 unset PASS
 
-args=(-o -d "$KEYS")
+args=(-o -d "$SK")
 # -d maps only the fixed AOSP names (testkey/devkey, media, platform, shared, networkstack, sdk_sandbox, bluetooth);
 # the NFC APEX's APK uses the AOSP nfc key, mapped explicitly
-args+=(-k "build/make/target/product/security/nfc=$KEYS/nfc")
+args+=(-k "build/make/target/product/security/nfc=$SK/nfc")
 for a in "${APEXES[@]}"; do
     n=${a%.apex}; n=${n%.capex}
-    args+=(--extra_apks "$a=$KEYS/apex/$n" --extra_apex_payload_key "$a=$KEYS/apex/$n.pem")
+    args+=(--extra_apks "$a=$SK/apex/$n" --extra_apex_payload_key "$a=$SK/apex/$n.pem")
 done
-for e in "${MODAPKS[@]}"; do args+=(--extra_apks "${e%% *}=$KEYS/apk/${e##*/}"); done
+for e in "${MODAPKS[@]}"; do args+=(--extra_apks "${e%% *}=$SK/apk/${e##*/}"); done
 # Signing itself needs the keys and the passphrase: sandboxed too, with only those read-only, no network.
-signing_sandbox "$KEYS" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
-rm -f "$PWDIR/pw"
+signing_sandbox "$SK" "$PWDIR" sign_target_files_apks "${args[@]}" "$WORK/clean.zip" "$WORK/signed.zip"
+rm -f "$PWDIR/pw"; rm -rf -- "$SK"
 # The verified copy: moved out of WORK before any no-key sandbox runs; checked, extracted and finally installed
 # from REF, which those sandboxes see read-only at most.
 take_file "$WORK/signed.zip" || die "no signed target-files"
