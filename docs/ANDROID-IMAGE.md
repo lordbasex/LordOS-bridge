@@ -730,8 +730,12 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 | system/vold 0001 pass-through bind recursive (from 23.2, the ~/Android share) | applies unchanged; `BindMount`'s new `recursive` argument defaults to false, so 24.0's other callers are unchanged |
 | system/vold 0002 AppFuse without SELinux labels; hardware/interfaces 0001 camera provider 2.7 prefer32 (from 23.2) | apply to the 24.0 pin unchanged; 24.0 is 64-bit-only too (shared device tree, round 15), so the camera service needs prefer32 here as well |
 | frameworks/base 0002 no binder freezer, 0003 no recent tasks restored at boot (from 23.2, QA B1/B10) | apply unchanged on top of 0001 (microG); Android 17's only `BINDER_FREEZE`/`GET_FROZEN_INFO` callers are still `Freezer`'s three methods (its natives are private), so the freezer stays off for good |
-| external/wayland 0001 client waits for a full socket; hardware/waydroid 0012 display error wakes the reconnect (from 23.2, QA B9) | apply unchanged; the 24.0-only lights patch moves to hardware/waydroid 0013 |
-| device/waydroid 0003, hardware/waydroid 0013 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
+| external/wayland 0001 client waits for a full socket (its final form: the wait is in `wl_connection_write`, `queue` and `put_fd`); hardware/waydroid 0012 display error wakes the reconnect (from 23.2, QA B9) | apply unchanged |
+| frameworks/base 0004 wmshell without a desk; external/alsa-lib 0001 plugin dir on every 64-bit ABI; hardware/waydroid 0013 a fresh input region each commit (from 23.2 round 15d) | apply unchanged |
+| frameworks/base 0005 no desks restored at boot (from 23.2 round 15d) | hand port: 24.0's `DesktopRepositoryInitializerImpl.initialize()` tests only the persistence flag; the same early return is forced |
+| packages/modules/Connectivity 0003 (new, 24.0 only) | Android 17's `BpfCoordinator.collectAndSendKernelStatsMetrics` reads `.val` of a kernel stats map value; without BPF the map is 0001's empty in-memory one and `getValue()` gives null. The NullPointerException crash-looped `com.android.networkstack.process` (about 5000 times per run), so eth0 never got an address. Missing keys now report nothing |
+| hardware/waydroid 0015 (new, 24.0 only) | the task HAL calls `IActivityTaskManager` through a hand-written proxy with fixed transaction codes. Android 17 removed `startActivityWithConfig` and `isTaskMoveAllowedOnDisplay` before them, so every code moved down by two: with 23.2's codes, focusing a window from LordOS (`setFocusedTask`, 20) removed its task, closing one (`removeTask`, 22) only listed tasks, and `resizeTask` (49) hit another method. Codes now 18, 20, 21, 47 |
+| device/waydroid 0003, hardware/waydroid 0014 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
 
 Device: `BoardConfig.mk` adds `prebuilts/mesa-tools` to `BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST`. Android 17's
 read-only source tree otherwise stops Mesa's meson build (WayDroid-ATV, "Suppress EROFS error when building Mesa on
@@ -774,4 +778,34 @@ packs the two images with the build's own `build_image` call right after `flatte
 |---|---|---|
 | `sys.boot_completed` never set; SurfaceFlinger and the composer abort with `gralloc-mapper is missing` | Android 17's libui refuses gralloc 2/3 at device API level 36+; without a GPU lord-droid uses the software gralloc (`ro.hardware.gralloc=default`), whose only mapper is HIDL 2.0 | `BoardConfig.mk` sets LineageOS's `libui:legacy_gralloc`, which keeps 2/3 as a fallback; with a GPU, minigbm's mapper 5/4 is still tried first |
 | (second test, after the gralloc fix) system_server aborts on every start in `LocalNetEventHandler::GetRingbuf()` while ConnectivityService starts | Android 17's new BPF ring buffers (local network access, loopback access) are opened unconditionally, and `BpfRingbuf`'s constructor aborts when the pinned map is missing; there is no BPF in the container | `packages/modules/Connectivity` 0002: no map, no ring buffer (events off); with BPF nothing changes |
-| first start after the VM boots: `lord-droid: no free loop device` | the loop module loads on the first `/dev/loop-control` use, and devtmpfs creates `/dev/loopN` a moment later, after lord-droid's retries | the test loads `loop` first; lord-droid's `loop_mount` should wait briefly on ENOENT (reported) |
+| first start after the VM boots: `lord-droid: no free loop device` | the loop module loads on the first `/dev/loop-control` use, and devtmpfs creates `/dev/loopN` a moment later, after lord-droid's retries | lord-droid's `droid_loop_acquire` backs off on ENOENT (bridge main); it holds on this VM with no `modprobe loop` first, on every run since |
+
+**Boot-check passes, 2026-12-13 (build 12).** With Connectivity 0003 and hardware/waydroid 0015, `--multiwin` fresh
+and warm pass every check: boot, cgroups, HOME, no task restore, network (table eth0, ping, DNS, f-droid.org),
+F-Droid and DocumentsUI windows, closing five windows, Level and NewPipe, a busy compositor, the freezer, and a window
+after a composer crash. Before them (build 11) Android 17 booted to HOME and opened windows, but had no network and
+closed Level's window one second after it opened.
+
+| Symptom (build 11) | Cause | Fix |
+|---|---|---|
+| no `table eth0` route, no ping, no F-Droid | `com.android.networkstack.process` crash-looped (NPE in Tethering's kernel stats metrics) | Connectivity 0003 |
+| Level's window closed one second after it opened | the task HAL's `setFocusedTask` used `removeTask`'s transaction code on 17 | hardware/waydroid 0015 |
+
+**Store install, end to end.** On the TEST image left running: `lordos-bridge-store refresh` and `download` (size and
+SHA-256 against F-Droid's signed index), `lordos-bridge-fdroid --apk` (identity matches), then what admin.c's
+`android-app-install` runs, `lord-droid app <uid> install <pkg> <versionCode> <size> <sha256>` with the APK on stdin.
+Binary Eye 184 installed at that versionCode and opened in a freeform window. (The test VM has no LordOS, so admin.c
+itself is not in the chain.)
+
+**Timed boots, same VM (8 vCPU, no GPU), lord-droid from bridge main.**
+
+| Image | first boot (`sys.boot_completed`) | warm start |
+|---|---|---|
+| 23.2 round 15d | 47.7 s | 20.5 s |
+| 24.0 build 11 (network stack crash-looping) | 64.0 s | 17.8 s |
+| 24.0 build 12 | 51.1 s, 45.3 s | 19.5 s, 17.6 s |
+
+**Locale.** With `lord-droid start --locale es-AR`, both 23.2 and 24.0 run in es-AR (the global configuration is
+`[es_AR]`, from `persist.sys.locale`), but `Settings.System.system_locales` stays null at the first boot and at the
+next start, on both: Android writes it only on a foreground user switch or a locale change by the person.
+`boot-check --locale <tag>` checks all three.
