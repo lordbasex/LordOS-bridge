@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lordos-android: no Bluetooth in a desktop container (no radio, no HCI); system_server then starts no
+     Bluetooth service and the Bluetooth app stays stopped. docs/ANDROID-IMAGE.md §4.1. -->
+<permissions>
+    <unavailable-feature name="android.hardware.bluetooth" />
+    <unavailable-feature name="android.hardware.bluetooth_le" />
+</permissions>

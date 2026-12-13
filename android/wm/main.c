@@ -4,6 +4,10 @@
  *   lord-droid-wm watch [--list FILE] [--interval SECONDS]
  *                                              sync again whenever Android's app list or icons change
  *   lord-droid-wm launch PACKAGE               start an app (package grammar checked, fixed argv, no shell)
+ *   lord-droid-wm share PACKAGE DROP-ID        hand ~/Android/From LordOS/DROP-ID/ to that app's send screen
+ *   lord-droid-wm share-targets MIME...        the apps that accept those types (1 to 8)
+ *                                              (both: docs/proto/android-share-dnd.md §9; arguments checked again,
+ *                                              exit 2 when refused, then `<prog> app share…` with a fixed argv)
  *   lord-droid-wm props                        the Android properties LordOS wants (multi-window etc.)
  *   lord-droid-wm settings                     the Android settings LordOS wants (no on-screen keyboard with a real one)
  *
@@ -20,6 +24,7 @@
  * app's version, so `watch --list` re-syncs on installs, removals, updates and icon changes.
  */
 #include "droidwm.h"
+#include "../launcher/share.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -264,7 +269,8 @@ int main(int argc, char **argv) {
     const char *e = getenv("LORD_DROID_PROG");
     if (e && e[0] == '/') prog = e;
     if (argc < 2) {
-        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--list FILE] [--interval S] | launch PACKAGE | props | settings\n");
+        fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--list FILE] [--interval S] | launch PACKAGE | props | settings\n"
+                        "       lord-droid-wm share PACKAGE DROP-ID | share-targets MIME...\n");
         return 2;
     }
     if (!strcmp(argv[1], "props")) return cmd_props();
@@ -272,6 +278,30 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "launch")) {
         if (argc != 3 || !dw_pkg_ok(argv[2])) die("launch: not a package name");
         char *av[] = { (char *)prog, "app", "launch", argv[2], NULL };
+        execve(prog, av, environ);
+        die("cannot run the launcher");
+    }
+    if (!strcmp(argv[1], "share")) {
+        if (argc != 4 || !dw_pkg_ok(argv[2]) || !share_pkg_ok(argv[2], SHARE_PKG_MAX) || !share_drop_id_ok(argv[3])) {
+            fprintf(stderr, "lord-droid-wm: share: refused arguments\n");
+            return SHARE_EXIT_ARGS;
+        }
+        char *av[] = { (char *)prog, "app", "share", argv[2], argv[3], NULL };
+        execve(prog, av, environ);
+        die("cannot run the launcher");
+    }
+    if (!strcmp(argv[1], "share-targets")) {
+        if (argc < 3 || argc > 2 + SHARE_TYPES_MAX) {
+            fprintf(stderr, "lord-droid-wm: share-targets: 1 to %d types\n", SHARE_TYPES_MAX);
+            return SHARE_EXIT_ARGS;
+        }
+        char *av[3 + SHARE_TYPES_MAX + 1];
+        av[0] = (char *)prog; av[1] = "app"; av[2] = "share-targets";
+        for (int i = 2; i < argc; i++) {
+            if (!share_mime_ok(argv[i])) { fprintf(stderr, "lord-droid-wm: share-targets: refused type\n"); return SHARE_EXIT_ARGS; }
+            av[i + 1] = argv[i];
+        }
+        av[argc + 1] = NULL;
         execve(prog, av, environ);
         die("cannot run the launcher");
     }

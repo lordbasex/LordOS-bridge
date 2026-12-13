@@ -3,13 +3,16 @@
 # - the slimming overrides (LordOSSlim, Android.mk; every removal is listed in docs/ANDROID-IMAGE.md §4),
 # - our minimal HOME (LordOSHome) instead of Trebuchet,
 # - LordOSIconExport: app icons and labels for LordOS (/data/lordos/icons, docs/ANDROID.md §3.2),
+# - LordOSShare + LordOSShareTarget: files between LordOS and Android apps (docs/proto/android-share-dnd.md),
 # - LordOS boot animation, wallpaper and accent.
 # No Google proprietary prebuilts: no ARM translation (libndk_translation) and no Widevine, like Waydroid's
 # VANILLA images (Waydroid's 23.2 product turns both on by default). No GApps either.
 ANDROID_USE_GAPPS := false
 ANDROID_USE_NDK_TRANSLATION := false
 ANDROID_USE_WIDEVINE := false
-$(call inherit-product, device/waydroid/waydroid/waydroid_x86_64/lineage_waydroid_x86_64.mk)
+# 64-bit only (docs/ANDROID-IMAGE.md §4.2): Waydroid's x86_64_only product is its x86_64 product with
+# core_64_bit_only.mk (no 32-bit zygote, no 32-bit apps); the board (BoardConfig.mk) drops the second arch.
+$(call inherit-product, device/waydroid/waydroid/waydroid_x86_64_only/lineage_waydroid_x86_64_only.mk)
 
 PRODUCT_NAME := lordos_android_x86_64
 PRODUCT_DEVICE := lordos_android_x86_64
@@ -19,7 +22,7 @@ PRODUCT_MODEL := LordOS
 PRODUCT_SYSTEM_NAME := lordos_android
 PRODUCT_SYSTEM_DEVICE := lordos_android
 
-PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport lordos-no-printing.xml
+PRODUCT_PACKAGES += LordOSSlim LordOSHome LordOSIconExport LordOSShare LordOSShareTarget lordos-no-printing.xml lordos-no-bluetooth.xml
 
 # waydroid.blacklist_apps: our HOME never becomes a LordOS window (the hwcomposer reads it once, when it opens).
 # No telephony, Bluetooth or NFC feature flags: apps that require them are filtered by the Store,
@@ -36,6 +39,12 @@ PRODUCT_PROPERTY_OVERRIDES += \
 
 # TEST (userdebug) images only: an 8 MiB log buffer (etc/lordos-test-logd.rc). PRODUCT_PACKAGES_DEBUG is
 # installed in userdebug and eng builds, never in a user (release) build.
+# Lighter and faster (docs/ANDROID-IMAGE.md §4, round 14), in the product partition so they override the vendor's:
+# - service.sf.prime_shader_cache=0: SurfaceFlinger otherwise compiles 140 shaders at every boot (10 s with
+#   software rendering), and system_server waits for the display meanwhile (WaitForDisplay 7.2 s -> 16 ms);
+# (64-bit only is now the whole build: see the inherit above and BoardConfig.mk.)
+PRODUCT_PRODUCT_PROPERTIES += \
+    service.sf.prime_shader_cache=0
 PRODUCT_PACKAGES_DEBUG += lordos-test-logd.rc
 
 # LOCAL_PATH is not set while product makefiles are read; the path is spelled out.

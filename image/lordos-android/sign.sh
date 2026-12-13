@@ -166,11 +166,24 @@ done
 [ "$bad" -eq 0 ] || die "verification failed; no image written"
 echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ours"
 
+# 3b. Flattened APEXes (docs/ANDROID-IMAGE.md §3.5, §6). lord-droid cannot loop-mount an APEX payload, so each
+# SIGNED payload is unpacked next to its .apex, as the TEST build does in $OUT (flatten-apex.py). Unpacking
+# parses payload images, so it runs in a no-key sandbox with the trusted otatools (deapexer, fs_config); the
+# shell then checks that its zip is the verified one plus payload trees and their fs_config lines, nothing else.
+s=$(new_scratch)
+put_file "$REF/signed.zip" "$s/signed.zip"
+sandboxed "$s" python3 -I "$HERE/signing/flatten_target_files.py" "$s/signed.zip" "$s/flat.zip" "$TOOLS"
+take_file "$s/flat.zip" || die "no flattened target-files"
+put_file "$s/flat.zip" "$REF/flat.zip"
+python3 -I "$HERE/signing/check_flattened.py" zip "$REF/signed.zip" "$REF/flat.zip" \
+    || die "the flattened target-files is not the verified one plus APEX payload trees"
+FLAT_SHA=$(sha256sum "$REF/flat.zip" | cut -d' ' -f1)
+
 # 4. Images only from the verified copy, rebuilt by the trusted tools in the sandbox (no keys, no passphrase).
 # add_img_to_target_files -a rewrites the zip it is given: it gets a copy in its own scratch dir, never the
 # verified one; img_from_target_files runs in that same dir. Only img.zip is taken from there.
 s=$(new_scratch)
-put_file "$REF/signed.zip" "$s/signed.zip"
+put_file "$REF/flat.zip" "$s/signed.zip"
 sandboxed "$s" add_img_to_target_files -a "$s/signed.zip"
 sandboxed "$s" img_from_target_files "$s/signed.zip" "$s/img.zip"
 take_file "$s/img.zip" || die "no img.zip"
@@ -185,9 +198,28 @@ for i in system vendor; do
     mkdir "$s/check"                  # rdump writes into an existing directory
     sandboxed "$s" --ro "$IMG" debugfs -R "rdump / $s/check" "$IMG/x/$i.img" 2>&1 | grep -v 'changing ownership' || true
     [ -d "$s/check" ] && [ ! -L "$s/check" ] || die "debugfs gave no tree for $i.img"
-    tree=$TF/${i^^}
-    python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" "$tree" || die "$i.img does not match the verified tree"
+    # The image must hold the verified tree plus the checked payload trees, read straight from flat.zip so
+    # symlinks are compared as symlinks.
+    # system.img is system-as-root: its root (ROOT/ in the zip) is compared too (--root).
+    root=(); [ "$i" = system ] && root=(--root)
+    python3 -I "$HERE/signing/compare_image_tree.py" "$s/check" --zip "$REF/flat.zip" "${i^^}" "${root[@]}" \
+        || die "$i.img does not match the verified tree"
+    # Owners, modes and capabilities too (rdump keeps neither owners nor xattrs): debugfs lists every directory
+    # and reads every file's capability in a sandbox; the shell compares that with the checked fs_config.
+    m=$(new_scratch)
+    python3 -I "$HERE/signing/check_image_meta.py" cmds "$s/check" "$m/cmds" >/dev/null
+    sandboxed "$m" --ro "$IMG" debugfs -f "$m/cmds" "$IMG/x/$i.img" > "$m/out" 2> "$m/err" || true
+    take_file "$m/out" && take_file "$m/err" || die "debugfs gave no metadata for $i.img"
+    python3 -I "$HERE/signing/check_image_meta.py" check "$m/cmds" "$m/out" "$m/err" "$REF/flat.zip" "${i^^}" \
+        || die "$i.img: owners, modes or capabilities differ from the checked fs_config"
+    # No APEX may be left unflattened: lord-droid could not activate it and Android would not boot (§3.5).
+    flat=$(python3 -I "$HERE/signing/check_flattened.py" tree "$s/check") || die "$i.img has an unflattened APEX"
+    echo "$i.img: $flat"
+    if [ "$i" = system ]; then
+        case $flat in *" 0 APEXes flattened") die "system.img holds no flattened APEX" ;; esac
+    fi
 done
+[ "$(sha256sum "$REF/flat.zip" | cut -d' ' -f1)" = "$FLAT_SHA" ] || die "the flattened target-files changed"
 OUT=$OUTROOT/$BASE-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 -- "$OUT"            # fails if it exists: never write into something we did not just create
 put_file "$IMG/x/system.img" "$OUT/lordos-android-system.img" 0644

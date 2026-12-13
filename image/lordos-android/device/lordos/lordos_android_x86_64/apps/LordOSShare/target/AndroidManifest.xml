@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LordOSShareTarget: the share target "LordOS" (docs/proto/android-share-dnd.md §9 "Received", hook S5). A package
+     of its own with no permission: it can read only what the sending app grants it. Its one exported component takes
+     SEND / SEND_MULTIPLE of any type and copies the streams into its private outbox for lord-droid. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lordos.share.target">
+    <application
+        android:label="LordOS"
+        android:allowBackup="false"
+        android:hasCode="true">
+        <activity android:name=".ReceiveActivity"
+            android:label="LordOS"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

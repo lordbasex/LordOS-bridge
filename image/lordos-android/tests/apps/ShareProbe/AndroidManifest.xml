@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TEST — not for release. ShareProbe: a test app for the share e2e (docs/proto/android-share-dnd.md,
+     prototype/android/share-e2e.sh). It is a share target for image/* and */* that logs every stream's name, size and
+     SHA-256 under the logcat tag ShareProbe, and it shares one bundled picture (to a named package, or through the
+     chooser). Signed with the AOSP test key; never part of an image. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lordos.test.shareprobe">
+    <!-- the READ / WRITE checks of /sdcard/LordOS (the ~/Android bind) as an app; the test grants it with
+         `appops set org.lordos.test.shareprobe MANAGE_EXTERNAL_STORAGE allow` -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <application
+        android:label="ShareProbe (TEST)"
+        android:allowBackup="false"
+        android:hasCode="true">
+        <activity android:name=".ProbeActivity"
+            android:label="ShareProbe (TEST)"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".ProbeProvider"
+            android:authorities="org.lordos.test.shareprobe"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

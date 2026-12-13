@@ -152,6 +152,14 @@ Recommendation: (2), because it keeps the container unprivileged with no new exc
 1–2 days (port the flattened path into apexd 16, build-time unpacking, 3–5 incremental builds of 30–60 min).
 (1) is smaller in code but adds a root-side step.
 
+**Done: option (2)** (apexd patch `0001-apexd-flattened-payloads`, `ro.lordos.apex.flattened`). Payloads are
+unpacked in two places, with the same result:
+- TEST images: `build-host.sh build` runs `flatten-apex.py` on `$OUT`.
+- Signed releases: `sign.sh` runs `signing/flatten_target_files.py` on the signed target-files, after the
+  signature checks and before the images are made (§6). It unpacks the signed payloads, not the build's.
+
+A release whose image holds any `.apex` without its unpacked payload fails in `sign.sh` and is never written.
+
 ## 4. What is removed, and why
 
 Removed by `LordOSSlim` (`device/lordos/lordos_android_x86_64/Android.mk`, `LOCAL_OVERRIDES_PACKAGES`). To re-add one,
@@ -188,12 +196,61 @@ no permission and opens no socket. Lineage's own `WayDroidService` keeps writing
 
 Measurements to fill on the first build (target: smaller and faster than Waydroid VANILLA):
 
-| | Waydroid VANILLA (LineageOS 20) | lordos-android |
+| | Waydroid VANILLA (LineageOS 20, Android 13) | lordos-android TEST, round 13 (LineageOS 23.2, Android 16) |
 |---|---|---|
-| Download (system + vendor) | 847 + 190 MB | — |
-| On disk | 1.83 + 0.56 GB | — |
-| Boot to `sys.boot_completed`, warm | ~53–57 s (55 s quoted) | — |
-| Memory 60 s after boot (cgroup) | 1277 MiB | — |
+| Download (system + vendor) | 847 + 190 MB (zip) | about 1091 + 200 MB (gzip -6 of the images; no download format chosen yet) |
+| On disk | 1.83 + 0.56 GB | 2.58 + 0.64 GB |
+| Boot to `sys.boot_completed`, warm, same VM | 12.4, 12.6, 11.9 s (earlier run: 12.9, 12.4 s) | 14.9, 24.2, 15.5 s |
+| Memory 60 s after boot, nothing launched (service cgroup `memory.current`) | 1782, 1781, 1796 MiB (earlier run: 1796, 1782 MiB) | 1987, 1904, 1973 MiB |
+
+Method (2026-12-08): the local test VM (8 vCPU, 16 GB, no GPU, software rendering), the same `lord-droid` build for
+both images, `--multiwin` (ours also `--native-route`), each image's own warm `/data`; per boot: stop, start, time until
+`sys.boot_completed` is 1, then 60 s with nothing launched, then the service cgroup's `memory.current`. The host's disk was
+quiet (IO pressure "full" under 0.2 %). The first boot after swapping images is not counted (VANILLA's was 19.2 s and
+2686 MiB). The older VANILLA figures (55 s, 1277 MiB) were taken on VM 148 (4 vCPU, 6 GB, balloon) and are not comparable.
+Result: the image is not yet smaller or faster than VANILLA: about 3 s slower to boot and about 190 MiB (11 %) more memory,
+on a newer Android (16 against 13). With F-Droid and DocumentsUI open the cgroup reads 3.2–3.3 GB after a first boot and
+2.4 GB after a warm one (boot-check).
+
+### 4.1 Round 14: lighter and faster (each change with what it saves)
+
+Profile (2026-12-08, local test VM, warm boot, 60 s idle; `dumpsys meminfo`, boot events, SystemServerTiming):
+our image ran 95 processes (1611 MiB PSS) against VANILLA's 87 (1389 MiB). Boot lost 7.2 s in system_server's
+`WaitForDisplay`, waiting for SurfaceFlinger to precompile its shader cache.
+
+| Change | Where | Saving (measured) |
+|---|---|---|
+| `service.sf.prime_shader_cache=0`: SurfaceFlinger no longer compiles 140 shaders at boot (10 s with SwiftShader) | product properties | WaitForDisplay 7229 ms -> 16 ms |
+| 64-bit only: `ro.zygote=zygote64`, `ro.product.product.cpu.abilist64=x86_64` (no 32-bit zygote; ABI list `x86_64`) | product properties | 32-bit zygote 137 MB PSS with no children, SecondaryZygotePreload 979 ms; cgroup 60 s after boot 1988 -> about 1700 MiB |
+| No Bluetooth: `android.hardware.bluetooth` and `bluetooth_le` declared unavailable (`lordos-no-bluetooth.xml`), the simulated Bluetooth HAL left out (Waydroid device patch 0003: device.mk and VINTF manifest) | product permissions, device patch | Bluetooth app 31 MB and HAL 16 MB PSS; cgroup 1700 -> 1654 MiB |
+| Mainline apps inside APEXes disabled once by LordOSHome (`TRIM_PACKAGES`, keyed on `lordos_trim_applied`): Health Connect controller, RKP app, AdServices, OnDevicePersonalization, FederatedCompute | LordOSHome (CHANGE_COMPONENT_ENABLED_STATE, privapp allowlist, `<queries>` for package visibility) | with the next row, cgroup 1654 -> 1552–1610 MiB (3 boots) |
+| Left out of the image: DeviceDiagnostics (15 MB PSS, 15 MB apk), SimpleSettingsConfig and SimpleDeviceConfig (9.5 + 9.4 MB PSS) | LordOSSlim | see the previous row |
+| SystemUI compiled `speed-profile` instead of `speed` (tried at run time) | — | none: with no profile it falls back to `verify`, idle memory unchanged; not done |
+
+Without the ABI list, `ro.zygote=zygote64` alone made system_server retry the secondary zygote's socket for
+60 s and restart (tried and rejected). 32-bit-only x86 apps no longer install; ARM apps never could. An init rc running
+`cmd package disable` after boot was tried first: its shell exited with status 6 within 2 ms, so LordOSHome does it.
+Hot-swap note: with a warm `/data`, Android keeps its parse of a swapped APK in `/data/system/package_cache`; clear
+it before the boot that should see the new APK.
+
+Result (2026-12-08, full build of image/build-23.2 with these changes plus the share apps and the vold
+pass-through patch; same VM and method as §4: warm boots, time to `sys.boot_completed`, the service cgroup's
+`memory.current` 60 s after boot, IO pressure under 0.2 % during the runs):
+
+| | Warm boot | RAM 60 s after boot |
+|---|---|---|
+| lordos-android, round 14 | 8.3 / 8.3 / 7.3 s | 1641 / 1688 / 1695 MiB |
+| Waydroid VANILLA | 12.9 / 13.0 / 13.1 s | 1803 / 1790 / 1792 MiB |
+| lordos-android, round 13 (§4) | 14.9 / 24.2 / 15.5 s | 1987 / 1904 / 1973 MiB |
+
+Both goals are met: boot is about 37 % faster than VANILLA and idle memory about 110–150 MiB lower. The round 13
+24.2 s boot was not seen again in a quiet window; each boot's event timeline is now kept, so a slow one can be
+explained. System image 2562 MB (round 13: 2578).
+
+Still open, disk only: every pre-installed APEX is shipped twice (`.apex` 437 MB, unpacked payload 431 MB; apexd
+still checks the `.apex`, so dropping it is a verification-design change that needs approval), WebView carries a
+32-bit library (144 MB), `/system/lib` (127 MB) is only for 32-bit code (a 64-bit-only build drops it: Waydroid's
+board sets `TARGET_2ND_ARCH`, so this is a full rebuild), ringtones and alarms take 35 MB.
 
 ## 5. Build host
 
@@ -313,14 +370,25 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
       `--hash_algorithm`, `--rollback_index`, `--os_version`, `--os_patch_level` and `--header_version`.
       `avb_enable` must be false (the signing side has no AVB keys yet), the tool keys are forced to the trusted
       otatools names, and `tool_extensions` is removed;
-    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names.
+    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names;
+    - unpacked APEX payload trees (`<PART>/apex/<dir>/…`, left in `$OUT` by a TEST flatten) and their
+      `META/*filesystem_config.txt` lines are dropped. Only the signed APEXes are unpacked, in the next step.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (31 cases: a malicious `misc_info`, a
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (79 cases, among them: a malicious `misc_info`, a
     planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
     step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
     dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
-    extractor (link destinations and sources refused)).
+    extractor (link destinations and sources refused); and for the flattening: build-side payload trees and
+    their `fs_config` lines dropped, flatten then check passes, a payload tree planted in the input refused, a
+    changed entry, a file added outside a payload tree, an unflattened APEX, an `fs_config` line with capabilities,
+    setuid, another owner or an extra path, an original line changed, a tree named `.x`, `..`/`.`/empty parts, an
+    entry beneath an added or original symlink, fifo/device/socket entries, the image-tree check, link versus file
+    in the zip comparison, the system-as-root root against `ROOT/` (match, extra root entry, changed root file, no
+    `ROOT/`, `ROOT/` holding `system/` entries); and on a real ext4 image, owner, setuid, capability and
+    missing-line differences, root entries against the root `fs_config`, and a missing root `fs_config`; and on
+    hand-made debugfs output: a duplicate name, a second capability result, v3, wrong-magic, effective-flag and
+    inheritable capabilities, unsafe names, a fake empty slot, and extra, missing or reordered commands).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
     `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
@@ -337,12 +405,50 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     signature checks, the reference tree for the image comparison and the signed target-files that is installed
     all come from that copy, which those steps see read-only at most (`add_img_to_target_files -a`, which rewrites
     its zip, gets a copy in its scratch dir). Our certificate digests live in a directory no sandbox sees.
+  - **Flattened APEXes, from the signed APEXes (§3.5).** lord-droid cannot loop-mount an APEX payload, so a
+    release image needs every pre-installed payload unpacked next to its `.apex`, exactly as the TEST build does in
+    `$OUT` (`flatten-apex.py`). After the signature checks, `signing/flatten_target_files.py` runs in a no-key
+    sandbox on a copy of the verified signed target-files. It uses the trusted otatools' `deapexer` to unpack
+    each `.apex`/`.capex` under `SYSTEM/apex`, `SYSTEM/system_ext/apex`, `SYSTEM/product/apex`, `VENDOR/apex` (and
+    the other partitions' `apex/`) into `<dir>/<manifest name>/`, adds `lordos-apex-file`, and appends each new
+    path's line to the partition's `META/*filesystem_config.txt`. The lines come from the otatools' `fs_config`
+    reading the image's own `etc/fs_config_{dirs,files}`, which is how the build writes those files, so modes
+    and owners match the TEST image. The shell then checks the result with `signing/check_flattened.py zip`:
+    - every entry of the verified zip is there with the same bytes and type;
+    - the only additions are payload trees next to an APEX whose `lordos-apex-file` names it, each with an
+      `apex_manifest.pb`;
+    - every APEX has exactly one such tree;
+    - the appended `fs_config` lines name exactly the added paths, as uid 0, gid root or shell, mode 0755 or
+      0644 and no capabilities;
+    - added entries get the same path checks the sanitizer gives the original ones: tree names are plain names
+      (`^[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*$`, never `.` or `..`), no `..`, `.` or empty parts, nothing beneath a
+      symlink entry (added or original), and only files, directories and symlinks.
+
+    Anything else stops the release.
+
+    The images are built from that checked zip.
   - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
     images are rebuilt from the verified signed copy. Each `system.img`/`vendor.img` must be ext4 (an erofs check
     is not written yet, so erofs fails closed) and must carry no AVB footer (no AVB is configured). It is then
-    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the verified
-    `SYSTEM/`/`VENDOR/` tree (`signing/compare_image_tree.py`). Only `lost+found` may exist in the image alone.
-    With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
+    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the
+    `SYSTEM/`/`VENDOR/` tree of the checked zip (`signing/compare_image_tree.py --zip`). The tree is read straight
+    from the zip, so a symlink is compared as a symlink. The extractor writes links as plain files, and the old
+    tree comparison would have failed on the 279 symlinks of `/system`. Only `lost+found` may exist in the image
+    alone. Our `system.img` is system-as-root. Its root entries beside `system/` (`adb_keys`, `apex`, `bin`,
+    `config`, `data`, `init`, …) are compared with the zip's `ROOT/` tree (`--root`), and their metadata with
+    `META/root_filesystem_config.txt`. Before this, every root entry failed the comparison, so no release
+    `system.img` could have passed. A root entry not in `ROOT/` fails, and so does a missing root
+    `fs_config`. A `ROOT/` that itself holds `system/` entries is refused.
+    `debugfs rdump` keeps neither owners nor xattrs, so `signing/check_image_meta.py` compares those
+    separately. A sandboxed debugfs lists every directory and reads every file's `security.capability`, and each
+    entry's uid, gid, permission bits (setuid included) and capability mask must equal its line in the checked
+    zip's `fs_config`. An entry without a line fails, and so does a directory or file debugfs did not report on.
+    debugfs's output is not trusted as free-form text. Its command echoes must be exactly the generated command
+    list, in order. Every listed name must be a plain name, appearing once, with one capability result per file.
+    An unused slot is skipped only with inode 0 and an empty name. A capability xattr must be exactly 20 bytes
+    of revision 2, with the effective flag set exactly when the mask is non-zero and no inheritable bits.
+    Then `check_flattened.py tree` checks the extracted image itself: **any `.apex` or `.capex` left without its
+    payload tree fails the release.** A `system.img` with no flattened APEX at all fails too.
   - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is
     missing; if the passphrase does not open them; or if, after `sign_target_files_apks -o -d <keys>
     --extra_apks/--extra_apex_payload_key <each APEX>`, any APK, APEX or CAPEX has a signer certificate that is not
@@ -472,6 +578,7 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | Multi-window: the first click on a window that is not in front only raises it; the app shows the press but never the click | the press made the hwcomposer move Android's focus (setFocusedTask), and a gesture that starts during the TO_FRONT transition that follows is lost; besides, `wl_pointer.enter`'s position was ignored, so a click with no motion before it went to where the pointer last was | hwcomposer 0008: such a press waits until Android reports the task focused (at most 300 ms) plus 150 ms, then goes in; the enter position goes to Android as a motion. Checked both ways between F-Droid and DocumentsUI: one click raises the window and acts |
 | Multi-window: after a warm boot no new window ever appears and every card freezes (about 1 boot in 5) | lock inversion: hwc_set held windowsMutex while window::create waited (roundtrip on 0001's private queue) for a card's initial configure, which only the Wayland thread dispatches; with two cards created in one hwc_set (a restored task and a launched one), the first card's configure handler parked on windowsMutex and the second card's configure sat queued behind it | hwcomposer 0008: hwc_set creates task cards without waiting; a card takes no buffer (layers or its background) until its configure is acked, and the configure handler asks for a frame (want_frame). The full-UI window, created without the lock, still waits. 10 warm boots: F-Droid's own window every time, 9 of them with two cards created in one hwc_set, no hwc_set stuck in two stack dumps 3 s apart |
 | Tests: on the QEMU display (not the headless one) both test windows end up 1278x647 and the window check fails | not Android: the LordOS session sizes a new Linux window it has no saved place for on that display to the work area, and the hwcomposer passes the host's configure on to Android as a task resize (by design: the person and the session decide a window's size). Round 12 ran on the headless display, where the windows had saved places | hwcomposer 0008 logs "task N: the host asked for WxH"; boot-check accepts a large window only when the session sized it, still fails any window past the display and any that Android itself opened over 90 % of it, and now exits non-zero when any check fails |
+| A launch right after boot does nothing: `lord-droid app launch` prints "no launcher activity" (3 warm boots in 10) | just after `sys.boot_completed` the package manager can still answer "No activity found" for an app installed in /data | `lord-droid app launch` retries the launcher-activity lookup for at most 10 s (20 tries, 0.5 s apart). 10 warm boots: F-Droid launched and got its own window every time |
 | Tests: the hwcomposer's lines are missing from logcat a minute after boot | logd's 256 KiB buffer; logd ignores `ro.logd.size` on a debuggable build unless `ro.hardware.type` is automotive or desktop | TEST (userdebug) images run `logcat -G 8M` once logd is up (`lordos-test-logd.rc`, PRODUCT_PACKAGES_DEBUG); user builds keep the default |
 | LordOS's accent not used by Android's dialogs | SystemUI writes its own `theme_customization_overlay_packages` (colours from the wallpaper) before HOME runs | LordOSHome applies LordOS's look once, keyed on its own `lordos_look_applied` flag |
 | boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |

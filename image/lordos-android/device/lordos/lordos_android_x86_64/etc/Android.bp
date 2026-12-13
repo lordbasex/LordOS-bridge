@@ -13,3 +13,11 @@ prebuilt_etc {
     sub_dir: "init",
     product_specific: true,
 }
+
+// No Bluetooth: the features are declared unavailable, so system_server starts no Bluetooth service.
+prebuilt_etc {
+    name: "lordos-no-bluetooth.xml",
+    src: "lordos-no-bluetooth.xml",
+    sub_dir: "permissions",
+    product_specific: true,
+}

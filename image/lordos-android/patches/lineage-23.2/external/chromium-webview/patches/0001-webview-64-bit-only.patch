@@ -1,0 +1,21 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] lordos-android: WebView keeps only its 64-bit library
+
+lordos-android is 64-bit only (no 32-bit zygote, no TARGET_2ND_ARCH). The prebuilt APK carries lib/x86 (144 MB)
+beside lib/x86_64; Soong strips the unused ABI. The APK is re-signed with the build's default certificate, as
+before (default_dev_cert: the test key in TEST builds, our key after sign.sh).
+---
+diff --git a/os_pickup.bp b/os_pickup.bp
+index 39ffd45..d85ed76 100644
+--- a/os_pickup.bp
++++ b/os_pickup.bp
+@@ -34,6 +34,9 @@ android_app_import {
+     name: "webview",
+     product_specific: true,
+     default_dev_cert: true,
++    // lordos-android: a 64-bit-only image keeps only the 64-bit library of the APK (lib/x86 is 144 MB)
++    compile_multilib: "first",
++    strip_unused_jni_arch: true,
+     required: [
+         "libwebviewchromium_loader",
+         "libwebviewchromium_plat_support",

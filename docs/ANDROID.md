@@ -592,3 +592,7 @@ Boot with them: launcher up in 20.7 s.
 | X29 | lord-server: accept `set_selection` from a sandboxed client (security-context engine set, as `lordos.android`) only while it has the keyboard, or within a short time of its last input serial | stops background Android apps from overwriting the clipboard |
 | X30 | lord-server: don't offer a selection marked sensitive (`term_clipboard_sensitive`) to `lordos.android` clients | passwords copied in LordOS stay out of Android |
 | — | nothing new for the sound socket itself: the proxy is part of `lord-droid` (X6); it runs as the person, not root | |
+
+Files between LordOS and Android apps (drag and drop, "Share with an Android app", Share → LordOS) are hooks S1–S7,
+approved 2026-12-07: docs/proto/android-share-dnd.md (§9 is the wire contract). They need the `~/Android` →
+`/sdcard/LordOS` bind (§7, X6) in `lord-droid`'s container.
