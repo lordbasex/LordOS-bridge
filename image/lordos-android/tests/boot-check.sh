@@ -22,11 +22,12 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
+KEEP=0 WARM=0 EARLY=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
 while [ $# -gt 0 ]; do
     case $1 in
         --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
         --microg-push) MGPUSH=1 ;;
+        --early) EARLY=1 ;;   # open DocumentsUI from the moment SystemUI runs (retried each second until it opens), before boot_completed (a session opening apps at once)
         --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
         *) echo "unknown $1" >&2; exit 2 ;;
     esac
@@ -194,9 +195,14 @@ T0=$(date +%s.%N)
 "$LD" start $NATIVE $MW $MICROG "$U"
 log "started: $LD start $NATIVE $MW $MICROG $U"
 BOOT=""
-i=0
+i=0 EARLY_DONE=0
 while [ $i -lt 300 ]; do
     if [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOT=$(echo "$(date +%s.%N) - $T0" | bc); break; fi
+    if [ "$EARLY" = 1 ] && [ "$EARLY_DONE" = 0 ] && [ -n "$(sh_ pidof com.android.systemui 2>/dev/null | tr -d '\r')" ]; then
+        EARLY_DONE=1; echo "t=${i}s SystemUI up: launching DocumentsUI" >> "$RES/early.txt"
+        ( t=0; until "$LD" app "$U" launch com.android.documentsui >> "$RES/early.txt" 2>&1 || [ $t -ge 120 ]; do
+              t=$((t + 1)); sleep 1; done; echo "launched after ${t} retries" >> "$RES/early.txt" ) &
+    fi
     systemctl is-active -q "lordos-android-$U.service" || break
     # logd lives only as long as this boot: keep its latest contents (all buffers, crash included), so a
     # service that makes init reboot (critical process, apexd) still leaves its abort message
@@ -250,6 +256,14 @@ if home_up; then
     shot home
     lshot home
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+# SystemUI must not crash in the first session (QA 2026-12-13: "Expected desk in display: 0" in wmshell.main on a
+# first boot); later cases kill the composer on purpose, so this looks only at the boot so far
+if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.txt" ]; then
+    SUI=$(grep -A2 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -c 'Process: com.android.systemui' || true)
+    if [ "$SUI" = 0 ]; then log "PASS systemui: no crash since boot$( [ "$EARLY" = 1 ] && echo " (DocumentsUI opened as SystemUI started)")"
+    else log "FAIL systemui: $SUI crash(es) since boot"
+        grep -A3 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -E 'Exception|Error' | head -4 | sed 's/^/  /' | tee -a "$RES/summary.txt"; fi
+fi
 # A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
 # restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10)
 if [ "$WARM" = 1 ]; then
@@ -326,6 +340,22 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                       else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" (host != "" ? "; sized by the LordOS session:" host : "") }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
             sh_ logcat -d | grep -E 'first frame|opened at .* display: asking for|the host asked for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            # SystemUI restarting with freeform windows open (as after a crash, or when it starts late on a first
+            # boot): WM Shell gets the existing freeform tasks before its desk exists, and must not crash
+            # ("Expected desk in display: 0", wmshell.main, QA 2026-12-13)
+            SP=$(sh_ pidof com.android.systemui | tr -d '\r')
+            if [ -n "$SP" ]; then
+                sh_ logcat -b crash -c > /dev/null 2>&1 || true
+                sh_ kill "$SP" > /dev/null 2>&1 || true
+                sleep 20
+                sh_ logcat -d -b crash > "$RES/systemui-restart.txt" 2>/dev/null || true
+                SN=$(sh_ pidof com.android.systemui | tr -d '\r')
+                if grep -q 'Process: com.android.systemui' "$RES/systemui-restart.txt"; then
+                    log "FAIL systemui restart: it crashed with freeform windows open"
+                    grep -E 'Exception|Error' "$RES/systemui-restart.txt" | head -3 | sed 's/^/  /' | tee -a "$RES/summary.txt"
+                elif [ -z "$SN" ] || [ "$SN" = "$SP" ]; then log "FAIL systemui restart: no new SystemUI (${SN:-none})"
+                else log "PASS systemui restart: SystemUI came back with freeform windows open, no crash"; fi
+            fi
             # closing an app's window must not take the composer down: it crashed in snapshot_inactive_app_window
             # when the closed task's card had no layers left (hwcomposer 0009), and surfaceflinger, zygote and
             # system_server restarted with it. Five times: open DocumentsUI, remove its task as closing its window
