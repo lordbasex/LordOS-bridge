@@ -1,10 +1,12 @@
 /* lord-droid — LordOS's Android container launcher (prototype; test virtual machines only).
  *
- *   lord-droid start  [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mic] [--sensors] [--location] [--mem MiB]
+ *   lord-droid start  [--gpu renderD<n>] [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--mic] [--microg] [--sensors] [--location] [--mem MiB]
  *                     [--display <socket>] <uid>          start Android for that person
  *     --gpu: a DRM render node only (renderD128..255; never card*), checked on the root side (docs/ANDROID.md §9.3)
  *     --nice: test only, the service's Nice= (Android may still raise its own threads within LimitNICE)
  *     --display: test only, a Wayland socket of a compositor the person runs (the GPU test's headless weston)
+ *     --microg: the person's saved microG choice (admin.c android-microg, M7): ro.lordos.microg=1, which lets our
+ *               image's framework trust microG's own two packages as Play services (docs/proto/microg-eval.md)
  *   lord-droid stop   <uid>
  *   lord-droid mic-on|mic-off <uid>       allow or take back Android's microphone while it runs (the person's
  *                                         switch; off by default; off closes any recording at once)
@@ -16,6 +18,14 @@
  *   lord-droid camera <uid> lend|return     put LordOS's "LordOS Android" loopback camera in Android's /dev, or
  *                                           take it away (A3; future admin.c android-camera)
  *   lord-droid app <uid> launch <package>   open an app as its own LordOS window
+ *   lord-droid app <uid> info <package>     open Android's App info screen for that app (permissions, storage,
+ *                                           notifications, open by default) in a window of its own
+ *   lord-droid app <uid> settings <key>=<value>...
+ *                                           LordOS's own settings into Android: locale=<tag> (persist.sys.locale and
+ *                                           system_locales; Android takes it at its next start), tz=<Area/City>,
+ *                                           dark=0|1, accent=<rrggbb> (the system palette); ctlproto.h's grammar
+ *   lord-droid app <uid> resize <package> <width> <height>
+ *                                           the app's freeform task to that size, its top-left corner kept (hook N2)
  *   lord-droid app <uid> share <package> <drop-id>
  *                                           hand the files lord-server copied to ~/Android/From LordOS/<drop-id>/ to
  *                                           that app's "send" screen, through our image's LordOSShare
@@ -43,6 +53,7 @@
  * (the uid comes from the caller's session, never from an argument). */
 #include "droid.h"
 #include "share.h"
+#include "ctlproto.h"
 #include <poll.h>
 #include <signal.h>
 #include <errno.h>
@@ -80,11 +91,14 @@ static int pkg_ok(const char *p) {
 static int usage(void) {
     fputs("usage: lord-droid start|stop|status|logs|shell|props|run|camera|mic-on|mic-off [--gpu renderD<n>]\n"
           "       lord-droid app <uid> launch <package>\n"
+          "       lord-droid app <uid> info <package>\n"
+          "       lord-droid app <uid> settings <key>=<value>...\n"
+          "       lord-droid app <uid> resize <package> <width> <height>\n"
           "       lord-droid app <uid> share <package> <drop-id>\n"
           "       lord-droid app <uid> share-targets <mime>...\n"
           "       lord-droid app <uid> install <package> <versionCode> <size> <sha256> <apk\n"
           "       lord-droid app <uid> remove <package>\n"
-          "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--sensors]\n"
+          "       [--gralloc minigbm_gbm_mesa|gbm] [--multiwin] [--no-net] [--native-route] [--mic] [--microg] [--sensors]\n"
           "       [--location] [--mem MiB] [--nice 0..19] [--display <socket>] <uid>\n",
           stderr);
     return 2;
@@ -107,7 +121,7 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
     pid_t p = fork();
     if (p == 0) {
         int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
-        if (nul < 0 || dup2(nul, 0) < 0 || dup2(pfd[1], 1) < 0) _exit(127);
+        if (nul < 0 || dup2(nul, 0) < 0 || dup2(pfd[1], 1) < 0 || dup2(nul, 2) < 0) _exit(127);
         execv(argv[0], argv);
         _exit(127);
     }
@@ -156,6 +170,8 @@ static int app_share(pid_t pid, char **arg, int n) {
         /* as `launch` does: the hwcomposer shows Android's task windows only once waydroid.active_apps is set */
         char *sp[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "waydroid.active_apps", arg[1], NULL };
         run_capture(sp, out, sizeof out, 5);
+        char *wk[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "power", "wakeup", NULL };   /* see launch */
+        run_capture(wk, out, sizeof out, 5);
     }
     char types[SHARE_TYPES_MAX * (SHARE_MIME_MAX + 1)] = "";
     for (int j = 1; targets && j < n; j++) {           /* --esa splits on ','; the MIME grammar has none */
@@ -476,6 +492,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--sensors")) c.sensors = 1;
         else if (!strcmp(argv[i], "--location")) c.location = 1;
         else if (!strcmp(argv[i], "--mic")) c.mic = 1;
+        else if (!strcmp(argv[i], "--microg")) c.microg = 1;
         else if (!strcmp(argv[i], "--mem") && i + 1 < argc) {
             c.mem_max_mb = strtoul(argv[++i], NULL, 10);
             if (c.mem_max_mb < 1024 || c.mem_max_mb > 65536) return usage();
@@ -505,6 +522,12 @@ int main(int argc, char **argv) {
 
     if (!strcmp(cmd, "run")) return droid_run(&c);
     if (!strcmp(cmd, "start")) {
+        /* The unit's DeviceAllow=block-loop is resolved by systemd from /proc/devices when the unit starts: on the first
+         * start after boot the loop driver may not be loaded yet, so no loop device is allowed and every image mount
+         * fails with EPERM (VM 154, "no free loop device"). Opening loop-control loads it (devname:loop-control). */
+        int lc = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+        if (lc >= 0) close(lc);
+        if (!droid_proc_has_loop()) fprintf(stderr, "lord-droid: the loop driver isn't loaded; the images can't be mounted\n");
         char self[512], mem[64], uidb[16];
         ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
         if (n <= 0) return 1;
@@ -547,6 +570,7 @@ int main(int argc, char **argv) {
         if (c.sensors) av[k++] = "--sensors";
         if (c.location) av[k++] = "--location";
         if (c.mic) av[k++] = "--mic";
+        if (c.microg) av[k++] = "--microg";
         av[k++] = uidb;
         av[k] = NULL;
         return run_wait(av) ? 1 : 0;
@@ -610,6 +634,81 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(cmd, "app") && i + 1 < argc && (!strcmp(argv[i + 1], "install") || !strcmp(argv[i + 1], "remove")))
         return app_store(&c, argv + i + 1, argc - i - 1);
+    if (!strcmp(cmd, "app") && i + 1 < argc && !strcmp(argv[i + 1], "settings")) {
+        /* the same grammar as the control socket's, checked again here */
+        char line[CTL_LINE_MAX];
+        size_t o = (size_t)snprintf(line, sizeof line, "settings");
+        for (int j = i + 2; j < argc && o < sizeof line; j++) o += (size_t)snprintf(line + o, sizeof line - o, " %s", argv[j]);
+        CtlReq rq;
+        if (o >= sizeof line || ctl_parse(line, o, &rq) || rq.verb != CTL_SETTINGS) return usage();
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return SHARE_EXIT_OFF; }
+        char t[16], out[4096];
+        snprintf(t, sizeof t, "%d", pid);
+        int bad = 0;
+        for (int k = 0; k < rq.argc; k++) {
+            const char *kv = rq.argv[k], *v = strchr(kv, '=') + 1;
+            if (kv[0] == 'l') {
+                char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "persist.sys.locale", (char *)v, NULL };
+                char *a2[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "put", "system", "system_locales", (char *)v, NULL };
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
+                bad |= run_capture(a2, out, sizeof out, 5) != 0;
+            } else if (kv[0] == 't') {
+                char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "alarm", "set-timezone", (char *)v, NULL };
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
+            } else if (kv[0] == 'd') {
+                char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "uimode", "night", v[0] == '1' ? "yes" : "no", NULL };
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
+            } else {
+                char json[160];
+                snprintf(json, sizeof json, "{\"android.theme.customization.system_palette\":\"%s\","
+                         "\"android.theme.customization.accent_color\":\"%s\"}", v, v);
+                char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "put", "secure",
+                               "theme_customization_overlay_packages", json, NULL };
+                bad |= run_capture(a1, out, sizeof out, 5) != 0;
+            }
+        }
+        return bad ? 1 : 0;
+    }
+    if (!strcmp(cmd, "app") && i + 1 < argc && !strcmp(argv[i + 1], "resize")) {
+        char line[CTL_LINE_MAX];
+        CtlReq rq;
+        if (i + 5 != argc) return usage();
+        int o = snprintf(line, sizeof line, "resize %s %s %s", argv[i + 2], argv[i + 3], argv[i + 4]);
+        if (o < 0 || (size_t)o >= sizeof line || ctl_parse(line, (size_t)o, &rq) || rq.verb != CTL_RESIZE) return usage();
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return SHARE_EXIT_OFF; }
+        char t[16];
+        snprintf(t, sizeof t, "%d", pid);
+        static char dump[256 * 1024];
+        char *ad[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/dumpsys", "activity", "activities", NULL };
+        run_capture(ad, dump, sizeof dump, 5);
+        int task, l, tp, r, b;
+        if (droid_task_of(dump, strlen(dump), rq.argv[0], &task, &l, &tp, &r, &b)) { fprintf(stderr, "lord-droid: no task for %s\n", rq.argv[0]); return 4; }
+        if (l < 0 || tp < 0) { l = 0; tp = 0; }
+        int w = atoi(rq.argv[1]), h = atoi(rq.argv[2]);
+        char id[16], L[16], T[16], R[16], B[16], out[4096];
+        snprintf(id, sizeof id, "%d", task);
+        snprintf(L, sizeof L, "%d", l); snprintf(T, sizeof T, "%d", tp);
+        snprintf(R, sizeof R, "%d", l + w); snprintf(B, sizeof B, "%d", tp + h);
+        char *ar[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/am", "task", "resize", id, L, T, R, B, NULL };
+        return run_capture(ar, out, sizeof out, 5) ? 1 : 0;
+    }
+    if (!strcmp(cmd, "app") && i + 1 < argc && !strcmp(argv[i + 1], "info")) {
+        /* app <uid> info <package>: Android's App info screen (APPLICATION_DETAILS_SETTINGS) for that package, as
+         * Android's root, freeform like `launch`; fixed argv, no shell; the package by the grammar */
+        if (i + 3 != argc || !pkg_ok(argv[i + 2]) || strlen(argv[i + 2]) > SHARE_PKG_MAX) return usage();
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return SHARE_EXIT_OFF; }
+        char t[16], data[16 + SHARE_PKG_MAX], out[4096];
+        snprintf(t, sizeof t, "%d", pid);
+        snprintf(data, sizeof data, "package:%s", argv[i + 2]);
+        char *sp[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "waydroid.active_apps", "com.android.settings", NULL };
+        run_capture(sp, out, sizeof out, 5);
+        char *wk[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "power", "wakeup", NULL };   /* see launch */
+        run_capture(wk, out, sizeof out, 5);
+        char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/am", "start", "-W", "--windowingMode", "5",
+                       "-a", "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", data, NULL };
+        execv(av[0], av);
+        return 127;
+    }
     if (!strcmp(cmd, "app")) {
         /* app <uid> launch <package>: open an app as its own LordOS window. In multi-window mode Waydroid's
          * hwcomposer gives tasks their own windows only once waydroid.active_apps names an app (unset, it stays
@@ -618,14 +717,18 @@ int main(int argc, char **argv) {
          * LordOS window (a plain start lands fullscreen until a desk is active). The package is
          * checked (letters, digits, '_' and dots) before it goes into the shell command. Right after
          * sys.boot_completed the package manager can still answer "No activity found" for an app in /data, so the
-         * lookup is retried for at most 10 s (20 tries, 0.5 s apart) before giving up. */
+         * lookup is retried for at most 10 s (20 tries, 0.5 s apart) before giving up.
+         * Android is woken first (`cmd power wakeup`, what WayDroidService's own launches do in wakeUpDevice): asleep,
+         * SurfaceFlinger composes nothing, so an activity started then never gets a LordOS window. ws237's NewPipe:
+         * started while Android slept (TaskInfo isSleeping=true, am start's LaunchState UNKNOWN), its first-run
+         * permission dialog on top, and no window ever mapped; a second launch only delivered the intent to it. */
         if (i + 3 != argc || strcmp(argv[i + 1], "launch") || !pkg_ok(argv[i + 2])) return usage();
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
         char t[16], sh[1024];
         const char *p = argv[i + 2];
         snprintf(t, sizeof t, "%d", pid);
         snprintf(sh, sizeof sh,
-                 "setprop waydroid.active_apps %s || exit 1; n=0; "
+                 "setprop waydroid.active_apps %s || exit 1; cmd power wakeup >/dev/null 2>&1; n=0; "
                  "while :; do a=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
                  "-c android.intent.category.LAUNCHER %s | tail -1); "
                  "case $a in */*) exec am start -W --windowingMode 5 -n \"$a\" ;; esac; "

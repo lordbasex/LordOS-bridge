@@ -42,6 +42,9 @@ typedef struct {
     int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
     int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
     int mic;                    /* the microphone allowed at start (lord-droid mic-on/mic-off change it later) */
+    int microg;                 /* the person turned microG on (admin.c's saved choice, M7): ro.lordos.microg=1, the
+                                 * image's spoofing gate (M1); otherwise ro.lordos.microg=0, always written so that
+                                 * nothing inside Android can set the read-only key first */
     unsigned long mem_max_mb;   /* service MemoryMax */
 } DroidCfg;
 
@@ -221,8 +224,47 @@ int droid_state_lock(const char *run);
 /* /proc/<pid>/cgroup's text names a cgroup inside the unit of the state file's cgroup= ("<unit>/android") → 1, else 0
  * (the pid from the state file is checked before nsenter: a reused pid isn't entered) */
 int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
+
+/* Readiness (the state file's launcher_s) after one look at Android's processes, by the supervisor (container.c).
+ * ready: 1 while launcher_s is set. Set again only once Android's system_server runs (ss_alive) and its launcher
+ * process is found (launcher_pid > 0) that is not the one from before a drop (stale_pid: a process of the old zygote
+ * may outlive system_server for a moment). Dropped when system_server is gone: after a composer crash Android
+ * restarts surfaceflinger, zygote and system_server (ws237), and nothing can be opened until they are back. The
+ * launcher alone dying (Android's low-memory killer, home not shown) is not a drop: Android is still fine. */
+int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
 /* 1 when <run>/busy says "install" */
 int droid_busy_marker(const char *run);
+/* A loop device for an image (plan.c; container.c's loop_mount gives the real calls, tests/droid_test.c fakes).
+ * get_free: LOOP_CTL_GET_FREE (the number, or -1 with errno); open_dev: open /dev/loop<n> read-only (fd or -1/errno);
+ * configure: LOOP_CONFIGURE read-only + autoclear on that fd (0 or -1/errno); close_fd; sleep_ms. Right after boot the
+ * device node may not exist yet (udev not settled: ENOENT), loop-control may answer EBUSY/ENXIO/EAGAIN, and another
+ * process may take the device between GET_FREE and CONFIGURE (EBUSY): those are retried with a bounded backoff
+ * (DROID_LOOP_TRIES tries, 10 ms doubling to 640 ms, about 3 s in all). The fd, with dev set to its path; or -1 with
+ * *err the last errno (any other error is not retried). */
+#define DROID_LOOP_TRIES 12
+typedef struct {
+    int (*get_free)(void *ud);
+    int (*open_dev)(void *ud, const char *dev);
+    int (*configure)(void *ud, int fd);
+    void (*close_fd)(void *ud, int fd);
+    void (*sleep_ms)(void *ud, int ms);
+} DroidLoopOps;
+int droid_loop_retryable(int err);
+int droid_loop_backoff_ms(int attempt);
+int droid_loop_acquire(const DroidLoopOps *ops, void *ud, char *dev, size_t devn, int *err);
+/* /proc/devices' text lists the block driver "loop" (systemd resolves DeviceAllow=block-loop through it) */
+int droid_devices_has_loop(const char *text, size_t n);
+int droid_proc_has_loop(void);
+
+/* Android's freeform task of a package in `dumpsys activity activities`: the first "* Task{… #<id> … A=<uid>:<pkg> …}"
+ * line, and its bounds from the next "mBounds=Rect(l, t - r, b)" before another Task line (left -1 when none). 0 and the
+ * id, or -1. Pure: tests/droid_test.c. */
+int droid_task_of(const char *dump, size_t n, const char *pkg, int *task, int *l, int *t, int *r, int *b);
+
+/* ctl.c: the person's control socket (ctlproto.h). listen: the socket fd or -1. accept: one connection served by a
+ * forked worker (its pid, or -1); *workers counts those running. */
+int droid_ctl_listen(const DroidCfg *c);
+int droid_ctl_accept(const DroidCfg *c, int lfd, int *workers);
 
 /* container.c */
 int droid_run(DroidCfg *c);         /* the supervisor: builds the container, waits, cleans up */

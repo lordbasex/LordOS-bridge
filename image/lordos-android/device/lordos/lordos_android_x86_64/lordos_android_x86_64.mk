@@ -10,7 +10,9 @@
 ANDROID_USE_GAPPS := false
 ANDROID_USE_NDK_TRANSLATION := false
 ANDROID_USE_WIDEVINE := false
-$(call inherit-product, device/waydroid/waydroid/waydroid_x86_64/lineage_waydroid_x86_64.mk)
+# 64-bit only (docs/ANDROID-IMAGE.md §4.2): Waydroid's x86_64_only product is its x86_64 product with
+# core_64_bit_only.mk (no 32-bit zygote, no 32-bit apps); the board (BoardConfig.mk) drops the second arch.
+$(call inherit-product, device/waydroid/waydroid/waydroid_x86_64_only/lineage_waydroid_x86_64_only.mk)
 
 PRODUCT_NAME := lordos_android_x86_64
 PRODUCT_DEVICE := lordos_android_x86_64
@@ -40,13 +42,9 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # Lighter and faster (docs/ANDROID-IMAGE.md §4, round 14), in the product partition so they override the vendor's:
 # - service.sf.prime_shader_cache=0: SurfaceFlinger otherwise compiles 140 shaders at every boot (10 s with
 #   software rendering), and system_server waits for the display meanwhile (WaitForDisplay 7.2 s -> 16 ms);
-# - 64-bit only: the 32-bit zygote ran no app yet held 137 MB; with abilist64 alone init derives an ABI list
-#   without x86, so system_server neither preloads nor waits for a secondary zygote. 32-bit-only x86 apps no
-#   longer install (ARM apps never could: no translator in the image).
+# (64-bit only is now the whole build: see the inherit above and BoardConfig.mk.)
 PRODUCT_PRODUCT_PROPERTIES += \
-    service.sf.prime_shader_cache=0 \
-    ro.zygote=zygote64 \
-    ro.product.product.cpu.abilist64=x86_64
+    service.sf.prime_shader_cache=0
 PRODUCT_PACKAGES_DEBUG += lordos-test-logd.rc
 
 # LOCAL_PATH is not set while product makefiles are read; the path is spelled out.

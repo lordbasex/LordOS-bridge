@@ -20,6 +20,7 @@
  *                                        mode: SIGTERM shuts Android down)
  *   reads /dev/kmsg (a FIFO) into the journal; watches for Android's launcher; SIGTERM -> C, then SIGKILL. */
 #include "droid.h"
+#include "ctlproto.h"
 #include "pulse.h"
 #include <dirent.h>
 #include <errno.h>
@@ -122,27 +123,40 @@ static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const c
 static int open_shared_as_person(const DroidCfg *c, const char *unused);
 
 /* ---- H: the mounts ---- */
+typedef struct { int ctl, imgfd; } LoopReal;
+static int lr_get_free(void *ud) { return ioctl(((LoopReal *)ud)->ctl, LOOP_CTL_GET_FREE); }
+static int lr_open(void *ud, const char *dev) { (void)ud; return open(dev, O_RDONLY | O_CLOEXEC); }
+static int lr_configure(void *ud, int fd) {
+    struct loop_config cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.fd = (unsigned)((LoopReal *)ud)->imgfd;
+    cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+    return ioctl(fd, LOOP_CONFIGURE, &cfg);
+}
+static void lr_close(void *ud, int fd) { (void)ud; close(fd); }
+static void lr_sleep(void *ud, int ms) { (void)ud; struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L }; nanosleep(&ts, NULL); }
+
 static int loop_mount(const char *img, int userns) {
     int imgfd = open(img, O_RDONLY | O_CLOEXEC), ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC), lfd = -1;
     char dev[32];
-    if (imgfd < 0 || ctl < 0) { logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno)); return -1; }
-    for (int tries = 0; tries < 8 && lfd < 0; tries++) {
-        int n = ioctl(ctl, LOOP_CTL_GET_FREE);
-        if (n < 0) break;
-        snprintf(dev, sizeof dev, "/dev/loop%d", n);
-        lfd = open(dev, O_RDONLY | O_CLOEXEC);
-        if (lfd < 0) continue;
-        struct loop_config cfg;
-        memset(&cfg, 0, sizeof cfg);
-        cfg.fd = (unsigned)imgfd;
-        cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
-        if (ioctl(lfd, LOOP_CONFIGURE, &cfg) == 0) break;
-        close(lfd);
-        lfd = -1;
+    if (imgfd < 0 || ctl < 0) {
+        logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno));
+        if (imgfd >= 0) close(imgfd);
+        if (ctl >= 0) close(ctl);
+        return -1;
     }
+    /* right after boot the node or loop-control may not be ready yet: a bounded backoff (droid_loop_acquire) */
+    LoopReal lr = { ctl, imgfd };
+    static const DroidLoopOps ops = { lr_get_free, lr_open, lr_configure, lr_close, lr_sleep };
+    int err = 0;
+    lfd = droid_loop_acquire(&ops, &lr, dev, sizeof dev, &err);
     close(ctl);
     close(imgfd);
-    if (lfd < 0) { logf_("no free loop device"); return -1; }
+    if (lfd < 0) {
+        logf_("no loop device for %s: %s%s", img, strerror(err),
+              err == EPERM ? " (the unit's device filter: was the loop driver loaded when it started?)" : "");
+        return -1;
+    }
     int fs = fsopen("ext4", FSOPEN_CLOEXEC), m = -1;
     if (fs < 0 || fsconfig(fs, FSCONFIG_SET_STRING, "source", dev, 0) ||
         fsconfig(fs, FSCONFIG_SET_FLAG, "ro", NULL, 0) || fsconfig(fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) ||
@@ -982,27 +996,39 @@ static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
     return p;
 }
 
-/* Android's launcher process (Trebuchet is com.android.launcher3; lordos-android's HOME is org.lordos.home)
- * among the container's processes */
-static int launcher_up(ino_t pidns) {
+/* one of Android's processes by its name (its cmdline's first word) among the container's: its host pid, or 0 */
+static int is_named(const char *pid, ino_t pidns, const char *const *names) {
+    char p[300], cmd[64] = "";
+    struct stat st;
+    snprintf(p, sizeof p, "/proc/%s/ns/pid", pid);
+    if (stat(p, &st) || st.st_ino != pidns) return 0;
+    snprintf(p, sizeof p, "/proc/%s/cmdline", pid);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, cmd, sizeof cmd - 1);
+    close(fd);
+    for (int i = 0; r > 0 && names[i]; i++) if (!strcmp(cmd, names[i])) return 1;
+    return 0;
+}
+static int find_proc(ino_t pidns, const char *const *names) {
     DIR *d = opendir("/proc");
     struct dirent *e;
     int found = 0;
     while (d && !found && (e = readdir(d))) {
         if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
-        char p[300], cmd[64] = "";
-        struct stat st;
-        snprintf(p, sizeof p, "/proc/%s/ns/pid", e->d_name);
-        if (stat(p, &st) || st.st_ino != pidns) continue;
-        snprintf(p, sizeof p, "/proc/%s/cmdline", e->d_name);
-        int fd = open(p, O_RDONLY | O_CLOEXEC);
-        if (fd < 0) continue;
-        ssize_t r = read(fd, cmd, sizeof cmd - 1);
-        close(fd);
-        if (r > 0 && (!strcmp(cmd, "com.android.launcher3") || !strcmp(cmd, "org.lordos.home"))) found = atoi(e->d_name);
+        if (is_named(e->d_name, pidns, names)) found = atoi(e->d_name);
     }
     if (d) closedir(d);
     return found;
+}
+/* Android's launcher process (Trebuchet is com.android.launcher3; lordos-android's HOME is org.lordos.home) */
+static const char *const launcher_names[] = { "com.android.launcher3", "org.lordos.home", NULL };
+static const char *const ss_names[] = { "system_server", NULL };
+/* that pid is still Android's system_server (checked by name and namespace: a reused pid is not) */
+static int ss_alive(int pid, ino_t pidns) {
+    char b[16];
+    snprintf(b, sizeof b, "%d", pid);
+    return pid > 0 && is_named(b, pidns, ss_names);
 }
 
 static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher) {
@@ -1020,11 +1046,12 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
     sv[strcspn(sv, "\n")] = 0;
     fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\nrender=%s\nshared=%s\n", (int)pid, t0, launcher,
             cg_svc, droid_render_name_ok(c->render) ? c->render : "", droid_shared_state_ok(sv) ? sv : "off refused");
-    /* `app install|remove` (appinst.c) rewrite this file too, under the same lock: keep their busy= line */
+    /* `app install|remove` (appinst.c) rewrite this file too, under the same lock: keep their busy= line; and whole or
+     * not at all: readers (LordOS's lord.android.state) never see a half-written file */
     int lk = droid_state_lock(c->run);
     if (droid_busy_marker(c->run)) fputs("busy=install\n", f);
-    fclose(f);
-    rename(tmp, p);
+    int ok = !fflush(f) && !fsync(fileno(f));
+    if (fclose(f) || !ok || rename(tmp, p)) unlink(tmp);
     if (lk >= 0) close(lk);
 }
 
@@ -1120,14 +1147,25 @@ int droid_run(DroidCfg *c) {
     snprintf(p, sizeof p, "/proc/%d/ns/pid", (int)C);
     ino_t pidns = stat(p, &nst) == 0 ? nst.st_ino : 0;
     double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0;
+    int ss_pid = 0, launcher_pid = 0, stale_lp = 0;      /* host pids: system_server, the launcher, the one before a drop */
     pid_t recv = -1;
     int net_ok = -1;
     write_state(c, C, t0, launcher);
+    /* the person's control socket (ctl.c): list, icon, launch, info, share, share-targets, settings, resize */
+    int ctl = droid_ctl_listen(c), ctl_n = 0;
+    pid_t ctl_w[CTL_WORKERS];
+    for (int i = 0; i < CTL_WORKERS; i++) ctl_w[i] = -1;
+    if (ctl < 0) logf_("control socket: %s (apps can't be opened from LordOS)", strerror(errno));
     char lb[4096];
     size_t ll = 0;
     for (;;) {
-        struct pollfd pf2 = { kmsg, POLLIN, 0 };
-        int n = poll(&pf2, kmsg >= 0 ? 1 : 0, 250);
+        struct pollfd pfs[2] = { { kmsg, POLLIN, 0 }, { ctl, POLLIN, 0 } };
+        int n = poll(pfs, 2, 250);
+        struct pollfd pf2 = pfs[0];
+        if (n > 0 && ctl >= 0 && (pfs[1].revents & POLLIN)) {
+            pid_t wk = droid_ctl_accept(c, ctl, &ctl_n);
+            for (int i = 0; wk > 0 && i < CTL_WORKERS; i++) if (ctl_w[i] < 0) { ctl_w[i] = wk; break; }
+        }
         if (n > 0 && (pf2.revents & POLLIN)) {
             ssize_t r = read(kmsg, lb + ll, sizeof lb - 1 - ll);
             if (r > 0) {
@@ -1156,6 +1194,10 @@ int droid_run(DroidCfg *c) {
             C = -1;
             break;
         }
+        for (int i = 0; w > 0 && i < CTL_WORKERS; i++) if (ctl_w[i] == w) { ctl_w[i] = -1; ctl_n--; }
+        /* every finished worker now, not one child a pass: a stale count would answer "busy" */
+        for (int i = 0; i < CTL_WORKERS; i++)
+            if (ctl_w[i] > 0 && waitpid(ctl_w[i], NULL, WNOHANG) == ctl_w[i]) { ctl_w[i] = -1; ctl_n--; }
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
         if (w == recv && recv > 0) {
             recv = -1;
@@ -1168,14 +1210,37 @@ int droid_run(DroidCfg *c) {
         }
         if (w == snd && snd > 0) { logf_("sound proxy exited (%d)", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws)); snd = -1; }
         double t = now_s();
-        if (launcher < 0 && t >= next_scan && pidns) {
-            next_scan = t + 0.5;
-            int lp = launcher_up(pidns);
-            if (lp) {
-                launcher = t - t0;
-                logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
-                      lp, launcher, cgroup_read("android", "memory.current") / 1048576);
-                write_state(c, C, t0, launcher);
+        /* launcher_s follows Android's readiness both ways (droid_ready_next): set once system_server and the
+         * launcher run, back to -1 while Android restarts its system services (a composer crash takes surfaceflinger,
+         * zygote and system_server down, ws237) and set again once they are back, so LordOS's `ready` and
+         * lord-droid-wm's wait see the restart. One stat and one read a second while ready; a /proc scan every 0.5 s
+         * while not. */
+        if (t >= next_scan && pidns) {
+            if (launcher < 0) {
+                next_scan = t + 0.5;
+                int ss = find_proc(pidns, ss_names);
+                int lp = ss ? find_proc(pidns, launcher_names) : 0;
+                if (droid_ready_next(0, ss > 0, lp, stale_lp)) {
+                    launcher = t - t0;
+                    ss_pid = ss;
+                    launcher_pid = lp;
+                    if (!stale_lp)
+                        logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
+                              lp, launcher, cgroup_read("android", "memory.current") / 1048576);
+                    else
+                        logf_("Android's system services and launcher (host pid %d) are back; ready again", lp);
+                    write_state(c, C, t0, launcher);
+                }
+            } else {
+                next_scan = t + 1;
+                if (!droid_ready_next(1, ss_alive(ss_pid, pidns), 0, 0)) {
+                    logf_("system_server (host pid %d) is gone: Android is restarting its system services; not ready "
+                          "until they and the launcher are back", ss_pid);
+                    launcher = -1;
+                    stale_lp = launcher_pid;
+                    ss_pid = 0;
+                    write_state(c, C, t0, launcher);
+                }
             }
         }
         if (c->net && !c->native_route && t >= next_net) {                /* Android re-provisions eth0: keep the route */
@@ -1190,6 +1255,7 @@ int droid_run(DroidCfg *c) {
             next_recv = t + 2;
             recv = fork();
             if (recv == 0) {
+                if (ctl >= 0) close(ctl);                  /* the person's socket stays the supervisor's alone */
                 signal(SIGTERM, SIG_DFL);                  /* on_term only sets a flag: the worker must stop on it */
                 signal(SIGINT, SIG_DFL);
                 int r = droid_received_run(c);
@@ -1206,6 +1272,12 @@ int droid_run(DroidCfg *c) {
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
     if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
     if (recv > 0) { kill(recv, SIGTERM); waitpid(recv, NULL, 0); }
+    if (ctl >= 0) {
+        close(ctl);
+        snprintf(p, sizeof p, "%s/%s", c->run, CTL_SOCK_NAME);
+        unlink(p);
+    }
+    for (int i = 0; i < CTL_WORKERS; i++) if (ctl_w[i] > 0) { kill(ctl_w[i], SIGKILL); waitpid(ctl_w[i], NULL, 0); }
     {   /* what Android left in ~/Android loses setuid, setgid and execute bits (as the person); Android has stopped */
         int sf = person_fd(c, open_shared_as_person, NULL, NULL);
         if (sf >= 0) close(sf);

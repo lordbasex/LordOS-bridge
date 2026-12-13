@@ -71,7 +71,55 @@ static int seal_tests(void) {
     return 0;
 }
 
+/* a scripted loop device: each call takes the next errno from its list (0: success) */
+typedef struct { const int *gf, *op, *cf; int igf, iop, icf, slept, sleeps, closed; } FakeLoop;
+static int fl_next(const int *l, int *i) { int e = l[*i]; if (e != -2) (*i)++; return e; }   /* -2: repeat forever */
+static int fl_get_free(void *u) { FakeLoop *f = u; int e = fl_next(f->gf, &f->igf); if (e == -2) e = f->gf[f->igf]; if (e > 0) { errno = e; return -1; } return 7; }
+static int fl_open(void *u, const char *d) { FakeLoop *f = u; (void)d; int e = fl_next(f->op, &f->iop); if (e > 0) { errno = e; return -1; } return 42; }
+static int fl_conf(void *u, int fd) { FakeLoop *f = u; (void)fd; int e = fl_next(f->cf, &f->icf); if (e > 0) { errno = e; return -1; } return 0; }
+static void fl_close(void *u, int fd) { (void)fd; ((FakeLoop *)u)->closed++; }
+static void fl_sleep(void *u, int ms) { ((FakeLoop *)u)->slept += ms; ((FakeLoop *)u)->sleeps++; }
+static const DroidLoopOps fl_ops = { fl_get_free, fl_open, fl_conf, fl_close, fl_sleep };
+
+static void t_loop(void) {
+    char dev[32];
+    int err;
+    /* udev not settled: the node is missing twice, then there */
+    static const int g1[] = { 0, 0, 0, 0 }, o1[] = { ENOENT, ENOENT, 0 }, c1[] = { 0 };
+    FakeLoop f = { g1, o1, c1, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f, dev, sizeof dev, &err) == 42 && !strcmp(dev, "/dev/loop7") && f.sleeps == 2 && f.slept == 30);
+    /* another process took the device (EBUSY at configure), then loop-control answered EBUSY once */
+    static const int g2[] = { 0, EBUSY, 0 }, o2[] = { 0, 0 }, c2[] = { EBUSY, 0 };
+    FakeLoop f2 = { g2, o2, c2, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f2, dev, sizeof dev, &err) == 42 && f2.closed == 1 && f2.sleeps == 2);
+    /* never ready: bounded, the last errno reported, about 3 s of waiting in all */
+    static const int g3[] = { 0, -2 }, o3[] = { ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO, ENXIO }, c3[] = { 0 };
+    FakeLoop f3 = { g3, o3, c3, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f3, dev, sizeof dev, &err) == -1 && err == ENXIO && f3.sleeps == DROID_LOOP_TRIES - 1 &&
+          f3.slept >= 2000 && f3.slept <= 5000);
+    /* any other error: no retry */
+    static const int g4[] = { EPERM }, o4[] = { 0 }, c4[] = { 0 };
+    FakeLoop f4 = { g4, o4, c4, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f4, dev, sizeof dev, &err) == -1 && err == EPERM && f4.sleeps == 0);
+    static const int g5[] = { 0 }, o5[] = { 0 }, c5[] = { EINVAL };
+    FakeLoop f5 = { g5, o5, c5, 0, 0, 0, 0, 0, 0 };
+    CHECK(droid_loop_acquire(&fl_ops, &f5, dev, sizeof dev, &err) == -1 && err == EINVAL && f5.closed == 1 && f5.sleeps == 0);
+    static const char PD[] = "Character devices:\n  1 mem\n  7 vcs\n 10 misc\n\nBlock devices:\n  7 loop\n  8 sd\n";
+    static const char PD2[] = "Character devices:\n  7 loop\n\nBlock devices:\n  8 sd\n259 blkext\n";
+    CHECK(droid_devices_has_loop(PD, sizeof PD - 1) && !droid_devices_has_loop(PD2, sizeof PD2 - 1) && !droid_devices_has_loop("", 0));
+    CHECK(droid_loop_backoff_ms(0) == 10 && droid_loop_backoff_ms(1) == 20 && droid_loop_backoff_ms(6) == 640 && droid_loop_backoff_ms(20) == 640);
+}
+
 int main(void) {
+    /* readiness: dropped while Android restarts its system services, set again once they and the launcher are back */
+    CHECK(droid_ready_next(1, 1, 0, 0) == 1);
+    CHECK(droid_ready_next(1, 0, 0, 0) == 0);
+    CHECK(droid_ready_next(1, 0, 4242, 0) == 0);
+    CHECK(droid_ready_next(0, 1, 4242, 0) == 1);
+    CHECK(droid_ready_next(0, 1, 4242, 4242) == 0);       /* the old launcher, still dying */
+    CHECK(droid_ready_next(0, 1, 4343, 4242) == 1);
+    CHECK(droid_ready_next(0, 0, 4343, 4242) == 0);       /* launcher found but system_server not back */
+    CHECK(droid_ready_next(0, 1, 0, 0) == 0);
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android/x\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
@@ -132,6 +180,12 @@ int main(void) {
     c.sensors = 1;
     CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "waydroid.stub_sensors_hal=0\n"));
     c.sensors = 0;
+    /* M1: the microG gate is always written, 0 unless the person's choice says on, and only one line of it */
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "\nro.lordos.microg=0\n") && !strstr(b, "ro.lordos.microg=1"));
+    c.microg = 1;
+    CHECK(droid_props(b, sizeof b, &c) > 0 && strstr(b, "\nro.lordos.microg=1\n") && !strstr(b, "ro.lordos.microg=0"));
+    { const char *f = strstr(b, "ro.lordos.microg"); CHECK(f && !strstr(f + 1, "ro.lordos.microg")); }
+    c.microg = 0;
     /* only LordOS's own loopback is ever lent as Android's camera */
     CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android", 1000) == 1);
     CHECK(droid_cam_caps_ok("v4l2 loopback", "LordOS Android 1000", 1000) == 2);
@@ -491,6 +545,8 @@ int main(void) {
             rmdir(dir);
         }
     }
+    if (fails) return 1;
+    t_loop();
     if (fails) return 1;
     puts("droid-test: ok");
     return 0;

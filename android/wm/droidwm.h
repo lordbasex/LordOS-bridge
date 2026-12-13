@@ -27,6 +27,7 @@ typedef struct {
     char pkg[DW_PKG_MAX + 1];
     char label[DW_LABEL_MAX + 1];
     int launcher;               /* has android.intent.category.LAUNCHER: gets a visible entry */
+    long long version;          /* the export's versionCode (0..2^53), -1 when absent */
 } DwApp;
 
 /* A valid Android package name: two or more dot-separated segments, each [A-Za-z][A-Za-z0-9_]*, at most DW_PKG_MAX
@@ -41,13 +42,11 @@ char *dw_label_clean(const char *in, const char *pkg, char *out, size_t n);
  * lines). Entries with a bad package name are skipped and counted in *bad. Returns the number of apps (≤ max). */
 int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *bad);
 
-/* Desktop entry text for one app. launch_prog is the fixed program that launches a package (prototype:
- * "/usr/bin/waydroid"; product: lord-server's lord.android.launch, see docs/proto/wm-lordos-needs.md).
+/* Desktop entry text for one app. launch_prog is the fixed program LordOS runs for it, as the person:
+ * /usr/lib/lordos/bin/lord-droid-wm, so Exec= is "<prog> launch <package>" (LordOS starts or thaws Android first,
+ * sdk/apps.js ensureAndroid, then runs the entry). No desktop actions. Android's Settings is named "Android settings".
  * icon is an absolute path or "". hidden: NoDisplay=true. Returns the length, or -1 if it does not fit / bad input. */
 int dw_desktop_render(const DwApp *a, const char *launch_prog, const char *icon, int hidden, char *out, size_t n);
-
-/* The "Android apps" entry: opens Android's own full screen UI (prototype: waydroid show-full-ui). */
-int dw_desktop_render_main(const char *launch_prog, const char *icon, char *out, size_t n);
 
 /* A PNG we accept as an app icon: signature, IHDR first, 1..DW_ICON_DIM square-ish (ratio ≤ 4), bit depth and
  * colour type valid, total size ≤ DW_ICON_MAX, IEND present. Returns 0 if fine, else a short reason. Not a decoder:
@@ -64,7 +63,26 @@ const char *dw_png_check_export(const unsigned char *b, size_t n);
  * per-app lines ("activity:", "iconShape:", "versionCode:", "iconCrc:") that the parser skips. */
 int dw_applist_is_export(const char *text, size_t len);
 
-/* System packages that Waydroid hides from launchers (settings, IME…): they get NoDisplay=true. */
+/* System packages kept out of the launcher (IME, private space, the stock apps Waydroid hides…): NoDisplay=true.
+ * Android's Settings stays visible, as "Android settings". */
 int dw_pkg_hidden(const char *pkg);
+
+/* Waiting for an Android that is starting (lord-droid-wm launch right after LordOS started it: the unit is up ~20 s
+ * before Android's launcher is). The supervisor's state file (/run/lordos-android/<uid>/state, root's, mode 0644):
+ * 1 when its "launcher_s=" line holds a value >= 0 (the launcher is up), 0 when it says -1 or has no such line (still
+ * starting, or restarting its system services), -1 for no text. Only decides whether to wait: the root side checks
+ * every request again whatever this says. */
+int dw_state_ready(const char *text, size_t len);
+
+/* One step of the wait before a request. frozen: the unit's cgroup is frozen (LordOS paused Android); unit: the unit's
+ * cgroup exists (started or starting); state: dw_state_ready's answer, or -1 when the file can't be read (ENOENT is 0);
+ * left: time remains. DW_WAIT_CALL send the request now; DW_WAIT_POLL look again shortly; DW_WAIT_OFF answer "Android
+ * is not running" (exit 3) at once: paused, stopped, or still not ready when the time ran out. */
+enum { DW_WAIT_CALL, DW_WAIT_POLL, DW_WAIT_OFF };
+int dw_wait_step(int frozen, int unit, int state, int left);
+
+/* After a request: 1 when its answer means "not ready yet" (not_ready: no socket, or "err no-list"/"err busy") and the
+ * unit is still starting (up, not frozen) with time left: wait and send it again; 0 to take the answer as it is. */
+int dw_wait_again(int not_ready, int frozen, int unit, int left);
 
 #endif

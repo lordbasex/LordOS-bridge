@@ -1,0 +1,16 @@
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -178,7 +178,11 @@
+ 
+ // Call me from egl_worker_thread only!
+ void snapshot_inactive_app_window(struct display *display, struct window *window) {
+-    if (!window->layers[0].surface || !window->last_layer_buffer
++    /* A card whose layers are already gone (its task was just closed) has no
++     * layers[0]: reading it was a null dereference that took the composer and
++     * with it surfaceflinger, zygote and system_server down (LordOS ws235/ws237,
++     * snapshot_inactive_app_window+37 on closing an app's window). */
++    if (window->layers.empty() || !window->layers[0].surface || !window->last_layer_buffer
+         || window->last_layer_buffer->isShm || window->snapshot_buffer) {
+         // Need a surface to draw and a non-SHM buffer to make snapshot from
+         return;

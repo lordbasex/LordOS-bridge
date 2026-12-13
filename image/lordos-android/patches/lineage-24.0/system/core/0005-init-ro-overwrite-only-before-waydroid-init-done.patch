@@ -1,0 +1,53 @@
+From 3b2788b64fe14d0172a562171723cbbc8d5827e3 Mon Sep 17 00:00:00 2001
+From: Federico Pereira <lord.basex@gmail.com>
+Date: Tue, 8 Dec 2026 08:58:29 -0300
+Subject: [PATCH] init: ro.* overwrite only by waydroid-init, only before
+ waydroid.init.done
+
+Waydroid's write-once check read
+  StartsWith(name, "ro.") && (waydroid_init_done || socket ? pid != waydroid_init_pid : true)
+which C++ parses as (done || socket) ? pid != init_pid : true. After waydroid.init.done
+the exception therefore still held for any process whose peer pid equals the exited
+waydroid-init's pid; with property MAC checks compiled out in the container, any app
+that obtains that pid number after a pid wrap could overwrite every ro.* property
+(ro.lordos.microg, ro.debuggable, ...). The exception now applies only before done,
+only over a socket, and the pid is forgotten once done is set (also no socket
+dereference for PropertySetNoSocket after done).
+
+Found in the security review of LordOS's microG gate (LordOS-bridge
+docs/proto/microg-eval.md, M1).
+
+Signed-off-by: Federico Pereira <lord.basex@gmail.com>
+---
+ init/property_service.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/init/property_service.cpp b/init/property_service.cpp
+index 0eaf26c..bedcd0c 100644
+--- a/init/property_service.cpp
++++ b/init/property_service.cpp
+@@ -408,7 +408,12 @@ static std::optional<uint32_t> PropertySet(const std::string& name, const std::s
+         prop_info* pi = (prop_info*)__system_property_find(name.c_str());
+         if (pi != nullptr) {
+             // ro.* properties are actually "write-once".
+-            if (StartsWith(name, "ro.") && (waydroid_init_done || socket ? socket->cred().pid != waydroid_init_pid : true)) {
++            // LordOS: only waydroid-init, and only until waydroid.init.done, may overwrite a ro.*
++            // property. Waydroid's condition parsed as (done || socket) ? pid != init_pid : true, so
++            // after done the exception still held for any process that later got waydroid-init's pid
++            // number; property MAC checks are compiled out in the container, so that was any app.
++            if (StartsWith(name, "ro.") &&
++                (waydroid_init_done || !socket || socket->cred().pid != waydroid_init_pid)) {
+                 *error = "Read-only property was already set";
+                 return {PROP_ERROR_READ_ONLY_PROPERTY};
+             }
+@@ -419,6 +424,7 @@ static std::optional<uint32_t> PropertySet(const std::string& name, const std::s
+             return {PROP_SUCCESS};
+         } else if (!waydroid_init_done && socket && name == "waydroid.init.done") {
+             waydroid_init_done = true;
++            waydroid_init_pid = -1;
+             return {PROP_SUCCESS};
+         } else {
+             int rc = __system_property_add(name.c_str(), name.size(), value.c_str(), valuelen);
+-- 
+2.47.3
+
