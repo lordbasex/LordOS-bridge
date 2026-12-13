@@ -401,20 +401,20 @@ microg_push() {
     } < /dev/null > "$RES/microg-push-setup.txt"
     sed 's/^/  push setup: /' "$RES/microg-push-setup.txt" | tee -a "$RES/summary.txt"
     local i=0 got=""
-    while [ $i -lt 90 ]; do
+    while [ $i -lt 300 ]; do
         got=$(sh_ logcat -d -s GmsCheckinSvc:D | grep -o 'Checked in as [0-9a-f]*' | tail -1)
         [ -n "$got" ] && break
         sleep 2; i=$((i + 2))
     done
-    if [ -n "$got" ]; then log "PASS microG push: Google check-in done (an Android ID was given)"; else log "FAIL microG push: no check-in in 90 s"; fi
+    if [ -n "$got" ]; then log "PASS microG push: Google check-in done (an Android ID was given)"; else log "FAIL microG push: no check-in in 300 s"; fi
     i=0; got=""
-    while [ $i -lt 90 ]; do
-        got=$(sh_ logcat -d -s GmsGcmMcsSvc:D | grep -iE 'connected|login|heartbeat' | tail -1)
+    while [ $i -lt 300 ]; do
+        got=$(sh_ logcat -d -s GmsGcmMcsSvc:D | grep -iE 'Logged in|HeartbeatAck' | tail -1)
         [ -n "$got" ] && break
         sleep 2; i=$((i + 2))
     done
     sh_ logcat -d -s GmsGcmMcsSvc:D GmsCheckinSvc:D GmsCheckinClient:D | tail -40 > "$RES/microg-push.txt" 2>&1 || true
-    if [ -n "$got" ]; then log "PASS microG push: the MCS connection to Google's push servers is up ($got)"; else log "FAIL microG push: no MCS connection in 90 s"; fi
+    if [ -n "$got" ]; then log "PASS microG push: the MCS connection to Google's push servers is up ($got)"; else log "FAIL microG push: no MCS connection in 300 s"; fi
 }
 if [ -n "$MICROG$MGCHECK" ]; then microg_check; fi
 if [ -n "$MGPUSH" ] && [ -n "$MICROG" ]; then microg_push; fi
