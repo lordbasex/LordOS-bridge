@@ -14,8 +14,9 @@ scripts that produced the draft and its evidence, left as they were.
 Per entry, in order (any failure drops the entry and is reported; nothing is guessed):
  1. the static fields: id, one-line texts without control or bidi characters, a summary in every Store language
     (LANGS, the LordOS assets/locales set), the package grammar, an exact https host, a printable path, the
-    latest-version rule (1-2 steps, the closed regex dialect, rulecheck.py), hosts of the rule allowed for the entry
-    (its own vendor hosts, or github.com paths of the pinned repo for a redirect: "github" entry);
+    latest-version rule (1-2 steps, the closed regex dialect, rulecheck.py); a github.com rule step only on the pinned
+    repo's releases/latest, releases/expanded_assets/{{1}} or releases.atom of a redirect: "github" entry (other rule
+    hosts are taken as written in sources.json: choosing them is the curator's review, not checked here);
  2. the rule run exactly as stored (no redirect followed; for "location" the 3xx Location header), {{1}} / {{2}}
     substituted percent-encoded, the capture checked against [A-Za-z0-9._()+-]{1,80};
  3. the APK downloaded from the built URL (no redirect, except exactly one from github.com to the two GitHub asset
@@ -72,8 +73,15 @@ def check_static(e):
     for k in ('name', 'vendor'):
         if not text_ok(e[k], 80):
             raise Drop(k)
-    if e['trademark_owner'] is not None and (not text_ok(e['trademark_owner'], 80) or not e.get('trademark_source')):
-        raise Drop('trademark owner without a citation')
+    if e['trademark_owner'] is not None:
+        ts = e.get('trademark_source')
+        if not text_ok(e['trademark_owner'], 80) or not ts:
+            raise Drop('trademark owner without a citation')
+        if not text_ok(ts['quote'], 400) or not re.fullmatch(r'https://[\x21-\x7e]{1,300}', ts['url']) or \
+                (ts['named'] is not None and not text_ok(ts['named'], 400)):
+            raise Drop('trademark citation: quotes of 1-400 plain characters on one line, an https URL')
+        if e['trademark_owner'] not in ts['quote'] + '\n' + (ts['named'] or ''):
+            raise Drop('the trademark owner is named neither in the quote nor in the sentence naming the party')
     if set(e['summary']) != set(LANGS):
         raise Drop('summary languages: missing %s, extra %s' % (sorted(set(LANGS) - set(e['summary'])),
                                                                 sorted(set(e['summary']) - set(LANGS))))
@@ -292,8 +300,8 @@ def build_entry(e, prev, args):
         out = {
             'id': e['id'], 'name': e['name'], 'vendor': e['vendor'],
             'trademark_owner': e['trademark_owner'],
-            'trademark_source': {'url': e['trademark_source']['url'], 'quote': e['trademark_source']['quote']}
-            if e['trademark_owner'] else None,
+            'trademark_source': {'url': e['trademark_source']['url'], 'quote': e['trademark_source']['quote'],
+                                 'named': e['trademark_source']['named']} if e['trademark_owner'] else None,
             'summary': {k: e['summary'][k] for k in LANGS},
             'package': e['package'],
             'signer': {'current': signer['current'], 'original': signer['original'], 'lineage': signer['lineage']},
@@ -351,8 +359,8 @@ def check_list(path):
                 raise Drop('repeated id or package')
             ids.add(e['id'])
             pkgs.add(e['package'])
-            if e['trademark_owner'] and not (e['trademark_source']['url'].startswith('https://') and e['trademark_source']['quote']):
-                raise Drop('trademark citation')
+            if e['trademark_owner'] and list(e['trademark_source']) != ['url', 'quote', 'named']:
+                raise Drop('trademark citation keys')
             if not (1 << 20 <= e['max_size'] <= APK_MAX) or e['version_code_floor'] < 0:
                 raise Drop('max_size or floor')
             if e['icon'] is not None:

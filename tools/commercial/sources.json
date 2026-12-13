@@ -9,7 +9,7 @@
    "trademark_source": {
     "url": "https://signal.org/legal/",
     "quote": "\"Signal\", Signal logos, and other trademarks are trademarks or registered trademarks of Signal Technology Foundation in the United States and other countries",
-    "kind": "trademark"
+    "named": null
    },
    "vendor_source": null,
    "package": "org.thoughtcrime.securesms",
@@ -93,7 +93,7 @@
    "trademark_source": {
     "url": "https://www.whatsapp.com/legal/terms-of-service",
     "quote": "We own all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
-    "kind": "trademark"
+    "named": "If you live in the UK , WhatsApp LLC provides the Services to you under this Terms of Service and Privacy Policy ."
    },
    "vendor_source": null,
    "package": "com.whatsapp",
@@ -164,11 +164,11 @@
    "id": "torbrowser",
    "name": "Tor Browser",
    "vendor": "The Tor Project, Inc.",
-   "trademark_owner": "The Tor Project, Inc.",
+   "trademark_owner": "The Tor Project",
    "trademark_source": {
     "url": "https://www.torproject.org/about/trademark/",
     "quote": "The Tor Marks are any and all trademarks owned or used by Tor, including but not limited to: • our “Tor”, “The Tor Project”, and “Tails” word marks; and • our “Tor”, “Tor Onion”, and “Tails” logo marks.",
-    "kind": "trademark"
+    "named": "Copyright, Trademark and Brand Policy for The Tor Project (“Tor”)"
    },
    "vendor_source": null,
    "package": "org.torproject.torbrowser",
@@ -249,7 +249,7 @@
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
     "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
-    "kind": "trademark"
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "vendor_source": null,
    "package": "ch.protonvpn.android",
@@ -321,7 +321,7 @@
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
     "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
-    "kind": "trademark"
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "vendor_source": null,
    "package": "me.proton.android.drive",
@@ -393,7 +393,7 @@
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
     "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
-    "kind": "trademark"
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "vendor_source": null,
    "package": "me.proton.android.calendar",
@@ -465,7 +465,7 @@
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
     "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
-    "kind": "trademark"
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "vendor_source": null,
    "package": "ch.protonmail.android",
@@ -553,7 +553,7 @@
    "trademark_source": {
     "url": "https://tailscale.com/terms",
     "quote": "Tailscale is a registered trademark of Tailscale Inc.",
-    "kind": "trademark"
+    "named": null
    },
    "vendor_source": null,
    "package": "com.tailscale.ipn",
@@ -634,8 +634,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://www.teamviewer.com/en/legal/imprint/",
-    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
-    "kind": "imprint"
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany"
    },
    "package": "com.teamviewer.teamviewer.market.mobile",
    "signer": {
@@ -706,8 +705,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://www.teamviewer.com/en/legal/imprint/",
-    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany",
-    "kind": "imprint"
+    "quote": "Provider of all services under www.teamviewer.com, with the exception of the sub-page “Investor Relations” , is TeamViewer Germany GmbH Bahnhofsplatz 2 73033 Göppingen Germany"
    },
    "package": "com.teamviewer.quicksupport.market",
    "signer": {
@@ -778,7 +776,7 @@
    "trademark_source": {
     "url": "https://en.wikipedia.org/wiki/Wikipedia",
     "quote": "Wikipedia® is a registered trademark of the Wikimedia Foundation, Inc.",
-    "kind": "trademark"
+    "named": null
    },
    "vendor_source": null,
    "package": "org.wikipedia",
@@ -859,8 +857,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://briarproject.org/copyright/",
-    "quote": "All other content on this website is (c) 2024 Sublime Software Ltd.",
-    "kind": "copyright"
+    "quote": "All other content on this website is (c) 2024 Sublime Software Ltd."
    },
    "package": "org.briarproject.briar.android",
    "signer": {
@@ -931,8 +928,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://mullvad.net/en/help/terms-service",
-    "quote": "By using or paying for Mullvad VPN AB’s Mullvad VPN service, you agree to these terms.",
-    "kind": "imprint"
+    "quote": "By using or paying for Mullvad VPN AB’s Mullvad VPN service, you agree to these terms."
    },
    "package": "net.mullvad.mullvadvpn",
    "signer": {
@@ -1012,8 +1008,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://vivaldi.com/privacy/browser/",
-    "quote": "Vivaldi Browser privacy policy At Vivaldi Technologies AS (“Vivaldi AS”), protecting your privacy is a top priority.",
-    "kind": "imprint"
+    "quote": "Vivaldi Browser privacy policy At Vivaldi Technologies AS (“Vivaldi AS”), protecting your privacy is a top priority."
    },
    "package": "com.vivaldi.browser",
    "signer": {
@@ -1093,7 +1088,7 @@
    "trademark_source": {
     "url": "https://www.wireguard.com/",
     "quote": "\"WireGuard\" and the \"WireGuard\" logo are registered trademarks of Jason A. Donenfeld.",
-    "kind": "trademark"
+    "named": null
    },
    "vendor_source": null,
    "package": "com.wireguard.android",
@@ -1174,8 +1169,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://surfshark.com/terms-of-service",
-    "quote": "Your contract is concluded with Surfshark B.V., a company established in the Netherlands.",
-    "kind": "imprint"
+    "quote": "Your contract is concluded with Surfshark B.V., a company established in the Netherlands."
    },
    "package": "com.surfshark.vpnclient.android",
    "signer": {
@@ -1246,8 +1240,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://www.thunderbird.net/en-US/privacy/",
-    "quote": "Thunderbird is a project of MZLA Technologies Corporation, a subsidiary of Mozilla Foundation and an affiliate of Mozilla Corporation, and as such, shares some of the same infrastructure.",
-    "kind": "imprint"
+    "quote": "Thunderbird is a project of MZLA Technologies Corporation, a subsidiary of Mozilla Foundation and an affiliate of Mozilla Corporation, and as such, shares some of the same infrastructure."
    },
    "package": "net.thunderbird.android",
    "signer": {
@@ -1334,7 +1327,7 @@
    "trademark_source": {
     "url": "https://getsession.org/terms-of-service",
     "quote": "Session’s Rights — You acknowledge that STF owns all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
-    "kind": "trademark"
+    "named": "These Terms of Service (“Terms”) govern your access to and use of the services made available by the Session Technology Foundation (referred to as “we”, “our”, “STF”)"
    },
    "vendor_source": null,
    "package": "network.loki.messenger",
@@ -1415,8 +1408,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://rustdesk.com/terms/",
-    "quote": "This Agreement (“Agreement”) is a legal agreement between you (either an individual or an entity) and Purslane Tech Pte. Ltd. (“Company”) and applies to your use of the Software.",
-    "kind": "imprint"
+    "quote": "This Agreement (“Agreement”) is a legal agreement between you (either an individual or an entity) and Purslane Tech Pte. Ltd. (“Company”) and applies to your use of the Software."
    },
    "package": "com.carriez.flutter_hbb",
    "signer": {
@@ -1496,7 +1488,7 @@
    "trademark_source": {
     "url": "https://newpipe.net/legal/license/",
     "quote": "NewPipe has been registered as a word mark in the European Union by NewPipe e. V..",
-    "kind": "trademark"
+    "named": null
    },
    "vendor_source": null,
    "package": "org.schabi.newpipe",
@@ -1577,8 +1569,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://joplinapp.org/",
-    "quote": "Copyright © 2016-2026 Laurent Cozic",
-    "kind": "copyright"
+    "quote": "Copyright © 2016-2026 Laurent Cozic"
    },
    "package": "net.cozic.joplin",
    "signer": {
@@ -1658,8 +1649,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://kiwix.org/en/",
-    "quote": "Headquarters Kiwix Association Avenue Auguste-Tissot 4 1006 Lausanne Switzerland",
-    "kind": "imprint"
+    "quote": "Headquarters Kiwix Association Avenue Auguste-Tissot 4 1006 Lausanne Switzerland"
    },
    "package": "org.kiwix.kiwixmobile.standalone",
    "signer": {
@@ -1739,8 +1729,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://wire.com/en/terms-of-use-personal",
-    "quote": "These Terms of Use (\"ToU\") govern the legal relationship between us, Wire Swiss GmbH, and you when you use our services as a consumer.",
-    "kind": "imprint"
+    "quote": "These Terms of Use (\"ToU\") govern the legal relationship between us, Wire Swiss GmbH, and you when you use our services as a consumer."
    },
    "package": "com.wire",
    "signer": {
@@ -1907,7 +1896,7 @@
    "trademark_source": {
     "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
     "quote": "Firefox is a trademark of Mozilla.org in the U.S. and other countries.",
-    "kind": "trademark"
+    "named": null
    },
    "vendor_source": null,
    "package": "org.mozilla.firefox",
@@ -1988,7 +1977,7 @@
    "trademark_source": {
     "url": "https://brave.com/terms-of-use/",
     "quote": "Trademarks & Patents All Brave logos, marks and designations are trademarks or registered trademarks of Brave.",
-    "kind": "trademark"
+    "named": "© 2015 - 2026 Brave Software, Inc."
    },
    "vendor_source": null,
    "package": "com.brave.browser",
@@ -2069,8 +2058,7 @@
    "trademark_source": null,
    "vendor_source": {
     "url": "https://bitwarden.com/terms/",
-    "quote": "8bit Solutions LLC is wholly owned by Bitwarden Inc.",
-    "kind": "imprint"
+    "quote": "8bit Solutions LLC is wholly owned by Bitwarden Inc."
    },
    "package": "com.x8bit.bitwarden",
    "signer": {
@@ -2145,12 +2133,12 @@
   {
    "id": "elementx",
    "name": "Element X",
-   "vendor": "Element Software Inc",
+   "vendor": "Element Creations Limited",
    "trademark_owner": "Element Software Inc",
    "trademark_source": {
     "url": "https://element.io/en/legal/trademark-policy",
     "quote": "Accompany use with a trademark attribution such as: “[Element trademark] is a trademark of Element Software Inc in the U.S. and other countries.”",
-    "kind": "trademark"
+    "named": null
    },
    "vendor_source": null,
    "package": "io.element.android.x",

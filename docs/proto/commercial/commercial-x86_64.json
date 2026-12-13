@@ -14,7 +14,8 @@
    "trademark_owner": "Signal Technology Foundation",
    "trademark_source": {
     "url": "https://signal.org/legal/",
-    "quote": "\"Signal\", Signal logos, and other trademarks are trademarks or registered trademarks of Signal Technology Foundation in the United States and other countries"
+    "quote": "\"Signal\", Signal logos, and other trademarks are trademarks or registered trademarks of Signal Technology Foundation in the United States and other countries",
+    "named": null
    },
    "summary": {
     "ar": "تطبيق مراسلة مشفر من طرف إلى طرف: رسائل ومكالمات صوتية ومرئية",
@@ -94,7 +95,8 @@
    "trademark_owner": "WhatsApp LLC",
    "trademark_source": {
     "url": "https://www.whatsapp.com/legal/terms-of-service",
-    "quote": "We own all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services."
+    "quote": "We own all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
+    "named": "If you live in the UK , WhatsApp LLC provides the Services to you under this Terms of Service and Privacy Policy ."
    },
    "summary": {
     "ar": "تطبيق مراسلة: رسائل ومكالمات صوتية ومرئية ومجموعات",
@@ -162,10 +164,11 @@
    "id": "torbrowser",
    "name": "Tor Browser",
    "vendor": "The Tor Project, Inc.",
-   "trademark_owner": "The Tor Project, Inc.",
+   "trademark_owner": "The Tor Project",
    "trademark_source": {
     "url": "https://www.torproject.org/about/trademark/",
-    "quote": "The Tor Marks are any and all trademarks owned or used by Tor, including but not limited to: • our “Tor”, “The Tor Project”, and “Tails” word marks; and • our “Tor”, “Tor Onion”, and “Tails” logo marks."
+    "quote": "The Tor Marks are any and all trademarks owned or used by Tor, including but not limited to: • our “Tor”, “The Tor Project”, and “Tails” word marks; and • our “Tor”, “Tor Onion”, and “Tails” logo marks.",
+    "named": "Copyright, Trademark and Brand Policy for The Tor Project (“Tor”)"
    },
    "summary": {
     "ar": "متصفح ويب يتصل عبر شبكة Tor",
@@ -242,7 +245,8 @@
    "trademark_owner": "Proton AG",
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
-    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world."
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "summary": {
     "ar": "خدمة VPN من Proton",
@@ -310,7 +314,8 @@
    "trademark_owner": "Proton AG",
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
-    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world."
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "summary": {
     "ar": "تخزين سحابي مشفر لملفاتك وصورك",
@@ -378,7 +383,8 @@
    "trademark_owner": "Proton AG",
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
-    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world."
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "summary": {
     "ar": "تقويم مشفر من Proton",
@@ -446,7 +452,8 @@
    "trademark_owner": "Proton AG",
    "trademark_source": {
     "url": "https://proton.me/legal/terms",
-    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world."
+    "quote": "All trademarks, service marks, logos, trade names, and other proprietary designations of PROTON (the “PROTON Trademarks”) displayed on this website are trademarks or registered trademarks of the Company, and numerous of the PROTON Trademarks are registered with the U.S. Patent and Trademark Office and with multiple trademark offices around the world.",
+    "named": "The Services are operated by Proton AG (“We”, the “Company”), a Swiss company located at Route de la Galaise 32, 1228 Plan-les-Ouates, Geneva, Switzerland"
    },
    "summary": {
     "ar": "بريد إلكتروني مشفر من Proton",
@@ -530,7 +537,8 @@
    "trademark_owner": "Tailscale Inc.",
    "trademark_source": {
     "url": "https://tailscale.com/terms",
-    "quote": "Tailscale is a registered trademark of Tailscale Inc."
+    "quote": "Tailscale is a registered trademark of Tailscale Inc.",
+    "named": null
    },
    "summary": {
     "ar": "شبكة خاصة متشابكة بين أجهزتك مبنية على WireGuard",
@@ -737,7 +745,8 @@
    "trademark_owner": "Wikimedia Foundation, Inc.",
    "trademark_source": {
     "url": "https://en.wikipedia.org/wiki/Wikipedia",
-    "quote": "Wikipedia® is a registered trademark of the Wikimedia Foundation, Inc."
+    "quote": "Wikipedia® is a registered trademark of the Wikimedia Foundation, Inc.",
+    "named": null
    },
    "summary": {
     "ar": "الموسوعة الحرة: اقرأ المقالات وابحث فيها",
@@ -1027,7 +1036,8 @@
    "trademark_owner": "Jason A. Donenfeld",
    "trademark_source": {
     "url": "https://www.wireguard.com/",
-    "quote": "\"WireGuard\" and the \"WireGuard\" logo are registered trademarks of Jason A. Donenfeld."
+    "quote": "\"WireGuard\" and the \"WireGuard\" logo are registered trademarks of Jason A. Donenfeld.",
+    "named": null
    },
    "summary": {
     "ar": "عميل نفق VPN لخوادم WireGuard",
@@ -1250,7 +1260,8 @@
    "trademark_owner": "Session Technology Foundation",
    "trademark_source": {
     "url": "https://getsession.org/terms-of-service",
-    "quote": "Session’s Rights — You acknowledge that STF owns all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services."
+    "quote": "Session’s Rights — You acknowledge that STF owns all copyrights, trademarks, domains, logos, trade dress, trade secrets, patents, and other intellectual property rights associated with our Services.",
+    "named": "These Terms of Service (“Terms”) govern your access to and use of the services made available by the Session Technology Foundation (referred to as “we”, “our”, “STF”)"
    },
    "summary": {
     "ar": "تطبيق مراسلة مشفر من طرف إلى طرف دون رقم هاتف",
@@ -1401,7 +1412,8 @@
    "trademark_owner": "NewPipe e. V.",
    "trademark_source": {
     "url": "https://newpipe.net/legal/license/",
-    "quote": "NewPipe has been registered as a word mark in the European Union by NewPipe e. V.."
+    "quote": "NewPipe has been registered as a word mark in the European Union by NewPipe e. V..",
+    "named": null
    },
    "summary": {
     "ar": "واجهة خفيفة لـ YouTube: شاهد الفيديوهات ونزلها دون حساب",
@@ -1784,7 +1796,8 @@
    "trademark_owner": "Mozilla.org",
    "trademark_source": {
     "url": "https://www.mozilla.org/en-US/foundation/trademarks/list/",
-    "quote": "Firefox is a trademark of Mozilla.org in the U.S. and other countries."
+    "quote": "Firefox is a trademark of Mozilla.org in the U.S. and other countries.",
+    "named": null
    },
    "summary": {
     "ar": "متصفح ويب من Mozilla",
@@ -1861,7 +1874,8 @@
    "trademark_owner": "Brave Software, Inc.",
    "trademark_source": {
     "url": "https://brave.com/terms-of-use/",
-    "quote": "Trademarks & Patents All Brave logos, marks and designations are trademarks or registered trademarks of Brave."
+    "quote": "Trademarks & Patents All Brave logos, marks and designations are trademarks or registered trademarks of Brave.",
+    "named": "© 2015 - 2026 Brave Software, Inc."
    },
    "summary": {
     "ar": "متصفح ويب يحظر الإعلانات وأدوات التتبع",
@@ -2008,11 +2022,12 @@
   {
    "id": "elementx",
    "name": "Element X",
-   "vendor": "Element Software Inc",
+   "vendor": "Element Creations Limited",
    "trademark_owner": "Element Software Inc",
    "trademark_source": {
     "url": "https://element.io/en/legal/trademark-policy",
-    "quote": "Accompany use with a trademark attribution such as: “[Element trademark] is a trademark of Element Software Inc in the U.S. and other countries.”"
+    "quote": "Accompany use with a trademark attribution such as: “[Element trademark] is a trademark of Element Software Inc in the U.S. and other countries.”",
+    "named": null
    },
    "summary": {
     "ar": "تطبيق مراسلة لشبكة Matrix",

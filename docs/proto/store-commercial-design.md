@@ -47,7 +47,7 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 | `version_code_floor` | the lowest versionCode accepted (today's verified value) |
 | `max_size` | the APK cap for this entry (≤ 2 GiB); the draft uses 2× today's size rounded up to a power of two |
 | `gms`, `gms_reason` | `"none"`, `"push"` (works; notifications need Google services), `"required"` (the task's `needs_gms`, made three-valued); the reason names what the manifest declares and our judgement |
-| `trademark_source` | null when `trademark_owner` is null, else `{url, quote}`: the vendor's own legal page and the exact sentence on it naming the owner (fetched 2026-12-13, kept verbatim) |
+| `trademark_source` | null when `trademark_owner` is null, else `{url, quote, named}`: the vendor's own legal page, the exact trademark sentence on it, and (null, or) the page's exact sentence naming the party that sentence calls "we" / "the Company" / "Tor"; the owner appears in `quote` or `named` (fetched 2026-12-13, verbatim after tag stripping and whitespace collapsing) |
 | `icon` | null, or base64 of a PNG decoded from the APK's own launcher icon (resolved through resources.arsc) and re-encoded: 96 × 96, RGBA palette, ≤ 16 KiB (question 9: approved, with the trademark line) |
 
 Key order is fixed (`id`, `name`, `vendor`, `trademark_owner`, `trademark_source`, `summary`, `package`, `signer`,

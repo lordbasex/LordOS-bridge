@@ -162,6 +162,10 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
   and signer certificate SHA-256 must equal the verified index's V line. The signer is the one Android 16 verifies
   (v3.1 for SDK 36, else v3, else v2, else v1); the index's signer may also equal one of the older certificates of
   its proof-of-rotation whose links verified (a rotated app). The reader is `store/fdroid/apk.c` (see store/README.md).
+- **`lord-fdroid --apk-verify`** (exception C7, approved 2026-12-08) replaces that check for the commercial origin
+  (official vendor APKs, no index hash): the same identity plus the signer's own signature and content digest verified
+  (RSA PKCS#1 v1.5 SHA-256/512 only), stripping refused, ABIs listed; lord-server then applies the pinned signer of the
+  signed list (docs/proto/store-commercial-design.md §4, store/README.md).
 - **(i)** root re-reads the staged APK and verifies it in a sandbox before the install: size and SHA-256, then
   `lord-fdroid --apk` run sandboxed as the person; its package and versionCode must equal the action's arguments.
 - **(ii)** install, update and remove need a real person's click in the Store: person-only, Hands `'never'` (JS and
