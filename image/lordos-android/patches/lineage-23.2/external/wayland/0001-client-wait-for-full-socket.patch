@@ -1,0 +1,116 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] client: wait for a full socket to drain instead of a fatal EAGAIN
+
+The hwcomposer's client connection to a busy compositor (a GPU-less VM painting 300-400 ms frames reads its
+sockets late) found the socket full while queueing a request; wl_proxy_marshal turned the EAGAIN into a fatal
+display error: every Android window was recreated with a new id (a close asked just before was lost), or the
+display stayed in error and no window was served any more (LordOS QA B9). Client connections now wait with
+poll(POLLOUT) for up to 10 s in total; servers never wait (send_wait_ms stays 0).
+---
+diff --git a/src/connection.c b/src/connection.c
+index 110b614..550a090 100644
+--- a/src/connection.c
++++ b/src/connection.c
+@@ -37,6 +37,7 @@
+ #include <unistd.h>
+ #include <sys/types.h>
+ #include <sys/socket.h>
++#include <poll.h>
+ #include <time.h>
+ #include <ffi.h>
+ 
+@@ -69,6 +70,7 @@ struct wl_connection {
+ 	struct wl_ring_buffer fds_in, fds_out;
+ 	int fd;
+ 	int want_flush;
++	int send_wait_ms;	/* lordos-android: client side, wait this long for a full socket to drain */
+ };
+ 
+ static int
+@@ -391,15 +393,55 @@ wl_connection_write(struct wl_connection *connection,
+ 	return 0;
+ }
+ 
++/* lordos-android: a client whose compositor is busy (a GPU-less VM painting 300-400 ms frames does not read its
++ * sockets meanwhile) found the socket full while queueing a request, and the EAGAIN became a fatal display error:
++ * every window was recreated on a new connection, or the display stayed in error and nothing was dispatched any
++ * more. With send_wait_ms set (clients only, wl_display_connect*), a full socket is waited on with poll(POLLOUT)
++ * for up to that long in total before giving up as before. Servers never wait on a client. */
++void
++wl_connection_set_send_wait(struct wl_connection *connection, int ms)
++{
++	connection->send_wait_ms = ms;
++}
++
+ int
+ wl_connection_queue(struct wl_connection *connection,
+ 		    const void *data, size_t count)
+ {
+-	if (connection->out.head - connection->out.tail +
+-	    count > ARRAY_LENGTH(connection->out.data)) {
++	struct timespec start, now;
++	int waited = 0;
++
++	while (connection->out.head - connection->out.tail +
++	       count > ARRAY_LENGTH(connection->out.data)) {
++		struct pollfd pfd;
++		long left;
++
+ 		connection->want_flush = 1;
+-		if (wl_connection_flush(connection) < 0)
++		if (wl_connection_flush(connection) >= 0)
++			continue;
++		if (errno != EAGAIN || connection->send_wait_ms <= 0)
++			return -1;
++		if (!waited) {
++			clock_gettime(CLOCK_MONOTONIC, &start);
++			waited = 1;
++		}
++		clock_gettime(CLOCK_MONOTONIC, &now);
++		left = connection->send_wait_ms -
++		       ((now.tv_sec - start.tv_sec) * 1000L +
++			(now.tv_nsec - start.tv_nsec) / 1000000L);
++		if (left <= 0) {
++			errno = EAGAIN;
+ 			return -1;
++		}
++		pfd.fd = connection->fd;
++		pfd.events = POLLOUT;
++		pfd.revents = 0;
++		if (poll(&pfd, 1, (int)left) < 0 && errno != EINTR)
++			return -1;
++		if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
++			errno = EPIPE;
++			return -1;
++		}
+ 	}
+ 
+ 	return ring_buffer_put(&connection->out, data, count);
+diff --git a/src/wayland-client.c b/src/wayland-client.c
+index d54e715..540d58e 100644
+--- a/src/wayland-client.c
++++ b/src/wayland-client.c
+@@ -1402,6 +1402,9 @@ wl_display_connect_to_fd(int fd)
+ 	display->proxy.version = 0;
+ 
+ 	display->connection = wl_connection_create(display->fd);
++	/* lordos-android: wait up to 10 s for a busy compositor to read, instead of a fatal EAGAIN */
++	if (display->connection)
++		wl_connection_set_send_wait(display->connection, 10000);
+ 	if (display->connection == NULL)
+ 		goto err_connection;
+ 
+diff --git a/src/wayland-private.h b/src/wayland-private.h
+index 66fc78f..984457c 100644
+--- a/src/wayland-private.h
++++ b/src/wayland-private.h
+@@ -108,6 +108,9 @@ wl_map_for_each(struct wl_map *map, wl_iterator_func_t func, void *data);
+ struct wl_connection *
+ wl_connection_create(int fd);
+ 
++void
++wl_connection_set_send_wait(struct wl_connection *connection, int ms);
++
+ int
+ wl_connection_destroy(struct wl_connection *connection);
+ 
