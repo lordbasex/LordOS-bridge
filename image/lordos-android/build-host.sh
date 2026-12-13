@@ -309,11 +309,20 @@ build_() {
     bsh "$JOBS" mesa-tools        # join prebuilts/mesa-tools' libLLVM before the read-only build (build.sh)
     # 1. everything, plus the host tools that unpack APEX payloads
     lunch_and build "m -j$JOBS systemimage vendorimage simg2img deapexer debugfs_static fsck.erofs"
-    # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree,
-    #    then the images are packed again (their outputs are removed so ninja repacks them with the new files)
+    # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree
+    #    and added to each image's file list, then the two images packed again with the build's own build_image
+    #    call and the image_info files step 1 wrote. Not with m: Kati regenerates on every m in LineageOS 24.0 and
+    #    rewrites file_list.txt, which would drop the payloads again (the image then had no flattened APEX).
     lunch_and flatten "python3 -I '$HERE/flatten-apex.py' \"\$OUT\" \"\$ANDROID_HOST_OUT\" &&
-        rm -f \"\$OUT/system.img\" \"\$OUT/vendor.img\" \"\$OUT/obj/PACKAGING/system_intermediates/system.img\" \"\$OUT/obj/PACKAGING/vendor_intermediates/vendor.img\" &&
-        m -j$JOBS systemimage vendorimage"
+        for img in system vendor; do
+            d=\"\$OUT/obj/PACKAGING/\${img}_intermediates\"
+            [ -f \"\$d/\${img}_image_info.txt\" ] && [ -f \"\$d/file_list.txt\" ] || { echo \"no \$img image info in \$d\" >&2; exit 1; }
+            dst=\"\$d/\$img.img\"; [ \$img = vendor ] && dst=\"\$OUT/vendor.img\"
+            rm -f \"\$dst\"
+            PATH=\"\$ANDROID_HOST_OUT/bin:\$PWD/system/extras/ext4_utils:\$PATH\" \"\$ANDROID_HOST_OUT/bin/build_image\" \\
+                --input-directory-filter-file \"\$d/file_list.txt\" \"\$OUT/\$img\" \"\$d/\${img}_image_info.txt\" \"\$dst\" \"\$OUT/system\" || exit 1
+        done &&
+        cp \"\$OUT/obj/PACKAGING/system_intermediates/system.img\" \"\$OUT/system.img\""
     collect
 }
 
