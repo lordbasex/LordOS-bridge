@@ -23,12 +23,16 @@ import sys
 import zipfile
 
 PARTITIONS = {"SYSTEM", "VENDOR", "PRODUCT", "SYSTEM_EXT", "ODM", "VENDOR_DLKM", "ODM_DLKM", "SYSTEM_DLKM", "ROOT"}
-DROPPED_TOP = {"IMAGES", "OTA", "PREBUILT_IMAGES", "RADIO"}
+# Boot, recovery and OTA trees: lord-droid boots no kernel or ramdisk (no_boot=true, no_recovery=true)
+DROPPED_TOP = {"IMAGES", "OTA", "PREBUILT_IMAGES", "RADIO", "BOOT", "INIT_BOOT", "VENDOR_BOOT", "RECOVERY"}
+# META files a container image does not use; dropped, never handed to the releasetools (liblz4.so is code)
+META_DROPPED = re.compile(r"^META/(boot_filesystem_config\.txt|fastboot-info\.txt|liblz4\.so|apex_info\.pb|"
+                          r"otakeys\.txt|update_engine_config\.txt|zucchini_config\.txt)$")
 META_FILES = re.compile(r"^META/(misc_info\.txt|apkcerts\.txt|apexkeys\.txt|"
                         r"([a-z_]+_)?filesystem_config\.txt|([a-z_]+_)?file_contexts\.bin|"
                         r"dynamic_partitions_info\.txt|ab_partitions\.txt)$")
 # Tool keys are never taken from the input; they always name the trusted otatools binaries on PATH.
-FORCED_TOOLS = {"avb_avbtool": "avbtool", "ext_mkuserimg": "mkuserimg_mke2fs"}
+FORCED_TOOLS = {"avb_avbtool": "avbtool", "ext_mkuserimg": "mkuserimg_mke2fs", "lpmake": "lpmake"}
 ARG_FLAGS = {  # flag -> value pattern, for *_args keys
     "--prop": r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.:/+-]*",
     "--hash_algorithm": r"sha(256|512)",
@@ -42,7 +46,9 @@ SAFE_NAME = re.compile(r"^[A-Za-z0-9_.@+-]+$")
 PAYLOAD_TREE = re.compile(r"^(SYSTEM|VENDOR|PRODUCT|SYSTEM_EXT|ODM)/(?:system_ext/|product/)?apex/[^/]+/")
 FSC_PREFIX = {"SYSTEM": "system/", "VENDOR": "vendor/", "PRODUCT": "product/", "SYSTEM_EXT": "system_ext/",
               "ODM": "odm/"}
-PAYLOAD_LINE = re.compile(r"^(?:system|vendor|product|system_ext|odm)/(?:system_ext/|product/)?apex/[^/ ]+/")
+# fs_config writes directories without a trailing slash: "system/apex/com.x 0 0 755 ..." is the tree itself
+PAYLOAD_LINE = re.compile(r"^(?:system|vendor|product|system_ext|odm)/(?:system_ext/|product/)?apex/"
+                          r"[^/ ]+(?<!\.apex)(?<!\.capex)[/ ]")
 
 
 class Refused(Exception):
@@ -67,8 +73,10 @@ VALUE = {
     "FS": r"(ext4|erofs|f2fs|squashfs)?",
     "WORD": r"[A-Za-z0-9_.+-]*",
     "LIST": r"[A-Za-z0-9_. +-]*",
-    "FLAG": r"(-s)?",
+    "FLAG": r"(-[sS])?",
     "PATH": r"[A-Za-z0-9_./+-]*",
+    "CSV": r"[0-9,]*",
+    "MOUNTOPTS": r"([a-z0-9]+=[a-z0-9_=,]*)?",
 }
 
 
@@ -176,6 +184,9 @@ def sanitize(allow, src, dst):
                     continue
                 if top == "META":
                     if i.is_dir():
+                        continue
+                    if META_DROPPED.match(name):
+                        dropped.append(name)
                         continue
                     if not META_FILES.match(name):
                         raise Refused(f"META file {name!r} is not in the signing allowlist")

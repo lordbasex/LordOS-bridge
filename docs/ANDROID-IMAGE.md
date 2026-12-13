@@ -262,6 +262,27 @@ still checks the `.apex`, so dropping it is a verification-design change that ne
 32-bit library (144 MB), `/system/lib` (127 MB) is only for 32-bit code (a 64-bit-only build drops it: Waydroid's
 board sets `TARGET_2ND_ARCH`, so this is a full rebuild), ringtones and alarms take 35 MB.
 
+### 4.2 Round 15: smaller on disk (2026-12-13)
+
+| Change | Where | Saving (measured) |
+|---|---|---|
+| 64-bit only: Waydroid's `x86_64_only` product (`core_64_bit_only.mk`) and no second arch in our board. The x86_64 board's Mesa drivers stay (Waydroid's x86_64_only board drops radeonsi and i915) | product inherit, `BoardConfig.mk` | no `/system/lib` (128 MB), no `/vendor/lib` (287 MB, mostly 32-bit Mesa), no 32-bit binaries in the APEXes |
+| The camera provider 2.7 external service builds 64-bit when there is no 32-bit arch (`compile_multilib: "prefer32"`). Same service, rc and behaviour as round 14 | `hardware/interfaces` patch 0001 | (needed for the line above) |
+| WebView keeps only its 64-bit library (`strip_unused_jni_arch`). Re-signed with the build's default certificate, as before | `external/chromium-webview/patches` patch 0001 | `lib/x86` of the APK, 144 MB |
+| One ringtone and one alarm, the defaults (Ring_Synth_04, Hassium). Every notification and UI sound stays | `BoardConfig.mk` filters the copy list | about 170 files, 35 MB |
+
+Images: system 2562 → 2045 MB (−517 MB), vendor 634 → 342 MB (−292 MB), 809 MB less in all.
+
+Also in round 15:
+- the share apps and vold patches 0001 and 0002;
+- microG M1 (frameworks/base 0001, the `ro.lordos.microg` property label, init 0005);
+- hwcomposer 0009 (closing a window no longer crashes the composer) and 0010.
+
+32-bit-only x86 apps no longer install (since round 14 they could not start anyway).
+
+APEX payloads are still shipped twice (437 + 431 MB). The single-copy design waits for approval:
+`docs/proto/apex-single-copy.md`.
+
 ## 5. Build host
 
 **Decided 2026-12-07: the build host is the maintainer's PC** (20 threads), running the TEST builds under hard
@@ -595,7 +616,7 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | Tests: the hwcomposer's lines are missing from logcat a minute after boot | logd's 256 KiB buffer; logd ignores `ro.logd.size` on a debuggable build unless `ro.hardware.type` is automotive or desktop | TEST (userdebug) images run `logcat -G 8M` once logd is up (`lordos-test-logd.rc`, PRODUCT_PACKAGES_DEBUG); user builds keep the default |
 | LordOS's accent not used by Android's dialogs | SystemUI writes its own `theme_customization_overlay_packages` (colours from the wallpaper) before HOME runs | LordOSHome applies LordOS's look once, keyed on its own `lordos_look_applied` flag |
 | boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |
-| Multi-window: closing an app's window sometimes crashes the composer (`hwcomposer.waydroid.so snapshot_inactive_app_window()+37`, null dereference), and surfaceflinger, zygote and system_server restart (ws235, ws237: 1 close in 2) | the card being frozen to a snapshot had no layers any more (its task had just closed) and the function read `window->layers[0]` first | hwcomposer 0009 (23.2 and 24.0): no snapshot for a window without layers. **Not built or tested yet**: the next image build carries it; check by closing Catima's window 10 times with no tombstone. Until then lord-droid sets `launcher_s` back to -1 while system_server is down, so LordOS sees Android as not ready during the restart |
+| Multi-window: closing an app's window sometimes crashes the composer (`hwcomposer.waydroid.so snapshot_inactive_app_window()+37`, null dereference), and surfaceflinger, zygote and system_server restart (ws235, ws237: 1 close in 2) | the card being frozen to a snapshot had no layers any more (its task had just closed) and the function read `window->layers[0]` first | hwcomposer 0009 (23.2 and 24.0): no snapshot for a window without layers. Built and tested in round 15: boot-check closes five app windows per run with the composer, surfaceflinger and system_server keeping their pids and no tombstone. Until then lord-droid sets `launcher_s` back to -1 while system_server is down, so LordOS sees Android as not ready during the restart |
 | Multi-window: an app opened from LordOS runs but never gets a window; NewPipe (ws237) showed its first-run permission dialog (`GrantPermissionsActivity`) on top, `waydroid.active_apps` followed it to `com.android.permissioncontroller`, and nothing mapped | most likely Android was asleep (to confirm on the VM): `am start`'s `LaunchState UNKNOWN`, the task's `isSleeping=true`; asleep, SurfaceFlinger composes nothing and the hwcomposer gets no layer to map (WayDroidService wakes the device before its own launches; `lord-droid app launch` did not). `active_apps` following the foreground task is normal: any package name means per-task windows, the windows are keyed by task, not by that value | `lord-droid app launch`, `info` and `share` run `cmd power wakeup` before starting the activity. And hwcomposer 0010 (23.2 and 24.0, **not built yet**): a card is named after its task's app (WMS's taskCreated), not after the first of its windows to draw: a layer is named `TID:<task>#<package>/<activity>` by its own window, so a dialog of another package drawing first named the card `waydroid.com.android.permissioncontroller`, which LordOS matches to no app. To confirm on the VM: NewPipe's first launch shows its permission dialog in a window with app id `waydroid.org.schabi.newpipe` (`dumpsys power \| grep mWakefulness` = Awake right after) |
 
 ## 11. lineage-24.0 (Android 17) port
@@ -698,14 +719,14 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 |---|---|
 | system/core 0001 ueventd, 0003 rlimit; netd 0001; Connectivity 0001; lineage-sdk 0001 | apply as is |
 | system/core 0002 ashmem readlink EPERM | rewritten: Android 17 has no `has_memfd_support()`; memfd is chosen by `use_memfd()` (`sys.use_memfd`). On EPERM with memfd in use, the name check is skipped and the new seal check (b/498720726: `F_GET_SEALS`, sealed against grow and shrink) decides, which is stricter than 23.2's "assume memfd" |
-| device/waydroid 0001–0002, hardware/waydroid 0001–0010, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
+| device/waydroid 0001–0002, hardware/waydroid 0001–0011, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
 | system/core 0004 metadata tmpfs | context moved; placement checked (first `on early-init` in init.rc) |
 | system/bpf 0001 | rewritten: `bpfloader.rs` builds its program list at run time (`get_file_vec`); same rule (no bpffs: no panic) |
 | DnsResolver 0001 | rewritten: Android 17 calls `ADnsHelper_init()` in the `DnsProxyListener` constructor and aborts on any error. On ENOENT (no BPF maps) it now logs once and `isUidNetworkingBlocked` answers "not blocked", as on 23.2. Fuzz had put the 23.2 hunk into the wrong function |
 | system/apex 0001 flattened payloads | `apex_database.cpp` now resolves mounts from a `MountInfo`; the flattened check stays after the temp-mount check (fuzz had moved it before) |
 | system/vold 0001 pass-through bind recursive (from 23.2, the ~/Android share) | applies unchanged; `BindMount`'s new `recursive` argument defaults to false, so 24.0's other callers are unchanged |
 | system/vold 0002 AppFuse without SELinux labels; hardware/interfaces 0001 camera provider 2.7 prefer32 (from 23.2) | apply to the 24.0 pin unchanged; 24.0 is 64-bit-only too (shared device tree, round 15), so the camera service needs prefer32 here as well |
-| device/waydroid 0003, hardware/waydroid 0011 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
+| device/waydroid 0003, hardware/waydroid 0012 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
 
 Device: `BoardConfig.mk` adds `prebuilts/mesa-tools` to `BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST`. Android 17's
 read-only source tree otherwise stops Mesa's meson build (WayDroid-ATV, "Suppress EROFS error when building Mesa on
