@@ -222,9 +222,11 @@ log "PASS boot: sys.boot_completed after ${BOOT} s"
 sh_ getprop ro.build.fingerprint | sed 's/^/  fingerprint: /' | tee -a "$RES/summary.txt"
 sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | tee -a "$RES/summary.txt"
 
-# HOME: our empty LordOSHome activity resumed
-sleep 5
-if sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; then
+# HOME: our empty LordOSHome activity resumed (polled for 20 s: a warm boot can reach boot_completed before
+# HOME's process is started)
+home_up() { sh_ dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | tee "$RES/home.txt" | grep -q org.lordos.home; }
+n=0; until home_up || [ $n -ge 10 ]; do n=$((n + 1)); sleep 2; done
+if home_up; then
     log "PASS home: org.lordos.home resumed"
     shot home
     lshot home
@@ -300,7 +302,9 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             # when the closed task's card had no layers left (hwcomposer 0009), and surfaceflinger, zygote and
             # system_server restarted with it. Five times: open DocumentsUI, remove its task as closing its window
             # does, and the composer, surfaceflinger and system_server keep their pids, with no new tombstone.
-            cpids() { sh_ 'echo sf=$(pidof surfaceflinger) ss=$(pidof system_server); for p in /proc/[0-9]*; do case $(tr "\0" " " < $p/cmdline 2>/dev/null) in *composer*) echo hwc=${p#/proc/};; esac; done' | tr -d '\r' | sort | tr '\n' ' '; }
+            # (the composer HAL found by its binary under /vendor/bin/hw, not by a word in a command line: this
+            # very shell's command line contains it)
+            cpids() { sh_ 'echo sf=$(pidof surfaceflinger) ss=$(pidof system_server); for p in /proc/[0-9]*; do case $(readlink $p/exe 2>/dev/null) in /vendor/bin/hw/*composer*) echo hwc=${p#/proc/};; esac; done' | tr -d '\r' | sort | tr '\n' ' '; }
             tombs() { sh_ 'ls /data/tombstones 2>/dev/null | grep -c tombstone' | tr -d '\r'; }
             P0=$(cpids) T0=$(tombs) closed=0
             for n in 1 2 3 4 5; do
