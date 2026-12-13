@@ -1,0 +1,79 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: the bootstrap window is freed on the dispatch thread
+
+hwc_open creates the full-UI window to calibrate the display and, with waydroid.background_start (the
+default), frees it right away. window::create returns once its roundtrips are done, but wl_conn_thread may
+still be dispatching the configure that answered the calibration commit (window::create says so). Freeing the
+window under that handler is a use after free: a restarted composer crashed in xdg_toplevel_handle_configure
+12 ms after "creating toplevel task=0", its window pointer showing the vtable of an HWC2On1Adapter object
+allocated in the freed memory (VM 155, r15d).
+
+window_retire hands the window to a wl_display.sync callback, which runs on wl_conn_thread after every event the
+compositor sent before the sync, and frees it there.
+---
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -475,6 +475,13 @@
+     window() = default;
+ };
+ 
++/* Destroy a window that was never put in display->windows from a thread that
++ * is not its connection's dispatch thread. wl_conn_thread may be inside one of
++ * its handlers (a configure answering its first commit) at that moment, so it
++ * is handed over and freed from a wl_display.sync callback, on that thread,
++ * after every event the compositor sent it before the sync was handled. */
++void window_retire(std::unique_ptr<window> w);
++
+ /* The uinput FIFOs. ensure_input_pipe creates a node once; reset_input_pipe
+  * recreates it, which is how a display geometry change reaches InputFlinger.
+  * Defined in wayland-hwc.cpp. */
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1035,6 +1035,32 @@
+     input_rects.clear();
+ }
+ 
++namespace {
++struct retired_window {
++    std::unique_ptr<window> w;
++};
++void retired_window_done(void *data, struct wl_callback *cb, uint32_t) {
++    delete static_cast<retired_window *>(data);
++    wl_callback_destroy(cb);
++}
++const struct wl_callback_listener retired_window_listener = {
++    retired_window_done,
++};
++}
++
++void window_retire(std::unique_ptr<window> w) {
++    if (!w)
++        return;
++    struct wl_conn *conn = w->conn;
++    struct wl_callback *cb = conn && conn->display ? wl_display_sync(conn->display) : nullptr;
++    if (!cb) {
++        w.reset();
++        return;
++    }
++    wl_callback_add_listener(cb, &retired_window_listener, new retired_window { std::move(w) });
++    wl_display_flush(conn->display);
++}
++
+ void window::set_maximize(bool enabled) {
+     if (xdg_toplevel) {
+         if (enabled) {
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -1252,7 +1252,11 @@
+         pdev->display->windows.add("Waydroid", std::move(first_window));
+         property_set("waydroid.active_apps", "Waydroid");
+     } else {
+-        first_window.reset();
++        /* Not freed here: wl_conn_thread may still be dispatching the
++         * configure that answered its calibration commit (see window::create);
++         * freeing it under that handler crashed a restarted composer in
++         * xdg_toplevel_handle_configure (VM 155, r15d). */
++        window_retire(std::move(first_window));
+     }
+ 
+     pdev->vsync_callback_enabled = true;
