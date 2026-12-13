@@ -671,9 +671,9 @@ itself later reverted only because the changed signatures break Magisk modules.
 
 WayDroid-ATV's `houdini` project is not added. `apply-patches.sh` selects `base-patches-37`.
 
-Pinned in `manifests/waydroid.lock` (sixth column: the repository) at `6c8208bd` of
+Pinned in `manifests/waydroid.lock` (sixth column: the repository) at `1192782c` of
 `lordbasex/android_vendor_waydroid`, branch `lordos/lineage-24.0` (created 2026-12-08, public). 214 of Waydroid's
-217 patches are carried: 177 picked cleanly, 12 with verified fuzz, 11 from WayDroid-ATV, 8 by hand, 6 unchanged
+217 patches are carried: 176 picked cleanly, 12 with verified fuzz, 11 from WayDroid-ATV, 9 by hand, 6 unchanged
 external pins. Every one applies without fuzz to the lineage-24.0 checkout (`git apply` on a scratch index). The placement check reads C, C++ and Java function context only, so the build
 found one more misplaced hunk: native 0015's header library had gone into `libsurfaceflingerflags`, which Android 17
 also builds for Windows (Soong: "missing variant os:windows"). It is ported by hand; every other fuzz hunk in an
@@ -682,7 +682,8 @@ The first compile found five more, each ported in the fork: base 0013 (`rc` unus
 (`shouldShowWindowDecor` is `shouldCreateWindowDecor`; SystemUI's status bar controller lost its main executor),
 Connectivity 0002 (the `AF_KEY` stub also left one socket open per call: it now closes it), lineage-sdk 0016 (task
 snapshots moved to `ITaskSnapshotManager`, called directly so system_server keeps no client snapshot cache) and
-Settings 0001 (WayDroid-ATV's 24.0 copy, with the preference purpose string 17 requires).
+Settings 0001 (WayDroid-ATV's 24.0 copy, with the preference purpose string 17 requires). The second compile found one more: system/core 0001
+leaves init's `selinux_check_access_lock` without users, now an error (marked `[[maybe_unused]]`).
 
 ### 11.3 Our patches on 24.0
 
