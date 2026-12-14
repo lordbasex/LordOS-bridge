@@ -2,10 +2,10 @@
  "format": 1,
  "kind": "lordos-android-commercial",
  "arch": "amd64",
- "sdk": 36,
+ "sdk": 37,
  "sequence": 1,
- "updated": "2026-12-13T00:00:00Z",
- "expires": "2027-03-13T00:00:00Z",
+ "updated": "2026-12-14T00:00:00Z",
+ "expires": "2027-03-14T00:00:00Z",
  "entries": [
   {
    "id": "signal",
@@ -154,7 +154,7 @@
    "latest": {
     "kind": "fixed"
    },
-   "version_code_floor": 264907516,
+   "version_code_floor": 264908149,
    "max_size": 536870912,
    "gms": "none",
    "gms_reason": "manifest declares: FCM push, Google sign-in, Play Core; keeps its own connection for messages; Google Drive backup and SMS auto-fill need Google services",
@@ -965,7 +965,7 @@
      }
     ]
    },
-   "version_code_floor": 26129000,
+   "version_code_floor": 26139000,
    "max_size": 134217728,
    "gms": "none",
    "gms_reason": "manifest declares: no Google services component; no Google components declared",
@@ -1753,7 +1753,7 @@
      }
     ]
    },
-   "version_code_floor": 100256291,
+   "version_code_floor": 100259243,
    "max_size": 268435456,
    "gms": "push",
    "gms_reason": "manifest declares: FCM push; notifications by FCM; its \"keep connection to websocket\" setting works without Google services",
