@@ -805,8 +805,18 @@ itself is not in the chain.)
 | 23.2 round 15d | 47.7 s | 20.5 s |
 | 24.0 build 11 (network stack crash-looping) | 64.0 s | 17.8 s |
 | 24.0 build 12 | 51.1 s, 45.3 s | 19.5 s, 17.6 s |
+| 23.2 round 15d (second run) | 40.5 s | — |
+| 24.0 build 14 | 48.6 s | 17.9 s |
 
-**Locale.** With `lord-droid start --locale es-AR`, both 23.2 and 24.0 run in es-AR (the global configuration is
-`[es_AR]`, from `persist.sys.locale`), but `Settings.System.system_locales` stays null at the first boot and at the
-next start, on both: Android writes it only on a foreground user switch or a locale change by the person.
-`boot-check --locale <tag>` checks all three.
+**Locale.** With `lord-droid start --locale es-AR`, both 23.2 and 24.0 ran in es-AR (the global configuration is
+`[es_AR]`, from `persist.sys.locale`), but `Settings.System.system_locales` stayed null at the first boot and at the
+next start, on both: Android writes it only on a foreground user switch or a locale change by the person. lord-droid
+now writes it once Android is ready, when it is null (never over a list the person set), with `cmd settings`
+(the `settings` script finds `cmd` by PATH, which the supervisor's systemd PATH lacks). `boot-check --locale <tag>`
+checks all three; it passes on 23.2 round 15d and 24.0 build 14.
+
+**No LordOS window for most apps (QA on LordOS, build 12).** F-Droid and VLC opened as Android tasks but never as
+LordOS windows; Level did. The cause was Android 17's client surfaces (vendor/lineage 0001 above). boot-check had
+missed it because it checked only Android's freeform task; it now also requires the hwcomposer's toplevel for
+F-Droid's task ("F-Droid toplevel"). Build 14 passes it fresh and warm, and VLC, installed through the Store chain,
+opens as a LordOS window.
