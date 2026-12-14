@@ -538,7 +538,8 @@ test_boot() {
     # Nivel (F-Droid, org.woheller69.level 3.5, fetched and checked against the signed index with
     # lordos-bridge-store download): a SurfaceView app; it crashed the composer before hwcomposer 0011
     # NewPipe 0.29.3 (same source and check) crashed it the same way (LordOS QA 2026-12-13)
-    for a in org.woheller69.level-35 org.schabi.newpipe-1017; do
+    # VLC 3.7.2 (same source and check): the app QA's long-drag resize ended short with (boot-check drag case)
+    for a in org.woheller69.level-35 org.schabi.newpipe-1017 org.videolan.vlc-13070208; do
         [ -f "$BUILD_ROOT/fdroid/$a.apk" ] && trsync -a "$BUILD_ROOT/fdroid/$a.apk" "$TEST_VM:lordos-android-test/"
     done
     # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure

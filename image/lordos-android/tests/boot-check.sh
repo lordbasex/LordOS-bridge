@@ -680,7 +680,7 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             }
             drag_case() {   # <package> <affinity regex> <label>
                 dpkg_=$1 daff=$2 dlab=$3
-                for p in org.lordos.test.windowprobe com.android.documentsui org.fdroid.fdroid; do sh_ am force-stop $p > /dev/null 2>&1 || true; done
+                for p in org.lordos.test.windowprobe com.android.documentsui org.fdroid.fdroid org.videolan.vlc; do sh_ am force-stop $p > /dev/null 2>&1 || true; done
                 sleep 4
                 "$LD" app "$U" launch "$dpkg_" > "$RES/drag-$dlab.txt" 2>&1 || true
                 sleep 8
@@ -742,6 +742,14 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 if sh_ pm path org.lordos.test.windowprobe > /dev/null 2>&1; then drag_case org.lordos.test.windowprobe 'org\.lordos\.test\.windowprobe' transparent
                 else log "SKIP drag resize (transparent): needs WindowProbe.apk here"; fi
                 drag_case com.android.documentsui 'com\.android\.documentsui' plain
+                # VLC itself, the app QA's long drags ended short with (RZ-1): a release gate for Android 17
+                # (F-Droid's org.videolan.vlc 3.7.2, fetched and checked against the signed index with
+                # lordos-bridge-store download, as Nivel and NewPipe)
+                if [ -f "$HERE/org.videolan.vlc-13070208.apk" ]; then
+                    as_person cat "$HERE/org.videolan.vlc-13070208.apk" | "$LD" shell "$U" 'cat > /data/local/tmp/t.apk'
+                    sh_ pm install -r /data/local/tmp/t.apk > "$RES/install-org.videolan.vlc.txt" 2>&1 || true
+                    drag_case org.videolan.vlc 'org\.videolan\.vlc' vlc
+                else log "SKIP drag resize (vlc): org.videolan.vlc-13070208.apk not given"; fi
             else log "SKIP drag resize: no LordOS session to drive (remote.sock)"; fi
             # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
             # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
