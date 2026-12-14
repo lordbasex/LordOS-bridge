@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -498,4 +499,13 @@ int droid_locales_unset(const char *out, size_t n) {
     while (a < b && (out[a] == ' ' || out[a] == '\t' || out[a] == '\r' || out[a] == '\n')) a++;
     while (b > a && (out[b - 1] == ' ' || out[b - 1] == '\t' || out[b - 1] == '\r' || out[b - 1] == '\n' || out[b - 1] == 0)) b--;
     return b == a || (b - a == 4 && !memcmp(out + a, "null", 4));
+}
+
+pid_t droid_fork_stoppable(void) {
+    pid_t p = fork();
+    if (p == 0) {
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+    }
+    return p;
 }

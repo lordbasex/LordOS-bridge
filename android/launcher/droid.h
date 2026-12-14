@@ -251,6 +251,9 @@ int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
  * several). lord-droid start --locale writes it then: Android takes persist.sys.locale as its configuration, but
  * writes system_locales only on a user switch or a locale change by the person (QA 2026-12-13: null on 16 and 17). */
 int droid_locales_unset(const char *out, size_t n);
+/* fork() for a supervisor helper child: in the child SIGTERM and SIGINT are back at their defaults (the supervisor's
+ * on_term only sets a flag, so a child that kept it would sit out its retries through `lord-droid stop`). */
+pid_t droid_fork_stoppable(void);
 /* Which process is Android's, beyond its name (cmdline is writable by the process itself: a native process in the
  * container's pid namespace could name itself system_server or org.lordos.home). status: /proc/<pid>/status text
  * as the host sees it (n bytes, need not end in NUL); its Uid: line (real, effective, saved, fs) must be four equal
