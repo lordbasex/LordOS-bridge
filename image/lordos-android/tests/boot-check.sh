@@ -547,14 +547,14 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 "$LD" shell "$U" 'cat > /data/local/tmp/cp.apk' < "$HERE/CrashProbe.apk" 2>/dev/null
                 sh_ pm install -r /data/local/tmp/cp.apk > "$RES/crashprobe-install.txt" 2>&1 || true
                 sleep 2
-                "$LD" app "$U" launch $PKGC > "$RES/crashprobe.txt" 2>&1; CRC=$?
-                LF=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null)
+                CRC=0; "$LD" app "$U" launch $PKGC > "$RES/crashprobe.txt" 2>&1 || CRC=$?
+                LF=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
                 case "$CRC:$LF" in
                     "5:$PKGC "[0-9]*) log "PASS app closes as it opens: launch exit 5, state file launch_failed=$LF" ;;
                     *) log "FAIL app closes as it opens: launch exit $CRC, launch_failed='${LF}' ($(tail -1 "$RES/crashprobe.txt"))" ;;
                 esac
-                "$LD" app "$U" launch com.android.documentsui > "$RES/crashprobe-after.txt" 2>&1; ARC=$?
-                LF2=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null)
+                ARC=0; "$LD" app "$U" launch com.android.documentsui > "$RES/crashprobe-after.txt" 2>&1 || ARC=$?
+                LF2=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
                 if [ "$ARC" = 0 ] && [ -z "$LF2" ]; then log "PASS next launch: exit 0, launch_failed cleared"
                 else log "FAIL next launch: exit $ARC, launch_failed='${LF2}'"; fi
                 sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
