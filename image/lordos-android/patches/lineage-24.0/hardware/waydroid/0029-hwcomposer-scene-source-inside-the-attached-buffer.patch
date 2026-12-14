@@ -1,0 +1,42 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: a scene layer's viewport source stays inside the buffer it holds
+
+crop_fits checks a layer's crop against the size Android gives for the layer; the buffer the subsurface
+really holds can be smaller (an app resizing its SurfaceView: Nivel's 432x499 buffer under a 500x576 crop).
+LordOS then ended the connection with "wp_viewport: source rectangle ... is outside the buffer" and every
+window was made again (boot-check on 24.0 build 21, Nivel for 300 s: four reconnects). The source is cut to
+the attached buffer, as the compositor clips the crop on Android.
+---
+diff --git a/hwcomposer/task-scene.cpp b/hwcomposer/task-scene.cpp
+--- a/hwcomposer/task-scene.cpp
++++ b/hwcomposer/task-scene.cpp
+@@ -384,9 +384,26 @@
+             const int32_t x0 = std::lround(jl.x * fx), y0 = std::lround(jl.y * fy);
+             const int32_t x1 = std::lround((jl.x + jl.w) * fx), y1 = std::lround((jl.y + jl.h) * fy);
+             if (sl.viewport) {
+-                wp_viewport_set_source(sl.viewport, wl_fixed_from_double(jl.sx),
+-                                       wl_fixed_from_double(jl.sy), wl_fixed_from_double(jl.sw),
+-                                       wl_fixed_from_double(jl.sh));
++                /* crop_fits checked the crop against the layer's size as Android gave it; the buffer this
++                 * surface really holds can be smaller (a geometry-only update while the app resizes keeps the
++                 * old buffer: Nivel's 432x499 SurfaceView under a 500x576 crop). A source outside it is a
++                 * protocol error that ends the whole connection (LordOS boot-check, 24.0 build 21, four
++                 * reconnects), so the source is cut to the attached buffer. */
++                double sx = jl.sx, sy = jl.sy, sw = jl.sw, sh = jl.sh;
++                if (sl.attached_buffer) {
++                    const bool rot = jl.transform & HWC_TRANSFORM_ROT_90;
++                    const double bw = rot ? sl.attached_buffer->metadata.height : sl.attached_buffer->metadata.width;
++                    const double bh = rot ? sl.attached_buffer->metadata.width : sl.attached_buffer->metadata.height;
++                    if (bw >= 1 && bh >= 1 && (sx + sw > bw || sy + sh > bh)) {
++                        sx = std::clamp(sx, 0.0, bw - 1);
++                        sy = std::clamp(sy, 0.0, bh - 1);
++                        sw = std::clamp(sw, 1.0, bw - sx);
++                        sh = std::clamp(sh, 1.0, bh - sy);
++                    }
++                }
++                wp_viewport_set_source(sl.viewport, wl_fixed_from_double(sx),
++                                       wl_fixed_from_double(sy), wl_fixed_from_double(sw),
++                                       wl_fixed_from_double(sh));
+                 wp_viewport_set_destination(sl.viewport, std::max(1, x1 - x0),
+                                             std::max(1, y1 - y0));
+             } else {
