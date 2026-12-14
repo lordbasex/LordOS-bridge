@@ -51,6 +51,16 @@ static void t_grammar(void) {
     CHECK(ok("resize org.a.b 800 600") && ok("resize org.a.b 64 16384"));
     CHECK(!ok("resize org.a.b 63 600") && !ok("resize org.a.b 800 16385") && !ok("resize org.a.b 0800 600"));
     CHECK(!ok("resize org.a.b -800 600") && !ok("resize org.a.b 800") && !ok("resize org.a.b 8e2 600"));
+    CHECK(ok("stop org.videolan.vlc") && ok("stop org.lineageos.eleven") && ok("stop com.android.settings") && ok("stop a.b\n"));
+    CHECK(!ok("stop") && !ok("stop org.a.b x") && !ok("stop org") && !ok("stop org.a;reboot") && !ok("stop ../x"));
+    CHECK(!ok("stop org.a b") && !ok("stop  org.a.b") && !ok("stop org.a.b ") && !ok("STOP org.a.b") && !ok("stop org.\xc3\xa9t"));
+    CHECK(!ok("stop android") && !ok("stop org.lordos.share") && !ok("stop org.lordos.home") && !ok("stop com.android.systemui"));
+    CHECK(!ok("stop com.android.launcher3") && !ok("stop com.android.phone") && !ok("stop com.android.shell"));
+    CHECK(ok("stop org.lordosx.app") && ok("stop com.android.systemuix"));    /* the exact names and the prefix only */
+    CHECK(ctl_stop_pkg_ok("org.a.b") && !ctl_stop_pkg_ok("") && !ctl_stop_pkg_ok(NULL) && !ctl_stop_pkg_ok("org.lordos."));
+    { CtlReq r; CHECK(ctl_parse("stop org.a.b", 12, &r) == 0 && r.verb == CTL_STOP && r.argc == 1 && !strcmp(r.argv[0], "org.a.b")); }
+    CHECK(ctl_verb_word(CTL_STOP) && !strcmp(ctl_verb_word(CTL_STOP), "stop") && !ctl_verb_word(CTL_VERB_LAST + 1));
+    CHECK(ctl_verb_has_pkg(CTL_STOP));
     char big[CTL_LINE_MAX + 10];
     memset(big, 'a', sizeof big);
     big[0] = 'l';
@@ -104,19 +114,19 @@ static void t_task(void) {
 /* random lines: whatever ctl_parse accepts has a known verb, the right count and printable arguments */
 static void t_fuzz(void) {
     srand(7);
-    static const char *const seeds[] = { "list", "icon ", "launch ", "info ", "share ", "share-targets ", "settings ", "resize " };
+    static const char *const seeds[] = { "list", "icon ", "launch ", "info ", "share ", "share-targets ", "settings ", "resize ", "stop " };
     static const char alpha[] = "abcdefghijklmnopqrstuvwxyzABC.0123456789_/=- \n;\t\x01\xc3";
     char b[600];
     int accepted = 0;
     for (int it = 0; it < 300000; it++) {
-        int k = rand() % 8;
+        int k = rand() % 9;
         size_t n = (size_t)snprintf(b, sizeof b, "%s", seeds[k]);
         size_t extra = (size_t)(rand() % 80);
         for (size_t i = 0; i < extra && n < sizeof b - 1; i++) b[n++] = alpha[rand() % (int)(sizeof alpha - 1)];
         CtlReq r;
         if (ctl_parse(b, n, &r)) continue;
         accepted++;
-        if (r.verb < CTL_LIST || r.verb > CTL_RESIZE || r.argc < 0 || r.argc > CTL_ARGS_MAX) { fails++; break; }
+        if (r.verb < CTL_LIST || r.verb > CTL_VERB_LAST || r.argc < 0 || r.argc > CTL_ARGS_MAX) { fails++; break; }
         for (int a = 0; a < r.argc; a++)
             for (const char *q = r.argv[a]; *q; q++) if ((unsigned char)*q < 0x21 || (unsigned char)*q > 0x7e) { fails++; break; }
     }
@@ -222,6 +232,15 @@ static void t_server(void) {
     n = ask(sock, "resize org.fdroid.fdroid 800 600\n", 33, out, sizeof out);
     snprintf(want, sizeof want, "ok 7\n[app][%u][resize][org.fdroid.fdroid][800][600]\n", (unsigned)c.uid);
     CHECK(!strcmp(out, want));
+    n = ask(sock, "stop org.fdroid.fdroid\n", 23, out, sizeof out);
+    snprintf(want, sizeof want, "ok 7\n[app][%u][stop][org.fdroid.fdroid]\n", (unsigned)c.uid);
+    CHECK(!strcmp(out, want));
+    n = ask(sock, "stop org.not.installed\n", 23, out, sizeof out);
+    CHECK(!strcmp(out, "err not-installed\n"));
+    n = ask(sock, "stop org.lordos.share\n", 22, out, sizeof out);
+    CHECK(!strcmp(out, "err refused\n"));
+    n = ask(sock, "stop org.a;reboot\n", 18, out, sizeof out);
+    CHECK(!strcmp(out, "err refused\n"));
     n = ask(sock, "settings locale=es-AR dark=1\n", 29, out, sizeof out);
     snprintf(want, sizeof want, "ok 7\n[app][%u][settings][locale=es-AR][dark=1]\n", (unsigned)c.uid);
     CHECK(!strcmp(out, want));

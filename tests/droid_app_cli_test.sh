@@ -26,6 +26,11 @@ cat > "$W/nsenter" <<'EOF'
 #!/bin/sh
 # the fake: nsenter -t <pid> -a /system/bin/cmd package <verb...>
 printf '%s\n' "$@" > "$FAKE/argv.$(date +%s%N)"
+# app stop: exactly nsenter -t <pid> -a /system/bin/am force-stop --user 0 <package>
+if [ "$4" = /system/bin/am ]; then
+    [ "$#" = 8 ] && [ "$1" = -t ] && [ "$3" = -a ] && [ "$5 $6 $7" = "force-stop --user 0" ] || { echo "bad am argv" >&2; exit 97; }
+    echo "$8" > "$FAKE/stopped"; exit 0
+fi
 [ "$1" = -t ] && [ "$3" = -a ] && [ "$4" = /system/bin/cmd ] && [ "$5" = package ] || { echo "bad argv" >&2; exit 99; }
 shift 5
 cp "/run/lordos-android/$FAKE_UID/state" "$FAKE/state-during" 2>/dev/null
@@ -158,6 +163,45 @@ check "still listed after Success" "$(rem org.a.b)" 4
 clean; FAKE_MODE=refuse; echo 7 > "$W/installed"
 check "Android refuses the uninstall" "$(rem org.a.b)" 1
 check "remove a bad package" "$(rem 'org.a b')" 2
+
+# app stop (the control socket's `stop <package>`, run as root): grammar and ctl_stop_pkg_ok first (2), then a ready
+# Android whose pid is in its unit and isn't paused (3), then the fixed am argv
+stp() { rm -f "$W/stopped"; "$LD" app "$U" stop "$@" 2>"$W/err"; echo $?; }
+state 12.50
+check "stop" "$(stp org.a.b)" 0
+check "stop's package, one argv entry" "$(cat "$W/stopped" 2>/dev/null)" org.a.b
+check "stop org.lordos.*" "$(stp org.lordos.share)" 2
+check "stop the framework" "$(stp android)" 2
+check "stop systemui" "$(stp com.android.systemui)" 2
+check "stop the launcher" "$(stp com.android.launcher3)" 2
+check "stop a package with a shell character" "$(stp 'org.a;reboot')" 2
+check "stop a package with a space" "$(stp 'org.a b')" 2
+check "stop ../" "$(stp ../x)" 2
+check "stop with an extra argument" "$(stp org.a.b x)" 2
+check "stop without a package" "$(rm -f "$W/stopped"; "$LD" app "$U" stop 2>/dev/null; echo $?)" 2
+check "nothing stopped when refused" "$(ls "$W/stopped" 2>/dev/null | wc -l)" 0
+state -1.00
+check "stop: launcher not up" "$(stp org.a.b)" 3
+state 12.50 /sys/fs/cgroup/system.slice/lordos-android-9999.service
+check "stop: a pid outside Android's unit isn't entered" "$(stp org.a.b)" 3
+rm -f "$R/state"
+check "stop: not running" "$(stp org.a.b)" 3
+check "nothing stopped when off" "$(ls "$W/stopped" 2>/dev/null | wc -l)" 0
+# paused (Android's child or the whole unit frozen): refused at once, nothing asked of the frozen Android
+if [ -d /sys/fs/cgroup/system.slice ] && mount -t tmpfs tmpfs /sys/fs/cgroup/system.slice 2>/dev/null; then
+    UC=/sys/fs/cgroup/system.slice/lordos-android-$U.service
+    mkdir -p "$UC/android"; echo 1 > "$UC/android/cgroup.freeze"; echo 0 > "$UC/cgroup.freeze"
+    state 12.50
+    check "stop: Android paused" "$(stp org.a.b)" 3
+    echo 0 > "$UC/android/cgroup.freeze"; echo 1 > "$UC/cgroup.freeze"
+    check "stop: unit frozen whole" "$(stp org.a.b)" 3
+    check "nothing stopped while paused" "$(ls "$W/stopped" 2>/dev/null | wc -l)" 0
+    echo 0 > "$UC/cgroup.freeze"
+    check "stop once thawed" "$(stp org.a.b)" 0
+    umount /sys/fs/cgroup/system.slice
+else
+    echo "droid-app-cli-test: stop while paused: skipped: needs a tmpfs over /sys/fs/cgroup/system.slice"
+fi
 
 kill $ALIVE 2>/dev/null
 rm -rf "$W"
