@@ -35,7 +35,16 @@ PRODUCT_PROPERTY_OVERRIDES += \
     config.disable_bluetooth=true \
     ro.config.low_ram=false \
     persist.waydroid.multi_windows=true \
+    persist.waydroid.reconnect_on_close=false \
+    debug.stagefright.c2-poolmask=0xd0000 \
     waydroid.blacklist_apps=org.lordos.home
+
+# persist.waydroid.reconnect_on_close=false: the hwcomposer dropped and remade its whole Wayland connection whenever
+# the last window was closed from the host (a workaround for a shell that stops presenting a client's windows,
+# qtmir); lord-server keeps the session presentable, and the reconnect re-created the closed task's window (LordOS QA
+# 2026-12-13, r15e). debug.stagefright.c2-poolmask=0xd0000 (ION | BUFFERQUEUE | BLOB): Codec2's linear buffers come
+# from gralloc BLOB buffers instead of the "system" DMA-BUF heap, which the container does not have and is not given:
+# MediaRecorder, SoundPool and every MediaCodec with ByteBuffers failed with NO_MEMORY (R-1).
 
 # TEST (userdebug) images only: an 8 MiB log buffer (etc/lordos-test-logd.rc). PRODUCT_PACKAGES_DEBUG is
 # installed in userdebug and eng builds, never in a user (release) build.

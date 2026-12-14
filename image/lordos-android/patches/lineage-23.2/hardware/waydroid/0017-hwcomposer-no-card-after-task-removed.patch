@@ -1,0 +1,79 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: a task's card does not come back after taskRemoved
+
+On every close from the host the task's card was made again: Android answered removeTask with taskRemoved
+within ~150 ms, forget_task dropped the task and its close-pending mark, and SurfaceFlinger still composited the
+task's layers for a few frames (the close animation). A layer of an unknown task is "self-healed" into the
+table and gets a toplevel, so the closed app's window was created again and closed a moment later ("seen in
+layers but never pushed by WMS; self-healed", "creating toplevel task=N", LordOS QA 2026-12-13, r15e).
+
+forget_task now keeps the removed ID for 5 s; task_closing reports it as closing and note_task_from_layer does
+not self-heal it in that time. A taskCreated for the same ID clears it at once.
+---
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -776,6 +776,11 @@
+      * pushes any @1.3 task event; until then consumers fall back to the old
+      * prop/layer heuristics so an unpatched platform jar keeps working. */
+     std::map<std::string, task_info> tasks;
++    /* Tasks Android removed in the last seconds: SurfaceFlinger can still
++     * composite their layers after taskRemoved (the close animation), and a
++     * layer must not bring such a task's card back (forget_task, task_closing,
++     * note_task_from_layer). A taskCreated for the ID clears its entry. */
++    std::map<std::string, std::chrono::steady_clock::time_point> removed_tasks;
+     std::map<std::string, std::string> task_cards;
+     std::map<std::string, std::string> card_focus_tasks;
+     bool card_focused(const std::string& card) {
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -4027,10 +4027,16 @@
+     LOG_PRI_VA (ANDROID_LOG_ERROR, "wayland-hwc", format, args);
+ }
+ 
++static constexpr auto kRemovedTaskGrace = std::chrono::seconds(5);
++
+ bool display::task_closing(const std::string &tid) {
+     std::scoped_lock lock(windowsMutex);
+     auto it = tasks.find(tid);
+-    return it != tasks.end() && it->second.closing;
++    if (it != tasks.end() && it->second.closing)
++        return true;
++    auto r = removed_tasks.find(tid);
++    return r != removed_tasks.end()
++            && std::chrono::steady_clock::now() - r->second < kRemovedTaskGrace;
+ }
+ 
+ /* A close-pending task whose taskRemoved never arrived (lost oneway call,
+@@ -4050,6 +4056,12 @@
+  * Returns whether a card was closed, so the caller can flush wayland once. */
+ bool display::forget_task(const std::string &tid) {
+     tasks.erase(tid);
++    const auto now = std::chrono::steady_clock::now();
++    for (auto it = removed_tasks.begin(); it != removed_tasks.end();) {
++        if (now - it->second >= kRemovedTaskGrace) it = removed_tasks.erase(it);
++        else ++it;
++    }
++    removed_tasks[tid] = now;
+     task_cards.erase(tid);
+     card_focus_tasks.erase(tid);
+     for (auto it = task_cards.begin(); it != task_cards.end();) {
+@@ -4088,6 +4100,9 @@
+     std::scoped_lock lock(windowsMutex);
+     auto it = tasks.find(tid);
+     if (it == tasks.end()) {
++        auto r = removed_tasks.find(tid);
++        if (r != removed_tasks.end() && std::chrono::steady_clock::now() - r->second < kRemovedTaskGrace)
++            return;   /* its teardown frames, after taskRemoved */
+         if (task_events_seen)
+             ALOGW("task %s (%s) seen in layers but never pushed by WMS; self-healed", tid.c_str(), aid.c_str());
+         auto &task = tasks[tid];
+--- a/hwcomposer/WaydroidWindow.cpp
++++ b/hwcomposer/WaydroidWindow.cpp
+@@ -181,6 +181,7 @@
+         if (mDisplay->forget_task(tid) && mDisplay->ctl->wl_alive.load())
+             wl_display_flush(mDisplay->ctl->display);
+     }
++    mDisplay->removed_tasks.erase(tid);
+     auto &task = mDisplay->tasks[tid];
+     task.appID = packageName;
+     task.component = componentName;
