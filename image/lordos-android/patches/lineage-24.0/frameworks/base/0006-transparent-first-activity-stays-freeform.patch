@@ -1,0 +1,38 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] desktop: a transparent first activity does not take an app out of the desktop
+
+Hand port of lineage-23.2 frameworks/base 0006 to Android 17, whose DesktopModeCompatPolicy also exempts
+privileged apps (behind a flag) and keeps a device-config ignore list. A task whose activities are all
+transparent left desktop windowing when the app asked for SYSTEM_ALERT_WINDOW, was platform-signed or
+privileged: fullscreen launch params, WM Shell's incompatible-task path, and resizeTask refused (only freeform
+tasks can be resized). VLC's StartActivity is such a trampoline (LordOS QA 2026-12-13, r15e).
+
+Only platform-signed transparent stacks (system modals) still leave the desktop; the ignore list still
+applies. Every other app task is a freeform window.
+---
+diff --git a/core/java/com/android/internal/policy/DesktopModeCompatPolicy.java b/core/java/com/android/internal/policy/DesktopModeCompatPolicy.java
+index 4f54998d8..965d0cbd1 100644
+--- a/core/java/com/android/internal/policy/DesktopModeCompatPolicy.java
++++ b/core/java/com/android/internal/policy/DesktopModeCompatPolicy.java
+@@ -156,15 +156,13 @@ public class DesktopModeCompatPolicy {
+         if (isPartOfDefaultHomePackageOrNoHomeAvailable(packageName, userId, className)) {
+             return true;
+         }
+-        // If all activities in task stack are transparent AND package has the relevant
+-        // fullscreen transparent permission OR is signed with platform key, safe to force out
+-        // of desktop.
+-        // TODO: b/458693972 - Replace with permission and manifest check.
++        // lordos-android: every app task is a freeform window of its own on the LordOS desktop,
++        // whatever its first activity looks like. A transparent first activity (a trampoline: VLC,
++        // launchers of games and banking apps) of an app that asks for SYSTEM_ALERT_WINDOW made
++        // the whole task fullscreen, never resizable (resizeTask refuses a fullscreen task). Only
++        // platform-signed transparent stacks (system modals) still leave the desktop.
+         return isTransparentTask(isActivityStackTransparent, numActivities)
+-                && (hasFullscreenTransparentPermission(packageName, userId, info)
+-                    || hasPlatformSignature(info)
+-                    || (Flags.enablePrivilegedAppTransparentWindowingExemptions()
+-                        && isPrivilegedApp(info)))
++                && hasPlatformSignature(info)
+                 && !mConfigTransparentExemptionIgnoreList.contains(packageName);
+     }
+ 
