@@ -605,6 +605,30 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 if [ "$hclosed" = 5 ] && [ "$RCN" = 0 ] && [ "$HEAL" = 0 ] && [ "$AGAIN" = 0 ]; then
                     log "PASS host close: 5 windows closed from LordOS, no reconnect, no window made again"
                 else log "FAIL host close: $hclosed of 5 closed from LordOS; reconnects $RCN, self-healed $HEAL, windows made again $AGAIN"; fi
+                # Fifty host closes in a tight loop: the close handler raced Android's taskRemoved, which freed the
+                # window under it on a binder thread (SIGSEGV in xdg_toplevel_handle_close, 24.0 build 17, the 4th of
+                # 5 closes; hwcomposer 0019 and 0020). The composer, surfaceflinger and system_server keep their pids
+                # and no tombstone is written. STRESS_CLOSES shortens it (tests of this script).
+                DA=$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.android.documentsui | tr -d '\r' | tail -1)
+                sh_ setprop waydroid.active_apps com.android.documentsui > /dev/null 2>&1 || true
+                P0=$(cpids) T0=$(tombs) sclosed=0 sn=0
+                while [ $sn -lt "${STRESS_CLOSES:-50}" ]; do
+                    sn=$((sn + 1))
+                    mark "stress-$sn"
+                    sh_ am start -W --windowingMode 5 -n "$DA" > /dev/null 2>&1 || true
+                    i=0; while [ $i -lt 30 ] && ! since "stress-$sn" | grep -q 'creating toplevel task=.* app=com.android.documentsui'; do sleep 0.1; i=$((i + 1)); done
+                    timeout -k 5 20 python3 -I "$UI" "$LSOCK" combo:125+16 >/dev/null 2>&1 || true
+                    i=0; while [ $i -lt 30 ] && sh_ am stack list | tr -d '\r' | grep -q ': com\.android\.documentsui/'; do sleep 0.1; i=$((i + 1)); done
+                    [ $i -lt 30 ] && sclosed=$((sclosed + 1))
+                done
+                sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
+                P1=$(cpids) T1=$(tombs)
+                if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ "$sclosed" = "$sn" ]; then
+                    log "PASS host close x$sn in a loop: all closed, composer stayed up ($P1), no tombstone"
+                else
+                    log "FAIL host close x$sn in a loop: $sclosed closed; before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?}"
+                    sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
+                fi
             else log "SKIP host close: no LordOS session to drive (remote.sock)"; fi
             # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
             # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
