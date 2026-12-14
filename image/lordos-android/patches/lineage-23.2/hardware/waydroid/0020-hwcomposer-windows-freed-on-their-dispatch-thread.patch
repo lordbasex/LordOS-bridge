@@ -1,0 +1,80 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: a window taken out of the table is freed on its dispatch thread
+
+Windows were freed wherever they left display->windows: on a binder thread when Android's taskRemoved
+arrived (forget_task), on the compose thread in hwc_set, on the dispatch thread in the close handler. The
+dispatch thread may be inside one of the window's handlers at that moment (close, configure, surface
+enter/leave), and freeing the window under it is a use after free: 24.0 build 17 died in
+xdg_toplevel_handle_close when taskRemoved freed the window between the handler's removeTask and its lock
+(the fourth of five host closes). Every erase from the table now hands the window to window_retire (0015),
+which frees it from a wl_display.sync callback on its connection's dispatch thread, after every event the
+compositor sent before, so no handler can hold it then; the callback takes windowsMutex, as the destructor
+touches the connection's layer table. A whole connection's windows (clear, clear_for_conn) are still freed at
+once: their dispatch thread is parked or joined then.
+---
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1047,7 +1047,16 @@ struct retired_window {
+     std::unique_ptr<window> w;
+ };
+ void retired_window_done(void *data, struct wl_callback *cb, uint32_t) {
+-    delete static_cast<retired_window *>(data);
++    auto *r = static_cast<retired_window *>(data);
++    {
++        /* its destructor touches the connection's layer table, which hwc_set
++         * changes under windowsMutex */
++        struct display *display = r->w && r->w->conn ? r->w->conn->dpy : nullptr;
++        std::unique_lock<decltype(display->windowsMutex)> lock;
++        if (display)
++            lock = std::unique_lock<decltype(display->windowsMutex)>(display->windowsMutex);
++        delete r;
++    }
+     wl_callback_destroy(cb);
+ }
+ const struct wl_callback_listener retired_window_listener = {
+@@ -4222,10 +4231,20 @@ void open_windows::publish_open_apps() {
+     published_apps = std::move(current);
+ }
+ 
++/* A window taken out of the table is not freed here: this may be another thread
++ * than its connection's dispatch thread (Android's taskRemoved on a binder
++ * thread, hwc_set on the compose thread), and that thread may be inside one of
++ * the window's handlers right now (a close, a configure, a surface enter):
++ * freeing it under the handler was a use after free (24.0 build 17, a host
++ * close racing taskRemoved). window_retire frees it on the dispatch thread,
++ * after every event the compositor sent before, so no handler holds it then. */
+ void open_windows::erase(const_iterator pos) {
+     struct display *display = pos->second->conn->dpy;
+     update([&](){
+-        windows.erase(pos);
++        auto it = windows.find(pos->first);
++        std::unique_ptr<window> w = std::move(it->second);
++        windows.erase(it);
++        window_retire(std::move(w));
+     });
+     /* Destroying a surface emits no wl_output leave, so recheck visibility
+      * here or the screen-power tracking stays "on" after the last window
+@@ -4253,7 +4272,9 @@ void open_windows::erase(const key_type& key) {
+     if (pos == windows.end())
+         return;
+     struct display *display = pos->second->conn->dpy;
++    std::unique_ptr<window> w = std::move(pos->second);
+     windows.erase(pos);
++    window_retire(std::move(w));            /* see erase(const_iterator) */
+     std::string windows_size_str = std::to_string(windows.size());
+     property_set("waydroid.open_windows", windows_size_str.c_str());
+     publish_open_apps();
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 79220b0..6893f53 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -644,7 +644,9 @@ class open_windows {
+             for (auto it = windows.begin(), end = windows.end(); it != end;) {
+                 if (pred(*it)) {
+                     display = it->second->conn->dpy;
++                    std::unique_ptr<window> w = std::move(it->second);
+                     it = windows.erase(it);
++                    window_retire(std::move(w));    /* see open_windows::erase */
+                 } else {
+                     ++it;
+                 }
