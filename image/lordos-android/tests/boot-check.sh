@@ -615,14 +615,24 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 while [ $sn -lt "${STRESS_CLOSES:-50}" ]; do
                     sn=$((sn + 1))
                     mark "stress-$sn"
-                    sh_ am start -W --windowingMode 5 -n "$DA" > /dev/null 2>&1 || true
-                    i=0; while [ $i -lt 30 ] && ! since "stress-$sn" | grep -q 'creating toplevel task=.* app=com.android.documentsui'; do sleep 0.1; i=$((i + 1)); done
+                    # as lord-droid app launch does: asleep, SurfaceFlinger composes nothing and no window maps
+                    sh_ cmd power wakeup > /dev/null 2>&1 || true
+                    sh_ am start -W --windowingMode 5 -n "$DA" > "$RES/stress-start.txt" 2>&1 || true
+                    i=0; while [ $i -lt 25 ] && ! since "stress-$sn" | grep -q 'creating toplevel task=.* app=com.android.documentsui'; do sleep 0.2; i=$((i + 1)); done
+                    sleep 1.5   # LordOS maps the new window and gives it the focus; ❖Q closes the focused one
                     timeout -k 5 20 python3 -I "$UI" "$LSOCK" combo:125+16 >/dev/null 2>&1 || true
-                    i=0; while [ $i -lt 30 ] && sh_ am stack list | tr -d '\r' | grep -q ': com\.android\.documentsui/'; do sleep 0.1; i=$((i + 1)); done
-                    [ $i -lt 30 ] && sclosed=$((sclosed + 1))
+                    i=0; while [ $i -lt 15 ] && sh_ am stack list | tr -d '\r' | grep -q ': com\.android\.documentsui/'; do sleep 0.2; i=$((i + 1)); done
+                    if [ $i -lt 15 ]; then sclosed=$((sclosed + 1))
+                    else   # not closed: start the next round from no task, as a fresh window is what takes the focus
+                        for t in $(sh_ am stack list | tr -d '\r' | sed -n 's/.*taskId=\([0-9]*\): com\.android\.documentsui\/.*/\1/p'); do
+                            sh_ am stack remove "$t" > /dev/null 2>&1 || true
+                        done
+                        sleep 1
+                    fi
                 done
                 sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
                 P1=$(cpids) T1=$(tombs)
+                since "stress-1" > "$RES/logcat-stress.txt" 2>/dev/null || true
                 if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ "$sclosed" = "$sn" ]; then
                     log "PASS host close x$sn in a loop: all closed, composer stayed up ($P1), no tombstone"
                 else
