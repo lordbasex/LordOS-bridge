@@ -509,3 +509,40 @@ pid_t droid_fork_stoppable(void) {
     }
     return p;
 }
+
+/* 1 when <dir><sub>/cgroup.freeze's first byte is '1' (no link followed) */
+static int freeze_says(const char *dir, const char *sub) {
+    char p[600], ch = 0;
+    int k = snprintf(p, sizeof p, "%s%s/cgroup.freeze", dir, sub);
+    if (k < 0 || (size_t)k >= sizeof p) return 0;
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    int r = read(fd, &ch, 1) == 1 && ch == '1';
+    close(fd);
+    return r;
+}
+
+int droid_paused_bits(const char *unit_cg) {
+    struct stat st;
+    if (!unit_cg || lstat(unit_cg, &st) || !S_ISDIR(st.st_mode)) return 0;
+    int bits = freeze_says(unit_cg, "") ? DROID_PAUSED_UNIT : 0;
+    char p[600];
+    int k = snprintf(p, sizeof p, "%s/android", unit_cg);
+    if (k > 0 && (size_t)k < sizeof p && !lstat(p, &st) && S_ISDIR(st.st_mode) && freeze_says(unit_cg, "/android"))
+        bits |= DROID_PAUSED_CHILD;
+    return bits;
+}
+
+int droid_child_thaw(const char *unit_cg) {
+    char p[600];
+    struct stat st;
+    int k = snprintf(p, sizeof p, "%s/android", unit_cg ? unit_cg : "");
+    if (!unit_cg || k < 0 || (size_t)k >= sizeof p || lstat(p, &st) || !S_ISDIR(st.st_mode)) return -1;
+    k = snprintf(p, sizeof p, "%s/android/cgroup.freeze", unit_cg);
+    if (k < 0 || (size_t)k >= sizeof p) return -1;
+    int fd = open(p, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    int ok = write(fd, "0", 1) == 1;
+    close(fd);
+    return ok ? 0 : -1;
+}
