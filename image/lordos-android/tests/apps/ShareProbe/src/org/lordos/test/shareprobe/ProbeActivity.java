@@ -26,6 +26,8 @@ public class ProbeActivity extends Activity {
     static final String TAG = "ShareProbe";
     /** am start ... --es org.lordos.test.shareprobe.SHARE <package>|chooser: share the picture right away */
     static final String EXTRA_SHARE = "org.lordos.test.shareprobe.SHARE";
+    /** am start ... --es org.lordos.test.shareprobe.SHARE_TEXT <package>: share a line of text (no stream) */
+    static final String EXTRA_SHARE_TEXT = "org.lordos.test.shareprobe.SHARE_TEXT";
     /** --es ...READ <name> / --es ...WRITE <name>: read (SHA-256) or write a file in /sdcard/LordOS as this app */
     static final String EXTRA_READ = "org.lordos.test.shareprobe.READ";
     static final String EXTRA_WRITE = "org.lordos.test.shareprobe.WRITE";
@@ -90,6 +92,8 @@ public class ProbeActivity extends Activity {
         } else if (i.getIntExtra(EXTRA_RECORD, 0) > 0) {
             int sec = Math.min(i.getIntExtra(EXTRA_RECORD, 0), 30);
             new Thread(() -> record(sec), "probe-record").start();
+        } else if (i.getStringExtra(EXTRA_SHARE_TEXT) != null) {
+            shareText(i.getStringExtra(EXTRA_SHARE_TEXT));
         } else if (i.getStringExtra(EXTRA_SHARE) != null) {
             String to = i.getStringExtra(EXTRA_SHARE);
             share("chooser".equals(to) ? null : to);
@@ -232,6 +236,24 @@ public class ProbeActivity extends Activity {
     }
 
     /** to: a package, or null for the chooser */
+    private void shareText(String to) {
+        String text = "LordOS share e2e text " + Long.toHexString(System.nanoTime()) + "\nsecond line, \u00e9\u00f1";
+        try {
+            long[] size = new long[1];
+            Log.i(TAG, "sharing text sha256=" + sha256(new java.io.ByteArrayInputStream(
+                    text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), size) + " to=" + to);
+        } catch (IOException | NoSuchAlgorithmException e) {
+            Log.w(TAG, "sharing text: " + e);
+            return;
+        }
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text)
+                .putExtra(Intent.EXTRA_SUBJECT, "e2e note")
+                .setPackage(to);
+        startActivity(send);
+    }
+
     private void share(String to) {
         File f;
         try {
