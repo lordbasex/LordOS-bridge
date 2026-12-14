@@ -269,6 +269,11 @@ if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.tx
     if [ "$SUI" = 0 ]; then log "PASS systemui: no crash since boot$( [ "$EARLY" = 1 ] && echo " (DocumentsUI opened as SystemUI started)")"
     else log "FAIL systemui: $SUI crash(es) since boot"
         grep -A3 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -E 'Exception|Error' | head -4 | sed 's/^/  /' | tee -a "$RES/summary.txt"; fi
+    # Waydroid's boot warnings that are no fault in LordOS (no container manager; no DMA-BUF heap by design) are
+    # neither logged as warnings nor posted as notifications (lineage-sdk 0002; LordOS QA 2026-12-14)
+    BW=$(grep -cE 'WayDroidService.*(integration is not functional|DMA-BUF system heap is missing)' "$RES/logcat-boot.txt" || true)
+    if [ "$BW" = 0 ]; then log "PASS boot warnings: no Waydroid integration / DMA-BUF heap warning"
+    else log "FAIL boot warnings: $BW Waydroid integration / DMA-BUF heap warning line(s)"; fi
 fi
 # A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
 # restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10). With --early,
@@ -363,6 +368,23 @@ if [ -f "$HERE/MediaProbe.apk" ]; then
         esac
         sh_ am force-stop $PKGM > /dev/null 2>&1 || true
     done
+    # R-3 (LordOS QA 2026-12-14): with the microphone not lent the capture stream is refused; the HAL retried the open
+    # on every read and a recorder crawled (42 s of recording, a 2.6 s file). Expected now: silence at real time, so
+    # 3 s of recording make a file of about 3 s, and the failure logged once, not per read.
+    mark media-muted
+    sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE record > /dev/null 2>&1 || true
+    i=0; while [ $i -lt 40 ] && ! since media-muted | grep -q "MediaProbe: record "; do sleep 1; i=$((i + 1)); done
+    since media-muted > "$RES/logcat-media-muted.txt" 2>/dev/null || true
+    MR=$(grep -o "MediaProbe: record .*" "$RES/logcat-media-muted.txt" | tail -1 | sed "s/^MediaProbe: record //")
+    ms=$(printf '%s\n' "$MR" | sed -n 's/.* ms=\([0-9]*\).*/\1/p')
+    nf=$(grep -c "start_input_stream failed" "$RES/logcat-media-muted.txt" || true)
+    case $MR in
+        ok*) if [ "${ms:-0}" -ge 2500 ] && [ "${nf:-0}" -le 2 ]; then
+                 log "PASS media record, microphone not lent: ${ms} ms of silence for 3 s recorded, open failure logged $nf time(s)"
+             else log "FAIL media record, microphone not lent: ${ms:-?} ms for 3 s recorded (want >= 2500), open failure logged $nf time(s): $MR"; fi ;;
+        *) log "FAIL media record, microphone not lent: ${MR:-no result in 40 s}" ;;
+    esac
+    sh_ am force-stop $PKGM > /dev/null 2>&1 || true
 else log "SKIP media: needs MediaProbe.apk here"; fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
@@ -497,6 +519,27 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             }
             if [ -f "$HERE/WindowProbe.apk" ]; then windowprobe_case
             else log "SKIP transparent start: needs WindowProbe.apk here"; fi
+            # An app that dies right after its window shows (VLC's own service crash on a cold start, LordOS QA
+            # 2026-12-14, C-1): the launch must end with 5 and the state file say launch_failed=<package> <time>, which
+            # LordOS reads to tell the person the app didn't open; the next good launch clears it
+            if [ -f "$HERE/CrashProbe.apk" ]; then
+                PKGC=org.lordos.test.crashprobe
+                "$LD" shell "$U" 'cat > /data/local/tmp/cp.apk' < "$HERE/CrashProbe.apk" 2>/dev/null
+                sh_ pm install -r /data/local/tmp/cp.apk > "$RES/crashprobe-install.txt" 2>&1 || true
+                sleep 2
+                "$LD" app "$U" launch $PKGC > "$RES/crashprobe.txt" 2>&1; CRC=$?
+                LF=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null)
+                case "$CRC:$LF" in
+                    "5:$PKGC "[0-9]*) log "PASS app closes as it opens: launch exit 5, state file launch_failed=$LF" ;;
+                    *) log "FAIL app closes as it opens: launch exit $CRC, launch_failed='${LF}' ($(tail -1 "$RES/crashprobe.txt"))" ;;
+                esac
+                "$LD" app "$U" launch com.android.documentsui > "$RES/crashprobe-after.txt" 2>&1; ARC=$?
+                LF2=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null)
+                if [ "$ARC" = 0 ] && [ -z "$LF2" ]; then log "PASS next launch: exit 0, launch_failed cleared"
+                else log "FAIL next launch: exit $ARC, launch_failed='${LF2}'"; fi
+                sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
+                sh_ pm uninstall $PKGC > /dev/null 2>&1 || true
+            else log "SKIP app closes as it opens: needs CrashProbe.apk here"; fi
             # SystemUI restarting with freeform windows open (as after a crash, or when it starts late on a first
             # boot): WM Shell gets the existing freeform tasks before its desk exists, and must not crash
             # ("Expected desk in display: 0", wmshell.main, QA 2026-12-13)
