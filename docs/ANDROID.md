@@ -588,6 +588,15 @@ Waydroid's container every Android app could reach it (no SELinux in a container
 - Waydroid's HAL leaves a connection behind after every failed input open, and retries several times a second while
   an app records with the microphone off. The proxy keeps at most 32 connections and, when full, closes the one quiet
   the longest (a playing stream is never quiet).
+- **Nothing waits on the proxy** (LordOS QA 2026-12-14, "stop failed"): a refused command is answered in the same
+  pass of the relay loop (measured under its seccomp filter by `tests/pulse_relay_test.c`: well under a millisecond,
+  also while the server has not answered the handshake), and the connection to the server is non-blocking: a server
+  whose accept queue is full makes the new client's connection close at once instead of stalling the one-threaded
+  relay for every client. The proxy logs why a client ended (client or server left, bad packet, microphone taken
+  back, too many connections) with its times when a command was refused or the handshake was never answered, and a
+  handshake the server took over 1 s to answer. On the Android side every wait of the pulse plugin has a deadline
+  (image patch external/alsa-plugins 0001: 2 s connect, 2 s stream state, 5 s operation) and the HAL's capture open
+  gives up after 2.5 s in all (hardware/waydroid 0023), then records silence as with the microphone off.
 
 Measured:
 
