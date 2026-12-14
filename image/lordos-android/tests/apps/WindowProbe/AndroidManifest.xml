@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TEST — not for release. WindowProbe: boot-check's app with a transparent start activity (a trampoline, as
+     VLC's StartActivity and many launchers of games and banking apps), and an app window that cannot be resized
+     and keeps a portrait orientation. Each activity logs its window size under the logcat tag WindowProbe. Signed
+     with the AOSP test key; never part of an image. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lordos.test.windowprobe">
+    <!-- VLC asks for it, and with a transparent first activity it made Android's desktop treat the task as a
+         system modal (fullscreen, not resizable); the probe asks for it too, so the case covers that path -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <application
+        android:label="WindowProbe (TEST)"
+        android:allowBackup="false"
+        android:hasCode="true">
+        <activity android:name=".StartActivity"
+            android:label="WindowProbe (TEST)"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".MainActivity"
+            android:label="WindowProbe (TEST)"
+            android:exported="false" />
+        <!-- its own task: not resizable, portrait only -->
+        <activity android:name=".FixedActivity"
+            android:label="WindowProbe fixed (TEST)"
+            android:taskAffinity="org.lordos.test.windowprobe.fixed"
+            android:resizeableActivity="false"
+            android:screenOrientation="portrait"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -158,6 +158,12 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
   container with a fixed argv and no shell, and an install counts only when Android then lists exactly the
   requested versionCode. While either runs, the state file carries `busy=install`, so the lifecycle never freezes or
   stops Android mid-install.
+- **An app that closes as it opens**: `lord-droid app <uid> launch <package>` (what a launcher entry's
+  `lord-droid-wm launch` reaches through the control socket) watches the app's process for 3 s after Android shows
+  it. Gone by then (VLC's own service crash on a cold start, LordOS QA 2026-12-14, C-1), the launch exits 5 and the
+  state file carries `launch_failed=<package> <unix seconds>` until the next launch, so LordOS can show "the app
+  didn't open" instead of waiting for a window. No new root verb: the same file LordOS reads for
+  `lord.android.state`.
 - **`lord-fdroid --apk` is mandatory** in lord-server before anything goes to root: the APK's package, versionCode
   and signer certificate SHA-256 must equal the verified index's V line. The signer is the one Android 16 verifies
   (v3.1 for SDK 36, else v3, else v2, else v1); the index's signer may also equal one of the older certificates of
@@ -582,6 +588,15 @@ Waydroid's container every Android app could reach it (no SELinux in a container
 - Waydroid's HAL leaves a connection behind after every failed input open, and retries several times a second while
   an app records with the microphone off. The proxy keeps at most 32 connections and, when full, closes the one quiet
   the longest (a playing stream is never quiet).
+- **Nothing waits on the proxy** (LordOS QA 2026-12-14, "stop failed"): a refused command is answered in the same
+  pass of the relay loop (measured under its seccomp filter by `tests/pulse_relay_test.c`: well under a millisecond,
+  also while the server has not answered the handshake), and the connection to the server is non-blocking: a server
+  whose accept queue is full makes the new client's connection close at once instead of stalling the one-threaded
+  relay for every client. The proxy logs why a client ended (client or server left, bad packet, microphone taken
+  back, too many connections) with its times when a command was refused or the handshake was never answered, and a
+  handshake the server took over 1 s to answer. On the Android side every wait of the pulse plugin has a deadline
+  (image patch external/alsa-plugins 0001: 2 s connect, 2 s stream state, 5 s operation) and the HAL's capture open
+  gives up after 2.5 s in all (hardware/waydroid 0023), then records silence as with the microphone off.
 
 Measured:
 

@@ -22,11 +22,12 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
+KEEP=0 WARM=0 EARLY=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
 while [ $# -gt 0 ]; do
     case $1 in
         --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
         --microg-push) MGPUSH=1 ;;
+        --early) EARLY=1 ;;   # open DocumentsUI from the moment SystemUI runs (retried each second until it opens), before boot_completed (a session opening apps at once)
         --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
         *) echo "unknown $1" >&2; exit 2 ;;
     esac
@@ -58,6 +59,9 @@ lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$
           && log "LordOS screenshot lordos-$1.png" || true; }
 coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
 sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
+# A marker in Android's log, and the log since the last one with that name (case-local log, whatever the clocks say)
+mark() { sh_ log -t LordOSCheck "mark $1" > /dev/null 2>&1 || true; }
+since() { sh_ logcat -d | awk -v m="LordOSCheck: mark $1" 'index($0, m) { n = NR; delete L } { L[NR] = $0 } END { for (i = n; i <= NR; i++) if (i in L) print L[i] }'; }
 [ ! -e "$HOMEDIR/COORD-droid-busy" ] || { echo "another agent holds $HOMEDIR/COORD-droid-busy; not touching Android" >&2; exit 3; }
 [ -x "$LD" ] || { echo "$LD missing (build-host.sh test-boot installs it)" >&2; exit 2; }
 
@@ -194,9 +198,14 @@ T0=$(date +%s.%N)
 "$LD" start $NATIVE $MW $MICROG "$U"
 log "started: $LD start $NATIVE $MW $MICROG $U"
 BOOT=""
-i=0
+i=0 EARLY_DONE=0
 while [ $i -lt 300 ]; do
     if [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOT=$(echo "$(date +%s.%N) - $T0" | bc); break; fi
+    if [ "$EARLY" = 1 ] && [ "$EARLY_DONE" = 0 ] && [ -n "$(sh_ pidof com.android.systemui 2>/dev/null | tr -d '\r')" ]; then
+        EARLY_DONE=1; echo "t=${i}s SystemUI up: launching DocumentsUI" >> "$RES/early.txt"
+        ( t=0; until "$LD" app "$U" launch com.android.documentsui >> "$RES/early.txt" 2>&1 || [ $t -ge 120 ]; do
+              t=$((t + 1)); sleep 1; done; echo "launched after ${t} retries" >> "$RES/early.txt" ) &
+    fi
     systemctl is-active -q "lordos-android-$U.service" || break
     # logd lives only as long as this boot: keep its latest contents (all buffers, crash included), so a
     # service that makes init reboot (critical process, apexd) still leaves its abort message
@@ -249,16 +258,134 @@ if home_up; then
     log "PASS home: org.lordos.home resumed"
     shot home
     lshot home
+elif [ "$EARLY" = 1 ] && sh_ dumpsys activity activities | grep -q 'ActivityRecord{[^}]* org\.lordos\.home/'; then
+    # With --early, DocumentsUI was opened on purpose during boot and may be the top resumed activity
+    log "PASS home: org.lordos.home started (DocumentsUI, opened early, is on top: $(head -1 "$RES/home.txt" | sed 's/^ *//'))"
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+# SystemUI must not crash in the first session (QA 2026-12-13: "Expected desk in display: 0" in wmshell.main on a
+# first boot); later cases kill the composer on purpose, so this looks only at the boot so far
+if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.txt" ]; then
+    SUI=$(grep -A2 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -c 'Process: com.android.systemui' || true)
+    if [ "$SUI" = 0 ]; then log "PASS systemui: no crash since boot$( [ "$EARLY" = 1 ] && echo " (DocumentsUI opened as SystemUI started)")"
+    else log "FAIL systemui: $SUI crash(es) since boot"
+        grep -A3 'FATAL EXCEPTION' "$RES/logcat-boot.txt" | grep -E 'Exception|Error' | head -4 | sed 's/^/  /' | tee -a "$RES/summary.txt"; fi
+    # Waydroid's boot warnings that are no fault in LordOS (no container manager; no DMA-BUF heap by design) are
+    # neither logged as warnings nor posted as notifications (lineage-sdk 0002; LordOS QA 2026-12-14)
+    BW=$(grep -cE 'WayDroidService.*(integration is not functional|DMA-BUF system heap is missing)' "$RES/logcat-boot.txt" || true)
+    if [ "$BW" = 0 ]; then log "PASS boot warnings: no Waydroid integration / DMA-BUF heap warning"
+    else log "FAIL boot warnings: $BW Waydroid integration / DMA-BUF heap warning line(s)"; fi
+fi
 # A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
-# restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10)
+# restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10). With --early,
+# DocumentsUI (and the desktop wallpaper task its freeform window brings) was opened in this boot on purpose.
 if [ "$WARM" = 1 ]; then
     sleep 5
     sh_ dumpsys activity recents > "$RES/recents-at-boot.txt" 2>/dev/null || true
-    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE '^(org\.lordos\.home|com\.android\.settings)([.:]|$)' | sort -u | tr '\n' ' ')
+    EXCL='org\.lordos\.home|com\.android\.settings'; [ "$EARLY" = 1 ] && EXCL="$EXCL|com\.android\.documentsui|com\.android\.wm\.shell\.desktop_wallpaper"
+    RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE "^($EXCL)([.:]|\$)" | sort -u | tr '\n' ' ')
     if [ -z "$RT" ]; then log "PASS no task restore: no app task came back from the last run"
     else log "FAIL no task restore: restored at boot: $RT"; fi
 fi
+
+# Sound (LordOS QA 2026-12-13, A-1: no Android app had sound; the 64-bit libasound looked for its pulse plugin in
+# /vendor/lib/hw, which a 64-bit-only image does not have). ShareProbe plays a tone through AudioTrack: the audio HAL
+# must open pcm_out and the person's sound server must see a new playback stream through lord-droid's relay. Then the
+# microphone, lent with mic-on: pcm_in must open, AudioRecord must get frames and the server must see a capture
+# stream. A silent image cannot pass. Needs ShareProbe.apk next to this script and pw-dump on the host.
+PKGP=org.lordos.test.shareprobe
+pwstreams() { as_person env XDG_RUNTIME_DIR="/run/user/$U" pw-dump 2>/dev/null | grep -c "\"media.class\": \"$1\"" || true; }
+if [ ! -f "$HERE/ShareProbe.apk" ] || ! command -v pw-dump > /dev/null; then
+    log "SKIP sound: needs ShareProbe.apk here and pw-dump on the host"
+elif ! as_person env XDG_RUNTIME_DIR="/run/user/$U" pw-dump > /dev/null 2>&1; then
+    log "SKIP sound: no sound server in the person's session"
+else
+    "$LD" shell "$U" 'cat > /data/local/tmp/sp.apk' < "$HERE/ShareProbe.apk" 2>/dev/null
+    sh_ pm install -r /data/local/tmp/sp.apk > "$RES/sound-install.txt" 2>&1 || true
+    sh_ pm grant $PKGP android.permission.RECORD_AUDIO > /dev/null 2>&1 || true
+    sh_ appops set $PKGP RECORD_AUDIO allow > /dev/null 2>&1 || true
+    # Right after the install audioserver may not know the app's uid yet ("NPC::validateUidPackagePair: uid not
+    # found", AudioTrack -22; seen on a slow first boot): try again then, up to three times
+    for try in 1 2 3; do
+        sh_ logcat -c > /dev/null 2>&1 || true
+        O0=$(pwstreams Stream/Output/Audio)
+        sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.TONE 6 > /dev/null 2>&1 || true
+        sleep 4
+        O1=$(pwstreams Stream/Output/Audio)
+        sleep 5
+        sh_ logcat -d > "$RES/logcat-sound.txt" 2>/dev/null || true
+        grep -q 'validateUidPackagePair: uid not found' "$RES/logcat-sound.txt" || break
+        echo "sound try $try: audioserver did not know the probe's uid yet" >> "$RES/sound-install.txt"
+        sh_ am force-stop $PKGP > /dev/null 2>&1 || true
+        sleep 5
+    done
+    PF=$(grep -c 'Failed to open pcm_out' "$RES/logcat-sound.txt" || true)
+    PLAYED=$(sed -n 's/.*ShareProbe: tone done frames=[0-9]* played=\([0-9]*\).*/\1/p' "$RES/logcat-sound.txt" | tail -1)
+    if [ "$PF" = 0 ] && [ "${PLAYED:-0}" -gt 0 ] && [ "$O1" -gt "$O0" ]; then
+        log "PASS sound: pcm_out opened, ${PLAYED} frames played, the host saw a playback stream ($O0 -> $O1)"
+    else log "FAIL sound: pcm_out failures $PF, frames played ${PLAYED:-none}, host playback streams $O0 -> $O1"; fi
+    "$LD" mic-on "$U" > /dev/null 2>&1 || true
+    sleep 2
+    sh_ logcat -c > /dev/null 2>&1 || true
+    I0=$(pwstreams Stream/Input/Audio)
+    sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.RECORD 6 > /dev/null 2>&1 || true
+    sleep 4
+    I1=$(pwstreams Stream/Input/Audio)
+    sleep 5
+    sh_ logcat -d > "$RES/logcat-mic.txt" 2>/dev/null || true
+    "$LD" mic-off "$U" > /dev/null 2>&1 || true
+    MF=$(grep -c 'Failed to open pcm_in' "$RES/logcat-mic.txt" || true)
+    GOT=$(sed -n 's/.*ShareProbe: record done frames=\([0-9]*\).*/\1/p' "$RES/logcat-mic.txt" | tail -1)
+    if [ "$MF" = 0 ] && [ "${GOT:-0}" -gt 0 ] && [ "$I1" -gt "$I0" ]; then
+        log "PASS microphone: pcm_in opened, ${GOT} frames recorded, the host saw a capture stream ($I0 -> $I1)"
+    else log "FAIL microphone: pcm_in failures $MF, frames recorded ${GOT:-none}, host capture streams $I0 -> $I1"; fi
+    sh_ am force-stop $PKGP > /dev/null 2>&1 || true
+fi
+
+# Media (LordOS QA 2026-12-13, R-1): MediaRecorder gave 0-byte files ("start failed: -2147483648"), SoundPool could not
+# load a sound and MediaCodec reported NO_MEMORY: Codec2's linear buffers came from the "system" DMA-BUF heap, which
+# the container does not have (debug.stagefright.c2-poolmask now takes them from gralloc's BLOB buffers). MediaProbe:
+# record 3 s of the lent microphone to .m4a and decode it back; load and play a short WAV with SoundPool; encode 30
+# H.264 frames and decode them. Needs MediaProbe.apk next to this script.
+PKGM=org.lordos.test.mediaprobe
+if [ -f "$HERE/MediaProbe.apk" ]; then
+    "$LD" shell "$U" 'cat > /data/local/tmp/mp.apk' < "$HERE/MediaProbe.apk" 2>/dev/null
+    sh_ pm install -r /data/local/tmp/mp.apk > "$RES/media-install.txt" 2>&1 || true
+    sh_ pm grant $PKGM android.permission.RECORD_AUDIO > /dev/null 2>&1 || true
+    sh_ appops set $PKGM RECORD_AUDIO allow > /dev/null 2>&1 || true
+    sleep 3
+    for c in record soundpool avc; do
+        [ "$c" = record ] && { "$LD" mic-on "$U" > /dev/null 2>&1 || true; sleep 2; }
+        mark "media-$c"
+        sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE $c > /dev/null 2>&1 || true
+        i=0; while [ $i -lt 40 ] && ! since "media-$c" | grep -q "MediaProbe: $c "; do sleep 1; i=$((i + 1)); done
+        since "media-$c" > "$RES/logcat-media-$c.txt" 2>/dev/null || true
+        [ "$c" = record ] && { "$LD" mic-off "$U" > /dev/null 2>&1 || true; }
+        MR=$(grep -o "MediaProbe: $c .*" "$RES/logcat-media-$c.txt" | tail -1 | sed "s/^MediaProbe: $c //")
+        case $MR in
+            ok*) log "PASS media $c: $MR" ;;
+            *) log "FAIL media $c: ${MR:-no result in 40 s}"
+               grep -E 'DMABUFHEAPS|cannot allocate|NO_MEMORY|unable to load' "$RES/logcat-media-$c.txt" | head -2 | sed 's/^/  media: /' | tee -a "$RES/summary.txt" || true ;;
+        esac
+        sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+    done
+    # R-3 (LordOS QA 2026-12-14): with the microphone not lent the capture stream is refused; the HAL retried the open
+    # on every read and a recorder crawled (42 s of recording, a 2.6 s file). Expected now: silence at real time, so
+    # 3 s of recording make a file of about 3 s, and the failure logged once, not per read.
+    mark media-muted
+    sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE record > /dev/null 2>&1 || true
+    i=0; while [ $i -lt 40 ] && ! since media-muted | grep -q "MediaProbe: record "; do sleep 1; i=$((i + 1)); done
+    since media-muted > "$RES/logcat-media-muted.txt" 2>/dev/null || true
+    MR=$(grep -o "MediaProbe: record .*" "$RES/logcat-media-muted.txt" | tail -1 | sed "s/^MediaProbe: record //")
+    ms=$(printf '%s\n' "$MR" | sed -n 's/.* ms=\([0-9]*\).*/\1/p')
+    nf=$(grep -c "start_input_stream failed" "$RES/logcat-media-muted.txt" || true)
+    case $MR in
+        ok*) if [ "${ms:-0}" -ge 2500 ] && [ "${nf:-0}" -le 2 ]; then
+                 log "PASS media record, microphone not lent: ${ms} ms of silence for 3 s recorded, open failure logged $nf time(s)"
+             else log "FAIL media record, microphone not lent: ${ms:-?} ms for 3 s recorded (want >= 2500), open failure logged $nf time(s): $MR"; fi ;;
+        *) log "FAIL media record, microphone not lent: ${MR:-no result in 40 s}" ;;
+    esac
+    sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+else log "SKIP media: needs MediaProbe.apk here"; fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
 sleep 10
@@ -326,6 +453,109 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                       else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" (host != "" ? "; sized by the LordOS session:" host : "") }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
             sh_ logcat -d | grep -E 'first frame|opened at .* display: asking for|the host asked for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            # A transparent start activity (LordOS QA 2026-12-13, r15e: VLC's StartActivity, an app asking for
+            # SYSTEM_ALERT_WINDOW): Android's desktop took it for a system modal, the task stayed fullscreen and every
+            # resizeTask was refused (frameworks/base 0006). WindowProbe opens the same way: its task must be freeform,
+            # a resize through LordOS's hook (lord-droid app resize, N2) must be accepted and reach the app and the
+            # LordOS window (hwcomposer 0016 logs "task <id>: window WxH"). Then its portrait-only, not resizable
+            # window must still be a freeform window inside the display. Needs WindowProbe.apk next to this script.
+            windowprobe_case() {   # a function: its set -- leaves the script's arguments alone
+                PKGW=org.lordos.test.windowprobe
+                "$LD" shell "$U" 'cat > /data/local/tmp/wp.apk' < "$HERE/WindowProbe.apk" 2>/dev/null
+                sh_ pm install -r /data/local/tmp/wp.apk > "$RES/windowprobe-install.txt" 2>&1 || true
+                wtask() {   # <affinity regex> -> "id mode left top right bottom" of that app's task
+                    sh_ dumpsys activity activities > "$RES/activities-windowprobe.txt" 2>/dev/null || true
+                    awk -v a="$1" '/^ *\* Task\{/ { t = ($0 ~ ("A=[0-9]+:" a "[ }]")); if (t) { id = $0; sub(/.*Task\{[0-9a-f]* #/, "", id); sub(/ .*/, "", id)
+                            m = ($0 ~ /mode=freeform/) ? "freeform" : "other" } }
+                        t && /mBounds=Rect\(/ { b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - /, " ", b); gsub(/[^0-9-]+/, " ", b); print id, m, b; exit }' \
+                        "$RES/activities-windowprobe.txt"
+                }
+                mark windowprobe
+                "$LD" app "$U" launch $PKGW > "$RES/windowprobe.txt" 2>&1 || true
+                sleep 10
+                set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
+                WID=$1 WM=$2 WW=$(( $5 - $3 )) WH=$(( $6 - $4 ))
+                since windowprobe > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
+                # the policy decides at every launch; whether the task then stays freeform depends on the desk's
+                # state, so the decision itself is checked too
+                INC=$(grep -cE "handleIncompatibleTaskLaunch taskId=$WID |windowprobe.*exempt from desktop" "$RES/logcat-windowprobe.txt" || true)
+                if [ "$WM" = freeform ] && [ "${INC:-0}" = 0 ]; then
+                    log "PASS transparent start: WindowProbe (transparent first activity) in a freeform task, ${WW}x${WH}"
+                    NW=$(( WW - 160 )) NH=$(( WH - 100 )); [ $NW -lt 400 ] && NW=400; [ $NH -lt 300 ] && NH=300
+                    "$LD" app "$U" resize $PKGW $NW $NH >> "$RES/windowprobe.txt" 2>&1 || true
+                    sleep 5
+                    set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
+                    RW=$(( $5 - $3 )) RH=$(( $6 - $4 ))
+                    since windowprobe > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
+                    REF=$(grep -c "resizeTask not allowed on task=Task{[0-9a-f]* #$WID " "$RES/logcat-windowprobe.txt" || true)
+                    APP=$(grep -o 'WindowProbe: size main [0-9]*x[0-9]*' "$RES/logcat-windowprobe.txt" | tail -1 | sed 's/.* //')
+                    HW=$(grep -o "hwcomposer: task $WID: window [0-9]*x[0-9]*" "$RES/logcat-windowprobe.txt" | tail -1 | sed 's/.* //')
+                    if [ "${REF:-0}" = 0 ] && [ "$RW" = "$NW" ] && [ "$RH" = "$NH" ] && [ -n "$HW" ] && [ "$HW" = "${NW}x${NH}" ]; then
+                        log "PASS transparent start resize: ${WW}x${WH} -> ${RW}x${RH} accepted; the app lays out at ${APP:-?}, the LordOS window is $HW"
+                    else log "FAIL transparent start resize: asked ${NW}x${NH}, task ${RW}x${RH}, refusals ${REF:-?}, app ${APP:-?}, LordOS window ${HW:-none}"; fi
+                else log "FAIL transparent start: WindowProbe's task ${WID}: ${WM}, ${WW}x${WH}; Android took it for a desktop-incompatible task ${INC:-?} time(s)"; fi
+                sh_ am force-stop $PKGW > /dev/null 2>&1 || true
+                # portrait only and resizeableActivity=false: Android's desktop still gives it a freeform window, sized
+                # for its orientation, and letterboxes the app when the window is resized
+                sh_ am start -n $PKGW/.FixedActivity > /dev/null 2>&1 || true
+                sleep 8
+                set -- $(wtask 'org\.lordos\.test\.windowprobe\.fixed') x x 0 0 0 0
+                FID=$1 FM=$2 FL=$3 FTp=$4 FR=$5 FB_=$6 FW=$(( $5 - $3 )) FH=$(( $6 - $4 ))
+                DSZ=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+                set -- $DSZ 0 0
+                # and a resize: Android accepts it for a freeform task and letterboxes the app inside
+                mark windowfixed
+                sh_ am task resize "$FID" "$FL" "$FTp" $(( FL + 480 )) $(( FTp + 520 )) >> "$RES/windowprobe.txt" 2>&1 || true
+                sleep 4
+                since windowfixed > "$RES/logcat-windowfixed.txt" 2>/dev/null || true
+                FREF=$(grep -c 'resizeTask not allowed' "$RES/logcat-windowfixed.txt" || true)
+                if [ "$FM" = freeform ] && [ "$FL" -ge 0 ] && [ "$FTp" -ge 0 ] && [ "$FR" -le "$1" ] && [ "$FB_" -le "$2" ] && [ "$FW" -ge 220 ] && [ "$FH" -ge 220 ]; then
+                    log "PASS fixed window: portrait-only, not resizable app in a freeform task ${FW}x${FH} inside the $1x$2 display ($( [ "$FH" -gt "$FW" ] && echo portrait || echo landscape)); resize refusals ${FREF:-?}"
+                    set -- $(wtask 'org\.lordos\.test\.windowprobe\.fixed') x x 0 0 0 0
+                    echo "  fixed after a resize to 480x520: task $(( $5 - $3 ))x$(( $6 - $4 )), app $(grep -o 'WindowProbe: size fixed [0-9]*x[0-9]*' "$RES/logcat-windowfixed.txt" | tail -1 | sed 's/.* //')" | tee -a "$RES/summary.txt"
+                else log "FAIL fixed window: mode ${FM}, bounds ${FL},${FTp} ${FW}x${FH} on a $1x$2 display"; fi
+                sh_ logcat -d | grep -o 'WindowProbe: size fixed [0-9]*x[0-9]*' | tail -1 | sed 's/^/  fixed: /' | tee -a "$RES/summary.txt" || true
+                sh_ am force-stop $PKGW > /dev/null 2>&1 || true
+            }
+            if [ -f "$HERE/WindowProbe.apk" ]; then windowprobe_case
+            else log "SKIP transparent start: needs WindowProbe.apk here"; fi
+            # An app that dies right after its window shows (VLC's own service crash on a cold start, LordOS QA
+            # 2026-12-14, C-1): the launch must end with 5 and the state file say launch_failed=<package> <time>, which
+            # LordOS reads to tell the person the app didn't open; the next good launch clears it
+            if [ -f "$HERE/CrashProbe.apk" ]; then
+                PKGC=org.lordos.test.crashprobe
+                "$LD" shell "$U" 'cat > /data/local/tmp/cp.apk' < "$HERE/CrashProbe.apk" 2>/dev/null
+                sh_ pm install -r /data/local/tmp/cp.apk > "$RES/crashprobe-install.txt" 2>&1 || true
+                sleep 2
+                CRC=0; "$LD" app "$U" launch $PKGC > "$RES/crashprobe.txt" 2>&1 || CRC=$?
+                LF=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
+                case "$CRC:$LF" in
+                    "5:$PKGC "[0-9]*) log "PASS app closes as it opens: launch exit 5, state file launch_failed=$LF" ;;
+                    *) log "FAIL app closes as it opens: launch exit $CRC, launch_failed='${LF}' ($(tail -1 "$RES/crashprobe.txt"))" ;;
+                esac
+                ARC=0; "$LD" app "$U" launch com.android.documentsui > "$RES/crashprobe-after.txt" 2>&1 || ARC=$?
+                LF2=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
+                if [ "$ARC" = 0 ] && [ -z "$LF2" ]; then log "PASS next launch: exit 0, launch_failed cleared"
+                else log "FAIL next launch: exit $ARC, launch_failed='${LF2}'"; fi
+                sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
+                sh_ pm uninstall $PKGC > /dev/null 2>&1 || true
+            else log "SKIP app closes as it opens: needs CrashProbe.apk here"; fi
+            # SystemUI restarting with freeform windows open (as after a crash, or when it starts late on a first
+            # boot): WM Shell gets the existing freeform tasks before its desk exists, and must not crash
+            # ("Expected desk in display: 0", wmshell.main, QA 2026-12-13)
+            SP=$(sh_ pidof com.android.systemui | tr -d '\r')
+            if [ -n "$SP" ]; then
+                sh_ logcat -b crash -c > /dev/null 2>&1 || true
+                sh_ kill "$SP" > /dev/null 2>&1 || true
+                sleep 20
+                sh_ logcat -d -b crash > "$RES/systemui-restart.txt" 2>/dev/null || true
+                SN=$(sh_ pidof com.android.systemui | tr -d '\r')
+                if grep -q 'Process: com.android.systemui' "$RES/systemui-restart.txt"; then
+                    log "FAIL systemui restart: it crashed with freeform windows open"
+                    grep -E 'Exception|Error' "$RES/systemui-restart.txt" | head -3 | sed 's/^/  /' | tee -a "$RES/summary.txt"
+                elif [ -z "$SN" ] || [ "$SN" = "$SP" ]; then log "FAIL systemui restart: no new SystemUI (${SN:-none})"
+                else log "PASS systemui restart: SystemUI came back with freeform windows open, no crash"; fi
+            fi
             # closing an app's window must not take the composer down: it crashed in snapshot_inactive_app_window
             # when the closed task's card had no layers left (hwcomposer 0009), and surfaceflinger, zygote and
             # system_server restarted with it. Five times: open DocumentsUI, remove its task as closing its window
@@ -350,6 +580,66 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 log "FAIL close window: composer or system services restarted (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
                 sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
             fi
+            # Closing from LordOS (the red button, here the session's ❖Q on the front window: an xdg_toplevel.close)
+            # made the composer reconnect to the session ("last toplevel closed by compositor, forcing wayland
+            # reconnect") and re-create the closed task's window from its last frames ("never pushed by WMS;
+            # self-healed", "creating toplevel task=N"; LordOS QA 2026-12-13, r15e; hwcomposer 0017 and
+            # persist.waydroid.reconnect_on_close=false). Five closes: zero reconnects, zero windows made again.
+            if [ -f "$UI" ] && [ -S "$LSOCK" ]; then
+                hclosed=0 RCN=0 HEAL=0 AGAIN=0
+                for n in 1 2 3 4 5; do
+                    "$LD" app "$U" launch com.android.documentsui >> "$RES/host-close.txt" 2>&1 || true
+                    sleep 6
+                    tid=$(sh_ am stack list | tr -d '\r' | sed -n 's/.*taskId=\([0-9]*\): com\.android\.documentsui.*/\1/p' | head -1)
+                    [ -n "$tid" ] || continue
+                    mark hostclose
+                    timeout -k 5 20 python3 -I "$UI" "$LSOCK" combo:125+16 >/dev/null 2>&1 || true
+                    sleep 5
+                    since hostclose > "$RES/logcat-host-close-$n.txt" 2>/dev/null || true
+                    if ! sh_ am stack list | tr -d '\r' | grep -q "taskId=$tid:"; then hclosed=$((hclosed + 1))
+                    else sh_ am stack remove "$tid" > /dev/null 2>&1 || true; fi
+                    RCN=$((RCN + $(grep -c 'forcing wayland reconnect\|Wayland client was disconnected' "$RES/logcat-host-close-$n.txt" || true)))
+                    HEAL=$((HEAL + $(grep -c "task $tid (.*never pushed by WMS" "$RES/logcat-host-close-$n.txt" || true)))
+                    AGAIN=$((AGAIN + $(grep -c "creating toplevel task=$tid " "$RES/logcat-host-close-$n.txt" || true)))
+                done
+                if [ "$hclosed" = 5 ] && [ "$RCN" = 0 ] && [ "$HEAL" = 0 ] && [ "$AGAIN" = 0 ]; then
+                    log "PASS host close: 5 windows closed from LordOS, no reconnect, no window made again"
+                else log "FAIL host close: $hclosed of 5 closed from LordOS; reconnects $RCN, self-healed $HEAL, windows made again $AGAIN"; fi
+                # Fifty host closes in a tight loop: the close handler raced Android's taskRemoved, which freed the
+                # window under it on a binder thread (SIGSEGV in xdg_toplevel_handle_close, 24.0 build 17, the 4th of
+                # 5 closes; hwcomposer 0019 and 0020). The composer, surfaceflinger and system_server keep their pids
+                # and no tombstone is written. STRESS_CLOSES shortens it (tests of this script).
+                DA=$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.android.documentsui | tr -d '\r' | tail -1)
+                sh_ setprop waydroid.active_apps com.android.documentsui > /dev/null 2>&1 || true
+                P0=$(cpids) T0=$(tombs) sclosed=0 sn=0
+                while [ $sn -lt "${STRESS_CLOSES:-50}" ]; do
+                    sn=$((sn + 1))
+                    mark "stress-$sn"
+                    # as lord-droid app launch does: asleep, SurfaceFlinger composes nothing and no window maps
+                    sh_ cmd power wakeup > /dev/null 2>&1 || true
+                    sh_ am start -W --windowingMode 5 -n "$DA" > "$RES/stress-start.txt" 2>&1 || true
+                    i=0; while [ $i -lt 25 ] && ! since "stress-$sn" | grep -q 'creating toplevel task=.* app=com.android.documentsui'; do sleep 0.2; i=$((i + 1)); done
+                    sleep 1.5   # LordOS maps the new window and gives it the focus; ❖Q closes the focused one
+                    timeout -k 5 20 python3 -I "$UI" "$LSOCK" combo:125+16 >/dev/null 2>&1 || true
+                    i=0; while [ $i -lt 15 ] && sh_ am stack list | tr -d '\r' | grep -q ': com\.android\.documentsui/'; do sleep 0.2; i=$((i + 1)); done
+                    if [ $i -lt 15 ]; then sclosed=$((sclosed + 1))
+                    else   # not closed: start the next round from no task, as a fresh window is what takes the focus
+                        for t in $(sh_ am stack list | tr -d '\r' | sed -n 's/.*taskId=\([0-9]*\): com\.android\.documentsui\/.*/\1/p'); do
+                            sh_ am stack remove "$t" > /dev/null 2>&1 || true
+                        done
+                        sleep 1
+                    fi
+                done
+                sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
+                P1=$(cpids) T1=$(tombs)
+                since "stress-1" > "$RES/logcat-stress.txt" 2>/dev/null || true
+                if [ -n "$P0" ] && [ "$P0" = "$P1" ] && [ "${T0:-0}" = "${T1:-0}" ] && [ "$sclosed" = "$sn" ]; then
+                    log "PASS host close x$sn in a loop: all closed, composer stayed up ($P1), no tombstone"
+                else
+                    log "FAIL host close x$sn in a loop: $sclosed closed; before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?}"
+                    sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
+                fi
+            else log "SKIP host close: no LordOS session to drive (remote.sock)"; fi
             # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
             # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
             for app in org.woheller69.level:org.woheller69.level-35 org.schabi.newpipe:org.schabi.newpipe-1017; do
@@ -370,6 +660,28 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 fi
                 sh_ am force-stop "$pkg" > /dev/null 2>&1 || true
             done
+            # Level repaints all the time: the composer's connection was ended every 75-140 s with "wl_display error
+            # 2: no memory" (lord-server caps a wl_region at 16384 add/subtract requests, and the composer refilled
+            # one region every frame; hwcomposer 0013), and the window came back under a new id and took the focus
+            # (LordOS QA 2026-12-13, N-3). Five minutes of Level in front: no display error, no reconnect, its window
+            # made once, and lord-server's fds for this session bounded. LEVEL_SECS shortens it (tests of this script).
+            if [ -f "$HERE/org.woheller69.level-35.apk" ]; then
+                LSV=$(pgrep -u "$PERSON" -x lord-server | head -1)
+                F0=$( [ -n "$LSV" ] && ls "/proc/$LSV/fd" | wc -l || echo 0)
+                sh_ logcat -c > /dev/null 2>&1 || true
+                "$LD" app "$U" launch org.woheller69.level > "$RES/level-long.txt" 2>&1 || true
+                sleep "${LEVEL_SECS:-300}"
+                sh_ logcat -d -s hwcomposer:V wayland-hwc:V > "$RES/logcat-level-long.txt" 2>/dev/null || true
+                F1=$( [ -n "$LSV" ] && ls "/proc/$LSV/fd" | wc -l || echo 0)
+                NM=$(grep -c 'error 2: no memory' "$RES/logcat-level-long.txt" || true)
+                RC=$(grep -c 'rebound wayland globals\|Wayland client was disconnected' "$RES/logcat-level-long.txt" || true)
+                TL=$(grep -c 'creating toplevel task=.* app=org.woheller69.level' "$RES/logcat-level-long.txt" || true)
+                MADE=$(sed -n 's/.*get_wl_buffer: \([0-9]*\) wl_buffers created.*/\1/p' "$RES/logcat-level-long.txt" | tail -1)
+                if [ "$NM" = 0 ] && [ "$RC" = 0 ] && [ "$TL" -le 1 ] && [ $((F1 - F0)) -lt 32 ]; then
+                    log "PASS level ${LEVEL_SECS:-300} s: no display error or reconnect, window made once ($TL), lord-server fds $F0 -> $F1, ${MADE:-?} wl_buffers made"
+                else log "FAIL level ${LEVEL_SECS:-300} s: no-memory errors $NM, reconnects $RC, windows made $TL, lord-server fds $F0 -> $F1"; fi
+                sh_ am force-stop org.woheller69.level > /dev/null 2>&1 || true
+            fi
             # A busy compositor must not break Android's windows: with 6-7 windows on a GPU-less VM lord-server paints
             # 300-400 ms per frame without reading, the hwcomposer's socket filled, and the EAGAIN was fatal: every
             # window recreated with a new id, or none served any more (LordOS QA B9; external/wayland 0001, hwcomposer
@@ -380,6 +692,8 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 APPS=$(sh_ cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
                     | tr -d '\r' | sed -n 's|/.*||p' | grep -vE '^(org\.lordos\.|com\.android\.settings$)' | sort -u | head -7)
                 TL0=$(sh_ logcat -d | grep -c 'creating toplevel' || true)
+                # earlier cases (Level 300 s) may have reconnected already: count only what this case adds
+                mark busy
                 ( for n in 1 2 3 4; do kill -STOP "$LS"; sleep 2; kill -CONT "$LS"; sleep 1; done ) &
                 for pkg in $APPS; do "$LD" app "$U" launch "$pkg" >> "$RES/busy.txt" 2>&1 & sleep 1; done
                 wait
@@ -388,13 +702,14 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 "$LD" app "$U" launch com.android.settings >> "$RES/busy.txt" 2>&1 || true
                 sleep 8
                 sh_ logcat -d > "$RES/logcat-busy.txt" 2>/dev/null || true
-                ERR=$(grep -cE 'Error sending request|Wayland client was disconnected|rebound wayland globals|display in error' "$RES/logcat-busy.txt" || true)
+                since busy > "$RES/logcat-busy-case.txt" 2>/dev/null || true
+                ERR=$(grep -cE 'Error sending request|Wayland client was disconnected|rebound wayland globals|display in error' "$RES/logcat-busy-case.txt" || true)
                 TL1=$(grep -c 'creating toplevel' "$RES/logcat-busy.txt" || true)
                 if [ "${ERR:-0}" = 0 ] && [ "${TL1:-0}" -gt "${TL0:-0}" ]; then
                     log "PASS busy compositor: $(echo $APPS | wc -w) apps opened under a stopped compositor, no send error or reconnect, windows still made ($TL0 -> $TL1 toplevels)"
                 else
                     log "FAIL busy compositor: $ERR send errors/reconnects, toplevels $TL0 -> $TL1"
-                    grep -E 'Error sending request|disconnected|rebound|display in error' "$RES/logcat-busy.txt" | head -5 | sed 's/^/  wl: /' | tee -a "$RES/summary.txt" || true
+                    grep -E 'Error sending request|disconnected|rebound|display in error' "$RES/logcat-busy-case.txt" | head -5 | sed 's/^/  wl: /' | tee -a "$RES/summary.txt" || true
                 fi
                 for pkg in $APPS; do sh_ am force-stop "$pkg" > /dev/null 2>&1 || true; done
             else log "SKIP busy compositor: no lord-server of $PERSON (headless session) on this VM"; fi
@@ -421,7 +736,9 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             # for the restarted composer's display size and task HAL). Kill the composer, let Android bring its
             # display back, open DocumentsUI, and its freeform bounds must stay inside the display and under 90 % of it.
             HWC=$(cpids | tr ' ' '\n' | sed -n 's/^hwc=//p' | head -1)
+            ntomb() { sh_ 'ls /data/tombstones 2>/dev/null | grep -c "^tombstone_[0-9]*$"' | tr -d '\r'; }
             if [ -n "$HWC" ]; then
+                TC0=$(ntomb)
                 sh_ kill -SEGV "$HWC" > /dev/null 2>&1 || true
                 n=0; until [ "$(sh_ getprop sys.boot_completed | tr -d '\r')" = 1 ] && [ -n "$(cpids | grep -o 'hwc=[0-9]*')" ] \
                     && [ "$(cpids | sed -n 's/.*hwc=\([0-9]*\).*/\1/p')" != "$HWC" ] || [ $n -ge 60 ]; do n=$((n + 2)); sleep 2; done
@@ -448,6 +765,12 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                         print "FAIL after composer crash: window " w "x" h " at " $3 "," $4 " on a " $1 "x" $2 " display"
                     else print "PASS after composer crash: window " w "x" h " inside the " $1 "x" $2 " display" }' | while read -r line; do log "$line"; done
                 sh_ logcat -d | grep -E 'fit waits|asking for|first frame' | tail -4 | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+                # the kill above makes one tombstone; a second one is the restarted composer (or another process)
+                # crashing on its own (VM 155, r15d: xdg_toplevel_handle_configure 0.6 s after the provoked crash)
+                TC1=$(ntomb)
+                if [ -n "$TC0" ] && [ -n "$TC1" ] && [ "$TC1" -le $((TC0 + 1)) ]; then
+                    log "PASS after composer crash: only the provoked crash ($TC0 -> $TC1 tombstones)"
+                else log "FAIL after composer crash: another crash besides the provoked one (${TC0:-?} -> ${TC1:-?} tombstones)"; fi
             else log "FAIL after composer crash: no composer pid"; fi
         fi
         grep -iE 'UnknownHost|ENETUNREACH|Network is unreachable|SSLHandshake' "$RES/logcat-fdroid.txt" | head -3 | sed 's/^/  fdroid net error: /' | tee -a "$RES/summary.txt"

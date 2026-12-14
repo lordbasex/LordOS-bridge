@@ -50,7 +50,23 @@ public final class ReceiveActivity extends Activity {
         final Intent in = getIntent();
         final List<Uri> uris = streams(in);
         if (uris.isEmpty()) {
-            finish();
+            /* Share -> LordOS of text only (a link, a note): one .txt file in ~/Android/Received, by the same outbox
+             * and the same notice as files (LordOS QA 2026-12-13, N-7) */
+            final byte[] text = in != null && Intent.ACTION_SEND.equals(in.getAction())
+                    ? ShareRules.textBytes(in.getCharSequenceExtra(Intent.EXTRA_TEXT)) : null;
+            if (text == null) {
+                finish();
+                return;
+            }
+            final String name = ShareRules.textFileName(in.getStringExtra(Intent.EXTRA_SUBJECT));
+            new Thread(() -> {
+                try {
+                    receiveText(text, name);
+                } catch (Throwable t) {
+                    Log.w(TAG, "receive failed: " + t);
+                }
+                runOnUiThread(this::finish);
+            }, TAG).start();
             return;
         }
         /* the activity stays (invisible) until the copy is done: the read grants live as long as it does */
@@ -137,6 +153,32 @@ public final class ReceiveActivity extends Activity {
             throw new IOException("rename: " + e.getMessage());
         }
         Log.i(TAG, "received " + names.size() + " file(s) for LordOS");
+    }
+
+    private void receiveText(byte[] text, String name) throws IOException {
+        File outbox = new File(getFilesDir(), "outbox");
+        if (!outbox.isDirectory() && !outbox.mkdirs()) throw new IOException("no outbox");
+        removeStale(outbox);
+        String id = OutboxIndex.newId(new SecureRandom());
+        File tmp = new File(outbox, ".tmp-" + id);
+        if (!tmp.mkdir()) throw new IOException("no batch folder");
+        try (FileOutputStream os = new FileOutputStream(new File(tmp, "0"))) {
+            os.write(text);
+        }
+        List<String> names = new ArrayList<>();
+        names.add(name);
+        File idx = new File(tmp, OutboxIndex.INDEX);
+        try (FileOutputStream os = new FileOutputStream(idx)) {
+            os.write(OutboxIndex.render(names).getBytes(StandardCharsets.UTF_8));
+            os.getFD().sync();
+        }
+        try {
+            Os.rename(tmp.getPath(), new File(outbox, id).getPath());
+        } catch (ErrnoException e) {
+            removeTree(tmp);
+            throw new IOException("rename: " + e.getMessage());
+        }
+        Log.i(TAG, "received text (" + text.length + " bytes) for LordOS");
     }
 
     /** What the sending app calls the file (OpenableColumns.DISPLAY_NAME), else the URI's last segment. */

@@ -49,6 +49,42 @@ public final class ShareRules {
     public static final long FILE_MAX = 2L << 30;
     public static final long TOTAL_MAX = 4L << 30;
 
+    /** Shared text (Share -> LordOS with EXTRA_TEXT and no stream) becomes one .txt file in ~/Android/Received. */
+    public static final int TEXT_MAX_BYTES = 1 << 20;
+    public static final String TEXT_DEFAULT_NAME = "Shared text";
+    private static final int TEXT_NAME_MAX_CHARS = 60;
+
+    /**
+     * The file name for shared text: the share's subject (EXTRA_SUBJECT) when it has one, on one line, at most 60
+     * characters, else "Shared text"; always ending in ".txt". The host cleans every name again (share_name_clean).
+     */
+    public static String textFileName(String subject) {
+        String n = subject == null ? "" : subject;
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n.length() && b.length() < TEXT_NAME_MAX_CHARS; ) {
+            int c = n.codePointAt(i);
+            i += Character.charCount(c);
+            if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || (c >= 0x80 && c < 0xa0)) c = ' ';
+            if (c == ' ' && (b.length() == 0 || b.charAt(b.length() - 1) == ' ')) continue;
+            b.appendCodePoint(c);
+        }
+        String t = b.toString().trim();
+        while (t.startsWith(".")) t = t.substring(1).trim();
+        if (t.isEmpty()) t = TEXT_DEFAULT_NAME;
+        if (!t.toLowerCase(java.util.Locale.ROOT).endsWith(".txt")) t = t + ".txt";
+        return t;
+    }
+
+    /** The text as UTF-8, cut at TEXT_MAX_BYTES on a character boundary; null when there is no text. */
+    public static byte[] textBytes(CharSequence text) {
+        if (text == null || text.length() == 0) return null;
+        byte[] all = text.toString().getBytes(StandardCharsets.UTF_8);
+        if (all.length <= TEXT_MAX_BYTES) return all;
+        int n = TEXT_MAX_BYTES;
+        while (n > 0 && (all[n] & 0xC0) == 0x80) n--;
+        return java.util.Arrays.copyOf(all, n);
+    }
+
     /** Our own packages: never offered as a share target of a LordOS drop. */
     public static final String SELF = "org.lordos.share";
     public static final String TARGET_SELF = "org.lordos.share.target";

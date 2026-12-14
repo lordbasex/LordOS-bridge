@@ -1,0 +1,91 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: a window closed from LordOS is not read after Android removes its task
+
+xdg_toplevel_handle_close asks Android to remove the task and then takes windowsMutex through the window.
+Android's taskRemoved can arrive on another thread first and, for a task without a connection of its own,
+forget_task frees the window at once: the handler then locked a mutex through freed memory and the composer
+died (SIGSEGV in recursive_mutex::lock from xdg_toplevel_handle_close; LordOS boot-check, 24.0 build 17,
+the fourth of five closes from LordOS; the same code in 23.2, port of lineage-24.0 0023). The handler copies the task and app IDs before removeTask, uses the
+display it already holds, and erases the window only if it is still the one in the table.
+---
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -837,17 +837,21 @@
+ {
+     struct window *window = (struct window *)data;
+     struct display *display = window->conn->dpy;
++    /* removeTask below can make Android's taskRemoved free this window on another thread before we get
++     * here again (a task without a connection of its own: forget_task erases it at once), so nothing
++     * after it may read the window: what is needed is copied now. */
++    const std::string taskID = window->taskID, appID = window->appID;
+ 
+     ALOGI("compositor closed toplevel task=%s app=%s",
+-          window->taskID.c_str(), window->appID.c_str());
++          taskID.c_str(), appID.c_str());
+ 
+     // simulate user input to restart idle timeout (TODO: find a better way)
+-    send_key_event(window->conn->dpy, 0, WL_KEYBOARD_KEY_STATE_PRESSED);
+-    send_key_event(window->conn->dpy, 0, WL_KEYBOARD_KEY_STATE_RELEASED);
++    send_key_event(display, 0, WL_KEYBOARD_KEY_STATE_PRESSED);
++    send_key_event(display, 0, WL_KEYBOARD_KEY_STATE_RELEASED);
+ 
+     if (display->task != nullptr) {
+-        if (window->taskID != "none") {
+-            if (window->taskID == "0") {
++        if (taskID != "none") {
++            if (taskID == "0") {
+                 property_set("waydroid.active_apps", "none");
+                 display->task->removeAllVisibleRecentTasks();
+             } else {
+@@ -855,7 +859,7 @@
+                 {
+                     std::scoped_lock lock(display->windowsMutex);
+                     for (const auto& [tid, card] : display->task_cards) {
+-                        if (card != window->taskID) continue;
++                        if (card != taskID) continue;
+                         auto task = display->tasks.find(tid);
+                         if (task != display->tasks.end()) {
+                             task->second.closing = true;
+@@ -865,21 +869,21 @@
+                     }
+                 }
+                 for (int task : members) display->task->removeTask(task);
+-                display->task->removeTask(stoi(window->taskID));
++                display->task->removeTask(stoi(taskID));
+             }
+         }
+     }
+ 
+-    std::scoped_lock lock(window->conn->dpy->windowsMutex);
++    std::scoped_lock lock(display->windowsMutex);
+     std::string key;
+-    if (window->taskID != "0" && window->taskID != "none") {
+-        key = window->taskID;
++    if (taskID != "0" && taskID != "none") {
++        key = taskID;
+         /* Two-phase close: the card is gone host-side, but the task entry
+          * stays marked closing until WMS confirms with taskRemoved, so
+          * teardown frames (or a reused task ID) can't recreate it. */
+         auto &task = display->tasks[key];
+         if (task.appID.empty())
+-            task.appID = window->appID;
++            task.appID = appID;
+         task.closing = true;
+         task.closing_since = std::chrono::steady_clock::now();
+ 
+@@ -890,9 +894,12 @@
+         if (detach_task_conn(display, (uint32_t)stoul(key)))
+             return;
+     } else {
+-        key = window->appID;
++        key = appID;
+     }
+-    display->windows.erase(key);
++    /* only this window: taskRemoved may have erased it, and a new window may hold the key since */
++    auto own = display->windows.find(key);
++    if (own != display->windows.end() && own->second.get() == window)
++        display->windows.erase(own);
+ 
+     /* The shell may have dropped the app entry backing this connection
+      * (qtmir authorizes clients only at connect time), never presenting our

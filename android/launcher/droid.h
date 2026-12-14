@@ -228,6 +228,20 @@ int droid_pkg_version(const char *out, const char *pkg, unsigned long long *vc);
 int droid_pkg_listed(const char *out, const char *pkg);
 /* the state file's text with every busy= line dropped and, if busy, "busy=install\n" added → its length, or -1 */
 long droid_state_busy(const char *in, size_t n, int busy, char *out, size_t cap);
+/* An app that LordOS launched and whose process was gone right after Android showed it (`app launch` watches it for
+ * DROID_LAUNCH_WATCH_S: VLC's own service crash on a cold start, LordOS QA 2026-12-14, C-1). <run>/launchfail holds
+ * "<package> <unix seconds>"; write_state copies it into the state file's launch_failed= line, so LordOS (which reads
+ * that file for lord.android.state) can tell the person the app didn't open instead of waiting for a window. */
+#define DROID_LAUNCH_FAIL_FILE "launchfail"
+#define DROID_LAUNCH_WATCH_S   3
+#define DROID_LAUNCH_DIED      5           /* `app launch`'s exit code when the app's process was gone after the watch */
+/* "<package> <1..12 digits>" → 1, else 0 */
+int droid_launchfail_ok(const char *v);
+/* <run>/launchfail's value when it is well-formed (copied into v, at most n bytes) → 1, else 0 */
+int droid_launchfail_marker(const char *run, char *v, size_t n);
+/* the state file's text with every launch_failed= line dropped and, if val is not NULL, "launch_failed=<val>\n"
+ * added → its length, or -1 */
+long droid_state_launchfail(const char *in, size_t n, const char *val, char *out, size_t cap);
 /* the fixed argv (no shell) for one step: DROID_APP_STEP_* with the container's pid; a = size or package →
  * argc, or -1 */
 enum { DROID_APP_STEP_INSTALL, DROID_APP_STEP_VERSION, DROID_APP_STEP_SYSTEM, DROID_APP_STEP_LISTED, DROID_APP_STEP_UNINSTALL };
@@ -251,6 +265,9 @@ int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
  * several). lord-droid start --locale writes it then: Android takes persist.sys.locale as its configuration, but
  * writes system_locales only on a user switch or a locale change by the person (QA 2026-12-13: null on 16 and 17). */
 int droid_locales_unset(const char *out, size_t n);
+/* fork() for a supervisor helper child: in the child SIGTERM and SIGINT are back at their defaults (the supervisor's
+ * on_term only sets a flag, so a child that kept it would sit out its retries through `lord-droid stop`). */
+pid_t droid_fork_stoppable(void);
 /* Which process is Android's, beyond its name (cmdline is writable by the process itself: a native process in the
  * container's pid namespace could name itself system_server or org.lordos.home). status: /proc/<pid>/status text
  * as the host sees it (n bytes, need not end in NUL); its Uid: line (real, effective, saved, fs) must be four equal

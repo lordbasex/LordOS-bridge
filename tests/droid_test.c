@@ -9,6 +9,9 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <sys/sysmacros.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -110,6 +113,33 @@ static void t_loop(void) {
     CHECK(droid_loop_backoff_ms(0) == 10 && droid_loop_backoff_ms(1) == 20 && droid_loop_backoff_ms(6) == 640 && droid_loop_backoff_ms(20) == 640);
 }
 
+
+/* The supervisor's stop handler: it only sets a flag */
+static volatile sig_atomic_t test_stop_req;
+static void test_on_term(int s) { (void)s; test_stop_req = 1; }
+
+/* A child that sits in the locale seed's retries (10 tries, 3 s apart) gets SIGTERM, as at `lord-droid stop`:
+ * returns 1 when it ended on that signal within 2 s, 0 when it was still running (then it is killed) */
+static int seed_child_stops(int stoppable) {
+    pid_t p = stoppable ? droid_fork_stoppable() : fork();
+    if (p == 0) {
+        for (int k = 0; k < 10; k++) sleep(3);
+        _exit(1);
+    }
+    if (p < 0) return -1;
+    struct timespec d = { 0, 100000000 };
+    nanosleep(&d, NULL);                        /* the child is in its sleep */
+    kill(p, SIGTERM);
+    int st = 0;
+    for (int i = 0; i < 20; i++) {
+        if (waitpid(p, &st, WNOHANG) == p) return WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM;
+        nanosleep(&d, NULL);
+    }
+    kill(p, SIGKILL);
+    waitpid(p, NULL, 0);
+    return 0;
+}
+
 int main(void) {
     /* readiness: dropped while Android restarts its system services, set again once they and the launcher are back */
     CHECK(droid_ready_next(1, 1, 0, 0) == 1);
@@ -125,6 +155,16 @@ int main(void) {
     CHECK(droid_locales_unset("nullx\n", 6) == 0);
     CHECK(droid_locales_unset("Null\n", 5) == 0);
     CHECK(droid_locales_unset("nul", 3) == 0);
+    {   /* the locale seed's child ends at a stop instead of sitting out its retries */
+        struct sigaction sa = { .sa_handler = test_on_term }, old_term, old_int;
+        sigaction(SIGTERM, &sa, &old_term);
+        sigaction(SIGINT, &sa, &old_int);
+        CHECK(seed_child_stops(0) == 0);        /* a plain fork keeps the flag-only handler: the bug */
+        CHECK(seed_child_stops(1) == 1);
+        CHECK(test_stop_req == 0);
+        sigaction(SIGTERM, &old_term, NULL);
+        sigaction(SIGINT, &old_int, NULL);
+    }
     CHECK(droid_ready_next(0, 1, 4242, 0) == 1);
     CHECK(droid_ready_next(0, 1, 4242, 4242) == 0);       /* the old launcher, still dying */
     CHECK(droid_ready_next(0, 1, 4343, 4242) == 1);
@@ -595,6 +635,38 @@ int main(void) {
         CHECK(droid_state_busy(s1, strlen(s1), 0, sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nshared=on\n"));
         CHECK(droid_state_busy("", 0, 0, sb, sizeof sb) == 0 && !sb[0]);
         CHECK(droid_state_busy(s0, strlen(s0), 1, sb, 20) == -1);
+        /* launch_failed= (C-1: the launched app's process gone right after its window) */
+        CHECK(droid_launchfail_ok("org.videolan.vlc 1765689712"));
+        CHECK(droid_launchfail_ok("a.b 1"));
+        CHECK(!droid_launchfail_ok("org.videolan.vlc"));
+        CHECK(!droid_launchfail_ok("org.videolan.vlc "));
+        CHECK(!droid_launchfail_ok(" 12"));
+        CHECK(!droid_launchfail_ok("vlc 12"));
+        CHECK(!droid_launchfail_ok("org.a.b 12x"));
+        CHECK(!droid_launchfail_ok("org.a.b 1234567890123"));
+        CHECK(!droid_launchfail_ok("org.a.b 12 3"));
+        CHECK(!droid_launchfail_ok("org.a.b\n12"));
+        CHECK(!droid_launchfail_ok(NULL));
+        const char *s2 = "pid=9\nlaunch_failed=org.a.b 5\nbusy=install\n";
+        CHECK(droid_state_launchfail(s2, strlen(s2), "org.c.d 7", sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nbusy=install\nlaunch_failed=org.c.d 7\n"));
+        CHECK(droid_state_launchfail(s2, strlen(s2), NULL, sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nbusy=install\n"));
+        CHECK(droid_state_launchfail(s0, strlen(s0), "org.c.d 7", sb, 30) == -1);
+        CHECK(droid_state_launchfail("", 0, NULL, sb, sizeof sb) == 0 && !sb[0]);
+        {
+            char rd[] = "/tmp/droid-lf-XXXXXX", fp[64], lv[64];
+            CHECK(mkdtemp(rd) != NULL);
+            snprintf(fp, sizeof fp, "%s/%s", rd, DROID_LAUNCH_FAIL_FILE);
+            CHECK(!droid_launchfail_marker(rd, lv, sizeof lv));
+            FILE *lf = fopen(fp, "w");
+            if (lf) { fputs("org.videolan.vlc 1765689712\n", lf); fclose(lf); }
+            CHECK(droid_launchfail_marker(rd, lv, sizeof lv) && !strcmp(lv, "org.videolan.vlc 1765689712"));
+            CHECK(!droid_launchfail_marker(rd, lv, 10));
+            lf = fopen(fp, "w");
+            if (lf) { fputs("org.videolan.vlc; rm -rf / 1\n", lf); fclose(lf); }
+            CHECK(!droid_launchfail_marker(rd, lv, sizeof lv));
+            unlink(fp);
+            rmdir(rd);
+        }
         const char *av[24];
         CHECK(droid_app_argv(DROID_APP_STEP_INSTALL, "42", "1000", av, 24) == 11);
         CHECK(!strcmp(av[0], "/usr/bin/nsenter") && !strcmp(av[2], "42") && !strcmp(av[3], "-a") &&
