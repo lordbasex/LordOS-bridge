@@ -1,5 +1,5 @@
 {
- "built": "2026-12-13",
+ "built": "2026-12-14",
  "sequence": 1,
  "list_bytes": 193595,
  "list_cap": 262144,
@@ -48,9 +48,9 @@
    "hops": [
     "200 https://www.whatsapp.com/android/current/WhatsApp.apk"
    ],
-   "size": 174638550,
-   "sha256": "746867528554699d6f5ae39f3c7444d980ea1361c1ed6f050705bfd6f6114643",
-   "version_code": 264907516,
+   "size": 175188041,
+   "sha256": "e94c6984e76cae8fddcd4e30fa3ecc25aec7734a7ac5df186f4fdc9e9c3df9f3",
+   "version_code": 264908149,
    "min_sdk": 23,
    "abis": [
     "arm64-v8a",
@@ -69,7 +69,7 @@
    ],
    "pin": "pinned signer",
    "pin_basis": "vendor-published",
-   "icon": "bitmap res/lxg.webp (density 640), 256 colours",
+   "icon": "bitmap res/lxr.webp (density 640), 256 colours",
    "icon_bytes": 2651,
    "trademark": "owner cited: https://www.whatsapp.com/legal/terms-of-service"
   },
@@ -374,16 +374,16 @@
    "id": "mullvad",
    "ok": true,
    "captures": [
-    "2026.12"
+    "2026.13"
    ],
-   "url": "https://cdn.mullvad.net/app/android/releases/2026.12/MullvadVPN-2026.12.apk",
+   "url": "https://cdn.mullvad.net/app/android/releases/2026.13/MullvadVPN-2026.13.apk",
    "hops": [
     "302 https://mullvad.net/en/download/app/apk/latest",
-    "200 https://cdn.mullvad.net/app/android/releases/2026.12/MullvadVPN-2026.12.apk"
+    "200 https://cdn.mullvad.net/app/android/releases/2026.13/MullvadVPN-2026.13.apk"
    ],
-   "size": 39008494,
-   "sha256": "0ad70b89b2b48bb0b1ae29115eee57d75277ffeccf95a0d3db98945d740a6d9e",
-   "version_code": 26129000,
+   "size": 40915294,
+   "sha256": "f951c950c4b71f0c95521528a8389f11c2b38c1cff7719fd1ef6bc718ca052a3",
+   "version_code": 26139000,
    "min_sdk": 28,
    "abis": [
     "arm64-v8a",
@@ -679,19 +679,19 @@
    "id": "wire",
    "ok": true,
    "captures": [
-    "v4.39.0",
-    "com.wire.android-v4.39.0-56291-prod-compatrelease.apk"
+    "v4.40.0",
+    "com.wire.android-v4.40.0-59243-prod-compatrelease.apk"
    ],
-   "url": "https://github.com/wireapp/wire-android/releases/download/v4.39.0/com.wire.android-v4.39.0-56291-prod-compatrelease.apk",
+   "url": "https://github.com/wireapp/wire-android/releases/download/v4.40.0/com.wire.android-v4.40.0-59243-prod-compatrelease.apk",
    "hops": [
     "302 https://github.com/wireapp/wire-android/releases/latest",
-    "200 https://github.com/wireapp/wire-android/releases/expanded_assets/v4.39.0",
-    "302 https://github.com/wireapp/wire-android/releases/download/v4.39.0/com.wire.android-v4.39.0-56291-prod-compatrelease.apk",
-    "200 https://release-assets.githubusercontent.com/github-production-release-asset/269319743/33e740a5-963f-4a90-b272-5beda1aba2f6"
+    "200 https://github.com/wireapp/wire-android/releases/expanded_assets/v4.40.0",
+    "302 https://github.com/wireapp/wire-android/releases/download/v4.40.0/com.wire.android-v4.40.0-59243-prod-compatrelease.apk",
+    "200 https://release-assets.githubusercontent.com/github-production-release-asset/269319743/b04f26b9-ef1d-4e54-9e38-932a05cbe5cb"
    ],
-   "size": 124534261,
-   "sha256": "3dbc1eb6612ca7f47793cda0a7d72177af61e8e3e8e16863a731f67d6eb07b7b",
-   "version_code": 100256291,
+   "size": 127753829,
+   "sha256": "7c80623fcff465fb83ac0baf718ec820ed7756d94ff417851c50ee27be28cbc8",
+   "version_code": 100259243,
    "min_sdk": 26,
    "abis": [
     "arm64-v8a",

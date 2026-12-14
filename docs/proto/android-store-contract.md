@@ -28,7 +28,7 @@ docs/proto/store-install-design.md (option A, approved 2026-12-08 with hardening
 - Only F-Droid (`https://f-droid.org/repo`) and IzzyOnDroid (`https://apt.izzysoft.de/fdroid/repo`), fingerprints
   from `store/src/store.c`, both on by default. No added repositories, Aurora, Google Play card, F-Droid client or
   other source.
-- Compat: x86_64 or no native code, minSdk ≤ 36 (Android 16), APK ≤ 2 GiB; ARM-only apps "won't run" for now.
+- Compat: x86_64 or no native code, minSdk ≤ 37 (Android 17; 36 / Android 16 until 2026-12-14), APK ≤ 2 GiB; ARM-only apps "won't run" for now.
 
 ## lord-fdroid
 
@@ -36,9 +36,9 @@ docs/proto/store-install-design.md (option A, approved 2026-12-08 with hardening
   (store/fdroid/fdindex.h).
 - `lord-fdroid --entry <cert sha256>`: stdin entry.jar → one N line.
 - `lord-fdroid --apk`: stdin the APK → `P\t<package>\t<versionCode>\t<signer sha256>\t<minSdk or -1>\t<lineage>\n`,
-  exit 0; exit 3 bad input, 4 sandbox, 5 refused. Signer: the one Android 16 (SDK 36) verifies — the v3.1 signer
-  whose SDK range contains 36, else the v3 one, else v2, else v1 (more than one v2 signer, or two v3/v3.1 signers
-  covering 36, refused). Lineage: empty, or up to 8 comma-separated SHA-256s (64 lowercase hex, distinct, never the
+  exit 0; exit 3 bad input, 4 sandbox, 5 refused. Signer: the one Android 17 (SDK 37) verifies — the v3.1 signer
+  whose SDK range contains 37, else the v3 one, else v2, else v1 (more than one v2 signer, or two v3/v3.1 signers
+  covering 37, refused). Lineage: empty, or up to 8 comma-separated SHA-256s (64 lowercase hex, distinct, never the
   signer), oldest first: the certificates older than the signer in its proof-of-rotation from which every link up to
   the signer verified (RSA PKCS#1 v1.5 SHA-256/512; DSA/ECDSA/PSS links stay unverified and cut the list there).
   Every other signer the APK carries (each v3.1 / v3 signer of any SDK range, the v2 signer, the v1 signer) must be

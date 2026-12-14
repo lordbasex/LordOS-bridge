@@ -71,11 +71,13 @@ needs through the open fd 0 with lseek + read: the end of central directory, the
 APK Signing Block (pairs ≤ 64, a v2/v3/v3.1 value ≤ 2 MiB), AndroidManifest.xml (≤ 4 MiB inflated) and, when there
 is one, the v1 PKCS#7 (≤ 1 MiB).
 
-**The signer** (field 3) is the certificate Android 16 (SDK 36) verifies: the v3.1 (0x1b93ad61, key rotation for SDK
-33+) signer whose `[minSdk, maxSdk]` contains 36, else the v3 (0xf05368c0) signer whose range contains 36, else v2's
+**The signer** (field 3) is the certificate Android 17 (SDK 37) verifies: the v3.1 (0x1b93ad61, key rotation for SDK
+33+) signer whose `[minSdk, maxSdk]` contains 37, else the v3 (0xf05368c0) signer whose range contains 37, else v2's
 (0x7109871a), else the one META-INF/*.RSA|DSA|EC. A v3/v3.1 list may hold up to 8 signers (one per SDK range; signed
-and unsigned ranges equal; two covering 36 refused); v2 exactly one. A v2/v3/v3.1 ID twice is refused unless both
-values are the same bytes (WhatsApp 2.26 ships its v3.1 entry twice; Android reads the first).
+and unsigned ranges equal; two covering 37 refused); v2 exactly one. A v2/v3/v3.1 ID twice is refused unless both
+values are the same bytes (WhatsApp 2.26 ships its v3.1 entry twice; Android reads the first). A v3.2 entry (0x70e1c89f, the
+hybrid ML-DSA scheme) is refused: Android 17 verifies it before v3.1 (flag `apk_pqc_hybrid_signing`, enabled read-only
+in our LineageOS 24.0 image) and would bind its signer, which this reader can't verify (since 2026-12-14).
 
 **The lineage** (field 6): when the chosen v3/v3.1 signer carries a proof-of-rotation (attribute 0x3ba06f8c), the
 SHA-256s of the certificates older than the signer, oldest first, comma-separated, at most 8 — only those from which
@@ -86,13 +88,13 @@ a wrong link signature, a link whose signed algorithm isn't its parent's, a cert
 certificates, a lineage version other than 1, two lineage attributes, a last certificate that isn't the signer's.
 Empty when there is no lineage.
 
-**Every signer agrees**: an APK can carry other signers than the one Android 16 verifies (each v3.1 and v3 signer of
+**Every signer agrees**: an APK can carry other signers than the one Android 17 verifies (each v3.1 and v3 signer of
 any SDK range, the v2 signer, the v1 signer). Every one of them is read (every v3.1 / v3 / v2 entry present, and the
 v1 signature even beside a signing block, exactly one file) and its certificate must be the chosen signer's (field 3)
 or one of the older certificates in the chosen signer's proof-of-rotation; otherwise the APK is refused (exit 5, "a
 signer certificate (…) that is neither the signer's nor in its lineage"). So an APK can't name one key for Android
-16 and an unrelated one for other SDK ranges or schemes. Only the chosen signer's lineage counts: another signer's
-own lineage, or a key newer than the chosen signer (a v3.1 range starting after 36), doesn't make it acceptable.
+17 and an unrelated one for other SDK ranges or schemes. Only the chosen signer's lineage counts: another signer's
+own lineage, or a key newer than the chosen signer (a v3.1 range starting after 37), doesn't make it acceptable.
 
 For this check only, the proof-of-rotation's older certificates count whether or not their link was verified here
 (field 6 keeps only the verified ones, and only field 6 is matched against the index). Why: Android verifies every
@@ -108,7 +110,7 @@ versionCode must be equal as before.
 
 More than one v2 signer, a malformed signing block, two AndroidManifest.xml entries, an attribute whose resource id
 and name disagree, or a value twice: refused. The APK's own signatures are not verified (Android does at install);
-only the proof-of-rotation links are (so a signer can still name any certificate as its own; Android 16 refuses that
+only the proof-of-rotation links are (so a signer can still name any certificate as its own; Android refuses that
 at install when it checks the signer's signature). Before every signer was checked: on 87 real APKs from F-Droid and
 IzzyOnDroid (2026-12-08; v1-only, v2, v2+v3, 37 KB to 114 MB): package, versionCode and signer all equal the index's V
 line (`signer.sha256`); and on Signal 8.37.3 and AnyDesk 9.1.0 (v3.1, 2026-12-08): field 3 and field 6 equal
@@ -122,7 +124,7 @@ or multi-v1-file real APK tried since, only fixtures.
 
 `lordos-bridge-fdroid --apk-verify <the.apk` (LordOS: `lord-fdroid --apk-verify`, exception C7 of
 docs/proto/store-commercial-design.md, approved 2026-12-08) is for APKs no index hash pins: everything `--apk`
-checks, plus the full verification of the signer Android 16 binds (v3.1, else v3, else v2; v1-only refused):
+checks, plus the full verification of the signer Android 17 binds (v3.1, else v3, else v2; v1-only refused; a v3.2 entry refused):
 
 - the signature algorithm Android itself would check (the best-ranked supported record: chunked SHA-512 > verity
   SHA-256 > chunked SHA-256, first of a rank) must be RSA PKCS#1 v1.5 SHA-256 (0x0103) or SHA-512 (0x0104); RSA-PSS,
