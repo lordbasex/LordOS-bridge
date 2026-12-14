@@ -38,6 +38,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -280,7 +281,55 @@ static char *icon_of(int srcfd, int via_ctl, const char *pkg, size_t *len) {
 
 typedef struct { int written, same, icons, icon_bad, removed, bad, apps; } Stats;
 
+/* entries we wrote for apps that are gone (ours carry X-LordOS-Android=<pkg>; others are left alone), with their icons */
+static void sweep_gone(const char *appdir, const char *icondir, const DwApp *apps, int n, Stats *st) {
+    DIR *d = opendir(appdir);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        size_t nl = strlen(de->d_name);
+        if (nl < 18 || strncmp(de->d_name, "waydroid.", 9) || strcmp(de->d_name + nl - 8, ".desktop")) continue;
+        char pkg[DW_PKG_MAX + 1];
+        if (nl - 17 > DW_PKG_MAX) continue;
+        memcpy(pkg, de->d_name + 9, nl - 17);
+        pkg[nl - 17] = 0;
+        if (!dw_pkg_ok(pkg)) continue;
+        int found = 0;
+        for (int i = 0; i < n && !found; i++) found = !strcmp(apps[i].pkg, pkg);
+        if (found) continue;
+        size_t fl;
+        int dfd = dirfd(d);
+        char *b = read_file_at(dfd, de->d_name, 1 << 16, &fl);
+        char mark[DW_PKG_MAX + 24];
+        snprintf(mark, sizeof mark, "\nX-LordOS-Android=%s\n", pkg);   /* ours, and for this package */
+        if (b && strstr(b, mark) && !unlinkat(dfd, de->d_name, 0)) {
+            st->removed++;
+            char ic[DW_PKG_MAX + 8];
+            snprintf(ic, sizeof ic, "%s.png", pkg);
+            int ifd = open(icondir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (ifd >= 0) { unlinkat(ifd, ic, 0); close(ifd); }
+        }
+        free(b);
+    }
+    if (d) closedir(d);
+}
+
+static int do_sync_locked(const char *list_file, int verbose, Stats *st);
+/* one sync at a time per person (LordOS asks every 2 s after a removal, plus its 20 s pass): a sweep of an unchanged
+ * list must not run beside a sync that writes a newer one (review 2026-12-14); the lock is lordos/android/sync.lock */
 static int do_sync(const char *list_file, int verbose, Stats *st) {
+    char dh[3000], adir[3100], lk[3200];
+    data_home(dh, sizeof dh);
+    snprintf(adir, sizeof adir, "%s/lordos/android", dh);
+    snprintf(lk, sizeof lk, "%s/sync.lock", adir);
+    mkdirs(adir);
+    int fd = open(lk, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) flock(fd, LOCK_EX);
+    int r = do_sync_locked(list_file, verbose, st);
+    if (fd >= 0) close(fd);
+    return r;
+}
+
+static int do_sync_locked(const char *list_file, int verbose, Stats *st) {
     memset(st, 0, sizeof *st);
     size_t len = 0;
     int srcfd = -1;
@@ -302,14 +351,18 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
     unsigned long long h = 1469598103934665603ULL;           /* FNV-1a */
     for (size_t i = 0; i < len; i++) { h ^= (unsigned char)text[i]; h *= 1099511628211ULL; }
     int sl = snprintf(sum, sizeof sum, "%016llx\n", h);
+    static DwApp apps[DW_APPS_MAX];
     if (!list_file && same_file(sumf, sum, (size_t)sl)) {
+        /* unchanged since the last sync: nothing written and no icon asked for, but an entry of ours whose app isn't in
+         * the list still goes (one left by a sync that never got the list after a removal, R-2 2026-12-13) */
+        int bad = 0, n = dw_applist_parse(text, len, apps, DW_APPS_MAX, &bad);
         free(text);
         if (srcfd >= 0) close(srcfd);
-        st->same = -1;                                         /* unchanged since the last sync */
+        if (n > 0 && n < DW_APPS_MAX) sweep_gone(appdir, icondir, apps, n, st);
+        st->same = -1;
         return 0;
     }
     icon_failed = 0;
-    static DwApp apps[DW_APPS_MAX];
     int n = dw_applist_parse(text, len, apps, DW_APPS_MAX, &st->bad);
     free(text);
     st->apps = n;
@@ -357,32 +410,8 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
         free(b);
     }
 
-    /* entries we wrote for apps that are gone (ours carry X-LordOS-Android=<pkg>; others are left alone) */
-    DIR *d = opendir(appdir);
-    struct dirent *de;
-    while (d && (de = readdir(d))) {
-        size_t nl = strlen(de->d_name);
-        if (nl < 18 || strncmp(de->d_name, "waydroid.", 9) || strcmp(de->d_name + nl - 8, ".desktop")) continue;
-        char pkg[DW_PKG_MAX + 1];
-        if (nl - 17 > DW_PKG_MAX) continue;
-        memcpy(pkg, de->d_name + 9, nl - 17);
-        pkg[nl - 17] = 0;
-        int found = 0;
-        for (int i = 0; i < n && !found; i++) found = !strcmp(apps[i].pkg, pkg);
-        if (found) continue;
-        size_t fl;
-        int dfd = dirfd(d);
-        char *b = read_file_at(dfd, de->d_name, 1 << 16, &fl);
-        if (b && strstr(b, "\nX-LordOS-Android=") && !unlinkat(dfd, de->d_name, 0)) {
-            st->removed++;
-            char ic[DW_PKG_MAX + 8];
-            snprintf(ic, sizeof ic, "%s.png", pkg);
-            int ifd = open(icondir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-            if (ifd >= 0) { unlinkat(ifd, ic, 0); close(ifd); }
-        }
-        free(b);
-    }
-    if (d) closedir(d);
+    /* never on an empty list (nothing parsed) or one cut at DW_APPS_MAX: the apps past it would lose their entries */
+    if (n > 0 && n < DW_APPS_MAX) sweep_gone(appdir, icondir, apps, n, st);
     if (!list_file && !icon_failed) {                      /* a missing icon: the next sync tries again */
         char adir[4096];
         snprintf(adir, sizeof adir, "%s/lordos/android", dh);
@@ -464,7 +493,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "sync")) {
         Stats st;
         if (do_sync(list, 1, &st)) return 1;
-        if (st.same < 0) { puts("unchanged"); return 0; }
+        if (st.same < 0) { if (st.removed) printf("unchanged, removed %d\n", st.removed); else puts("unchanged"); return 0; }
         printf("apps %d, entries written %d, unchanged %d, icons %d (refused %d), removed %d, bad names %d\n",
                st.apps, st.written, st.same, st.icons, st.icon_bad, st.removed, st.bad);
         return 0;
