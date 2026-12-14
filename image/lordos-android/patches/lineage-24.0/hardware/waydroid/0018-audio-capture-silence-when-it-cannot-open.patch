@@ -1,0 +1,116 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] audio: capture that cannot be opened gives silence at real time
+
+When the person has not lent the microphone, LordOS's sound proxy refuses Android's capture stream and
+snd_pcm_hw_params fails. Every in_read then tried the whole open again, left that PCM (a sound-server
+connection) open, logged "start_input_stream failed with code -19" and returned a buffer of whatever was in
+it after one buffer's sleep: a recorder crawled (42 s of recording gave a 2.6 s file, LordOS QA 2026-12-14,
+R-3). Now a failed start closes what it opened, the reader gets zeros paced on the monotonic clock at the
+stream's rate, the open is tried again once a second (so lending the microphone mid-recording brings real
+sound), and the failure is logged once per silent stretch.
+---
+--- a/audio/audio_hw.c
++++ b/audio/audio_hw.c
+@@ -122,6 +122,11 @@ struct alsa_stream_in {
+     struct alsa_audio_device *dev;
+     int read_threshold;
+     unsigned int read;
++    /* capture that cannot be opened (LordOS: the person has not lent the microphone, so the sound proxy refuses
++     * the capture stream): silence at real time instead of an error per read; the open is tried again once a second */
++    bool silent;
++    int64_t silence_next_ns;
++    int64_t retry_at_ns;
+ };
+ 
+ struct alsa_stream_out {
+@@ -599,6 +604,7 @@ static int start_input_stream(struct alsa_stream_in *in)
+     if (snd_pcm_state(in->pcm) != SND_PCM_STATE_PREPARED) {
+         ALOGE("cannot open pcm_in driver");
+         snd_pcm_close(in->pcm);
++        in->pcm = NULL;
+         adev->active_input = NULL;
+         return -ENODEV;
+     }
+@@ -708,6 +714,13 @@ static int in_set_gain(struct audio_stream_in *stream, float gain)
+     return 0;
+ }
+ 
++static int64_t monotonic_ns(void)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
++}
++
+ static ssize_t in_read(struct audio_stream_in *stream, void* buffer,
+         		size_t bytes)
+ {
+@@ -726,11 +739,32 @@ static ssize_t in_read(struct audio_stream_in *stream, void* buffer,
+     pthread_mutex_lock(&in->lock);
+     pthread_mutex_lock(&adev->lock);
+     if (in->standby) {
++        int64_t now = monotonic_ns();
++        if (in->silent && now < in->retry_at_ns) {
++            pthread_mutex_unlock(&adev->lock);
++            ret = -ENODEV;
++            goto silence;
++        }
+         ret = start_input_stream(in);
+         if (ret != 0) {
++            /* a failure after the open left the PCM (a sound-server connection) open: one per read before */
++            if (in->pcm != NULL) {
++                snd_pcm_close(in->pcm);
++                in->pcm = NULL;
++            }
+             pthread_mutex_unlock(&adev->lock);
+-            ALOGE("start_input_stream failed with code %d", ret);
+-            goto exit;
++            if (!in->silent) {
++                ALOGW("start_input_stream failed with code %d: silence until capture can be opened "
++                      "(tried again every second)", ret);
++                in->silent = true;
++                in->silence_next_ns = now;
++            }
++            in->retry_at_ns = now + 1000000000LL;
++            goto silence;
++        }
++        if (in->silent) {
++            ALOGI("capture opened again after silence");
++            in->silent = false;
+         }
+         in->standby = 0;
+     }
+@@ -754,7 +788,6 @@ static ssize_t in_read(struct audio_stream_in *stream, void* buffer,
+     if (ret >= 0 && adev->mic_mute)
+         memset(buffer, 0, bytes);
+ 
+-exit:
+     pthread_mutex_unlock(&in->lock);
+ 
+     if (ret < 0) {
+@@ -764,6 +797,25 @@ exit:
+     }
+ 
+      return bytes;
++
++silence:
++    /* zeros, paced on the monotonic clock so the reader gets them at the stream's rate (a recorder's timer and file
++     * keep real time); a reader that fell behind by more than one buffer starts again from now */
++    {
++        uint32_t rate = in_get_sample_rate(&stream->common);
++        int64_t dur = rate ? (int64_t)in_frames * 1000000000LL / rate : 0;
++        int64_t now = monotonic_ns();
++        memset(buffer, 0, bytes);
++        in->read += in_frames;
++        if (in->silence_next_ns < now - dur)
++            in->silence_next_ns = now;
++        in->silence_next_ns += dur;
++        int64_t until = in->silence_next_ns;
++        pthread_mutex_unlock(&in->lock);
++        struct timespec ts = { .tv_sec = until / 1000000000LL, .tv_nsec = until % 1000000000LL };
++        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
++    }
++    return bytes;
+ }
+ 
+ static uint32_t in_get_input_frames_lost(struct audio_stream_in *stream)
