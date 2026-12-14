@@ -311,6 +311,40 @@ static int app_run(const char **argv, int in_fd, char *out, size_t cap, int secs
     return WIFEXITED(st) ? WEXITSTATUS(st) : -2;
 }
 
+/* launch_failed=<val> in the state file (and <run>/launchfail, which the supervisor's own rewrites copy), or both
+ * cleared (val NULL); under the state lock, whole or not at all, as app_busy */
+static void launch_failed_note(const DroidCfg *c, const char *val) {
+    char p[400], tmp[420], lp[400], in[8192], out[8600];
+    if (val && !droid_launchfail_ok(val)) return;
+    int lk = droid_state_lock(c->run);
+    snprintf(lp, sizeof lp, "%s/%s", c->run, DROID_LAUNCH_FAIL_FILE);
+    if (val) {
+        int fd = open(lp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0) { ssize_t w = write(fd, val, strlen(val)); (void)w; w = write(fd, "\n", 1); (void)w; close(fd); }
+    } else if (unlink(lp) && errno == ENOENT) {
+        if (lk >= 0) close(lk);
+        return;                                 /* nothing to clear: the state file is left alone */
+    }
+    snprintf(p, sizeof p, "%s/state", c->run);
+    snprintf(tmp, sizeof tmp, "%s.launch.tmp", p);
+    int fd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    mode_t mode = 0644;
+    if (fd >= 0 && !fstat(fd, &st)) mode = st.st_mode & 0777;
+    ssize_t n = fd >= 0 ? read(fd, in, sizeof in) : -1;
+    if (fd >= 0) close(fd);
+    long m = n >= 0 && (size_t)n < sizeof in ? droid_state_launchfail(in, (size_t)n, val, out, sizeof out) : -1;
+    if (m >= 0) {
+        int w = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (w >= 0) {
+            int ok = write(w, out, (size_t)m) == (ssize_t)m && !fchmod(w, mode);
+            close(w);
+            if (!ok || rename(tmp, p)) unlink(tmp);
+        }
+    }
+    if (lk >= 0) close(lk);
+}
+
 /* busy=install in the state file (and <run>/busy, which the supervisor's own rewrites copy), or both cleared */
 static void app_busy(const DroidCfg *c, int on) {
     char p[400], tmp[410], bp[400], in[8192], out[8300];
@@ -743,17 +777,33 @@ int main(int argc, char **argv) {
         char t[16], sh[1024];
         const char *p = argv[i + 2];
         snprintf(t, sizeof t, "%d", pid);
+        /* Then the app's process is watched for DROID_LAUNCH_WATCH_S: gone by then (it crashed as it opened: VLC's own
+         * service crash on a cold start, LordOS QA 2026-12-14 C-1, the card shown for 30 ms), the launch ends with
+         * DROID_LAUNCH_DIED and the state file says launch_failed=<package> <unix seconds> (launch_failed_note), so
+         * LordOS can tell the person instead of waiting for a window that won't come. */
         snprintf(sh, sizeof sh,
                  "setprop waydroid.active_apps %s || exit 1; cmd power wakeup >/dev/null 2>&1; n=0; "
                  "while :; do a=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
                  "-c android.intent.category.LAUNCHER %s | tail -1); "
-                 "case $a in */*) exec am start -W --windowingMode 5 -n \"$a\" ;; esac; "
+                 "case $a in */*) am start -W --windowingMode 5 -n \"$a\" || exit 1; sleep %d; "
+                 "pidof %s >/dev/null && exit 0; echo \"the app closed right after it opened\" >&2; exit %d ;; esac; "
                  "n=$((n + 1)); [ $n -lt 20 ] || break; sleep 0.5; done; "
                  "echo \"no launcher activity\" >&2; exit 1",
-                 p, p);
+                 p, p, DROID_LAUNCH_WATCH_S, p, DROID_LAUNCH_DIED);
+        launch_failed_note(&c, NULL);           /* a new launch: the last one's failure is no longer news */
         char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/sh", "-c", sh, NULL };
-        execv(av[0], av);
-        return 127;
+        pid_t ch = fork();
+        if (ch < 0) return 1;
+        if (ch == 0) { execv(av[0], av); _exit(127); }
+        int st = 0;
+        while (waitpid(ch, &st, 0) < 0 && errno == EINTR) {}
+        int code = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+        if (code == DROID_LAUNCH_DIED) {
+            char v[DROID_APP_PKG_MAX + 16];
+            snprintf(v, sizeof v, "%s %lld", p, (long long)time(NULL));
+            launch_failed_note(&c, v);
+        }
+        return code;
     }
     if (!strcmp(cmd, "shell")) {
         if (read_state(&c, &pid, &launcher, cg, sizeof cg)) { fprintf(stderr, "lord-droid: not running\n"); return 1; }
