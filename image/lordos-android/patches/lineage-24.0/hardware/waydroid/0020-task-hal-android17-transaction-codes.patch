@@ -1,0 +1,74 @@
+task HAL: IActivityTaskManager transaction codes of Android 17 (lordos-android, 24.0)
+
+The task HAL talks to activity_task with a hand-written proxy whose transaction codes are the
+methods' places in IActivityTaskManager.aidl. Android 17 dropped startActivityWithConfig and
+isTaskMoveAllowedOnDisplay before them, so every code moved down by two: setFocusedTask is 18,
+removeTask 20, removeAllVisibleRecentTasks 21, resizeTask 47. With the Android 16 codes, giving a
+window focus (code 20) removed its task, closing a window (22) only listed tasks, and resizing
+(49) called another method.
+
+--- a/interfaces/task/1.0/default/binder-interfaces/IActivityTaskManager.cpp
++++ b/interfaces/task/1.0/default/binder-interfaces/IActivityTaskManager.cpp
+@@ -54,7 +54,7 @@
+   if (((_aidl_ret_status) != (::android::OK))) {
+     goto _aidl_error;
+   }
+-  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 20 /* setFocusedTask */, _aidl_data, &_aidl_reply);
++  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 18 /* setFocusedTask */, _aidl_data, &_aidl_reply);
+   if (((_aidl_ret_status) != (::android::OK))) {
+     goto _aidl_error;
+   }
+@@ -83,7 +83,7 @@
+   if (((_aidl_ret_status) != (::android::OK))) {
+     goto _aidl_error;
+   }
+-  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 22 /* removeTask */, _aidl_data, &_aidl_reply);
++  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 20 /* removeTask */, _aidl_data, &_aidl_reply);
+   if (((_aidl_ret_status) != (::android::OK))) {
+     goto _aidl_error;
+   }
+@@ -112,7 +112,7 @@
+   if (((_aidl_ret_status) != (::android::OK))) {
+     goto _aidl_error;
+   }
+-  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 23 /* removeAllVisibleRecentTasks */, _aidl_data, &_aidl_reply);
++  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 21 /* removeAllVisibleRecentTasks */, _aidl_data, &_aidl_reply);
+   if (((_aidl_ret_status) != (::android::OK))) {
+     goto _aidl_error;
+   }
+@@ -149,7 +149,7 @@
+     _aidl_status.setFromStatusT(_aidl_ret_status);
+     return _aidl_status;
+   }
+-  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 49 /* resizeTask */, _aidl_data, &_aidl_reply);
++  _aidl_ret_status = remote()->transact(::android::IBinder::FIRST_CALL_TRANSACTION + 47 /* resizeTask */, _aidl_data, &_aidl_reply);
+   if (_aidl_ret_status != ::android::OK) {
+     _aidl_status.setFromStatusT(_aidl_ret_status);
+     return _aidl_status;
+@@ -173,7 +173,7 @@
+ ::android::status_t BnActivityTaskManager::onTransact(uint32_t _aidl_code, const ::android::Parcel& _aidl_data, ::android::Parcel* _aidl_reply, uint32_t _aidl_flags) {
+   ::android::status_t _aidl_ret_status = ::android::OK;
+   switch (_aidl_code) {
+-  case ::android::IBinder::FIRST_CALL_TRANSACTION + 20 /* setFocusedTask */:
++  case ::android::IBinder::FIRST_CALL_TRANSACTION + 18 /* setFocusedTask */:
+   {
+     int32_t in_taskId;
+     if (!(_aidl_data.checkInterface(this))) {
+@@ -194,7 +194,7 @@
+     }
+   }
+   break;
+-  case ::android::IBinder::FIRST_CALL_TRANSACTION + 22 /* removeTask */:
++  case ::android::IBinder::FIRST_CALL_TRANSACTION + 20 /* removeTask */:
+   {
+     int32_t in_taskId;
+     bool _aidl_return;
+@@ -220,7 +220,7 @@
+     }
+   }
+   break;
+-  case ::android::IBinder::FIRST_CALL_TRANSACTION + 23 /* removeAllVisibleRecentTasks */:
++  case ::android::IBinder::FIRST_CALL_TRANSACTION + 21 /* removeAllVisibleRecentTasks */:
+   {
+     if (!(_aidl_data.checkInterface(this))) {
+       _aidl_ret_status = ::android::BAD_TYPE;

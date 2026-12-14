@@ -68,6 +68,21 @@ public class AppsListTest {
     }
 
     @Test
+    public void notificationsAndPush() {
+        String t = AppsList.render(Arrays.asList(
+                new AppsList.Entry("org.thoughtcrime.securesms", "x.Main", "Signal", AppsList.SHAPE_ADAPTIVE, 5, 1,
+                        true, true),
+                new AppsList.Entry("org.videolan.vlc", "x.Main", "VLC", AppsList.SHAPE_LEGACY, 6, 2, false, false),
+                new AppsList.Entry("com.unknown.app", "x.Main", "U", AppsList.SHAPE_NONE, 7, 3, null, null)));
+        assertTrue(t.contains("packageName: org.thoughtcrime.securesms\nactivity: x.Main\niconShape: adaptive\n"
+                + "versionCode: 5\niconCrc: 00000001\nnotifications: granted\npush: yes\ncategories:\n"));
+        assertTrue(t.contains("packageName: org.videolan.vlc\nactivity: x.Main\niconShape: legacy\nversionCode: 6\n"
+                + "iconCrc: 00000002\nnotifications: denied\npush: no\ncategories:\n"));
+        assertTrue(t.contains("packageName: com.unknown.app\nactivity: x.Main\niconShape: none\nversionCode: 7\n"
+                + "iconCrc: 00000003\ncategories:\n"));
+    }
+
+    @Test
     public void geometry() {
         assertArrayEquals(new int[] { -64, -64, 320, 320 }, AppsList.adaptiveLayerBounds(256));
         assertArrayEquals(new int[] { 0, 0, 256, 256 }, AppsList.legacyBounds(192, 192, 256));

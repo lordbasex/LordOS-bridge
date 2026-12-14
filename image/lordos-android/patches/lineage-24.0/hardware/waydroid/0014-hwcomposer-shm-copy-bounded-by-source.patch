@@ -1,0 +1,53 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: the SHM copy reads no row past the source buffer
+
+update_shm_buffer_default took width, height and stride from the layer's metadata, which is looked up by
+position in layer_handles_ext and can describe another layer while windows close. A 1280x800 description over
+a window-sized buffer read past the end of its mapping and crashed the composer (VM 155, close window,
+update_shm_buffer_default+510). The source's size is now taken from its fd (memfd or dma-buf); rows that do not
+fit are not read and are left black.
+---
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -34,6 +34,7 @@
+ 
+ #include <linux/memfd.h>
+ #include <sys/syscall.h>
++#include <unistd.h>
+ #include <drm_fourcc.h>
+ #include <wayland-client.h>
+ 
+@@ -432,11 +433,30 @@
+         memset(buffer->shm_data, 0, (size_t)m.width * m.height * 4);
+         return;
+     }
++    /* lordos-android: read no row past the source buffer. The width, height and stride come from the layer's
++     * metadata (layer_handles_ext, walked by position), which can belong to another layer while windows close:
++     * a 1280x800 description over a window-sized buffer read past its mapping and crashed the composer (VM 155,
++     * close window, update_shm_buffer_default+510). The buffer's own size is its fd's (memfd or dma-buf). */
++    uint32_t rows = m.height;
++    const native_handle_t *nh = buffer->handle;
++    if (nh && nh->numFds > 0 && nh->data[0] >= 0) {
++        off_t end = lseek(nh->data[0], 0, SEEK_END);
++        lseek(nh->data[0], 0, SEEK_SET);
++        const uint64_t row = (uint64_t)m.pixel_stride * bpp;
++        if (end > 0 && row > 0 && m.height > 0 && (uint64_t)(m.height - 1) * row + (uint64_t)m.width * bpp > (uint64_t)end) {
++            rows = (uint64_t)end / row;
++            static std::atomic<unsigned> warned { 0 };
++            if (warned.fetch_add(1) % 1000 == 0)
++                ALOGW("update_shm_buffer_default: %ux%u stride %u bpp %zu does not fit the %lld-byte buffer; %u rows",
++                      m.width, m.height, m.pixel_stride, bpp, (long long)end, rows);
++            memset((uint8_t *)buffer->shm_data + (size_t)rows * m.width * 4, 0, (size_t)(m.height - rows) * m.width * 4);
++        }
++    }
+     void *data;
+-    android::Rect bounds(m.width, m.height);
+-    if (android::GraphicBufferMapper::get().lock(buffer->handle, GRALLOC_USAGE_SW_READ_OFTEN, bounds, &data) != 0 || !data)
++    android::Rect bounds(m.width, rows);
++    if (rows == 0 || android::GraphicBufferMapper::get().lock(buffer->handle, GRALLOC_USAGE_SW_READ_OFTEN, bounds, &data) != 0 || !data)
+         return;
+-    for (uint32_t y = 0; y < m.height; y++) {
++    for (uint32_t y = 0; y < rows; y++) {
+         const uint8_t *src = (const uint8_t *)data + (size_t)y * m.pixel_stride * bpp;
+         uint32_t *dst = (uint32_t *)buffer->shm_data + (size_t)y * m.width;
+         for (uint32_t x = 0; x < m.width; x++) {

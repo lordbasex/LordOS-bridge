@@ -22,11 +22,12 @@
 # ~/COORD-droid-busy exists (another agent's run).
 set -eu
 U=${1:?usage: boot-check.sh <uid> [--keep] [--warm]}; shift
-KEEP=0 WARM=0 EARLY=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH=
+KEEP=0 WARM=0 EARLY=0 NATIVE=--native-route MW= MICROG= MGCHECK= MGPUSH= LOCALE=
 while [ $# -gt 0 ]; do
     case $1 in
         --keep) KEEP=1 ;; --warm) WARM=1 ;; --route-fixup) NATIVE= ;; --multiwin) MW=--multiwin ;; --microg) MICROG=--microg ;;
         --microg-push) MGPUSH=1 ;;
+        --locale) shift; case ${1:-} in [a-z][a-z]-[A-Z][A-Z]|[a-z][a-z]) LOCALE=$1 ;; *) echo "--locale <ll[-CC]>" >&2; exit 2 ;; esac ;;   # lord-droid start --locale; checks system_locales
         --early) EARLY=1 ;;   # open DocumentsUI from the moment SystemUI runs (retried each second until it opens), before boot_completed (a session opening apps at once)
         --microg-check) shift; case ${1:-} in yes|no) MGCHECK=$1 ;; *) echo "--microg-check yes|no" >&2; exit 2 ;; esac ;;
         *) echo "unknown $1" >&2; exit 2 ;;
@@ -159,6 +160,9 @@ collect_diag() {
 finish() {
     set +e
     collect_diag
+    # the probes leave the test /data with the run: kept (--keep, or the /data a --warm run reuses) they showed in
+    # LordOS's launcher, and LordOS can't remove them (org.lordos.* is refused as part of the system image)
+    for p in crashprobe mediaprobe shareprobe windowprobe; do timeout -k 2 10 "$LD" shell "$U" pm uninstall org.lordos.test.$p > /dev/null 2>&1; done
     restore
     rm -f "$RES/F-Droid.apk"
     echo "results in $HERE/results-$STAMP" | tee -a "$RES/summary.txt"
@@ -195,8 +199,8 @@ live_logcat() {
 }
 
 T0=$(date +%s.%N)
-"$LD" start $NATIVE $MW $MICROG "$U"
-log "started: $LD start $NATIVE $MW $MICROG $U"
+"$LD" start $NATIVE $MW $MICROG ${LOCALE:+--locale "$LOCALE"} "$U"
+log "started: $LD start $NATIVE $MW $MICROG ${LOCALE:+--locale $LOCALE }$U"
 BOOT=""
 i=0 EARLY_DONE=0
 while [ $i -lt 300 ]; do
@@ -262,6 +266,18 @@ elif [ "$EARLY" = 1 ] && sh_ dumpsys activity activities | grep -q 'ActivityReco
     # With --early, DocumentsUI was opened on purpose during boot and may be the top resumed activity
     log "PASS home: org.lordos.home started (DocumentsUI, opened early, is on top: $(head -1 "$RES/home.txt" | sed 's/^ *//'))"
 else log "FAIL home: $(head -1 "$RES/home.txt")"; fi
+# --locale: lord-droid gives the person's language as persist.sys.locale; Android must take it as its locale list
+# (Settings.System system_locales, what apps and the Settings app read) from the first boot on (QA 2026-12-13:
+# null read on a 24.0 first boot)
+if [ -n "$LOCALE" ]; then
+    # (lord-droid writes system_locales once Android is ready: up to 30 s)
+    n=0; until SL=$(sh_ settings get system system_locales | tr -d '\r'); [ "${SL%%,*}" = "$LOCALE" ] || [ $n -ge 15 ]; do n=$((n + 1)); sleep 2; done
+    PL=$(sh_ getprop persist.sys.locale | tr -d '\r')
+    # the locale Android actually runs with (its global configuration, e.g. "es_AR" in "[es_AR]")
+    CL=$(sh_ dumpsys activity activities | sed -n 's/.*mGlobalConfig={[^[]*\[\([a-zA-Z_]*\).*/\1/p' | head -1 | tr _ -)
+    if [ "$PL" = "$LOCALE" ] && [ "${SL%%,*}" = "$LOCALE" ]; then log "PASS locale: system_locales=$SL persist.sys.locale=$PL configuration=$CL"
+    else log "FAIL locale: system_locales=${SL:-?} persist.sys.locale=${PL:-?} configuration=${CL:-?} (asked $LOCALE)"; fi
+fi
 # SystemUI must not crash in the first session (QA 2026-12-13: "Expected desk in display: 0" in wmshell.main on a
 # first boot); later cases kill the composer on purpose, so this looks only at the boot so far
 if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.txt" ]; then
@@ -378,13 +394,88 @@ if [ -f "$HERE/MediaProbe.apk" ]; then
     MR=$(grep -o "MediaProbe: record .*" "$RES/logcat-media-muted.txt" | tail -1 | sed "s/^MediaProbe: record //")
     ms=$(printf '%s\n' "$MR" | sed -n 's/.* ms=\([0-9]*\).*/\1/p')
     nf=$(grep -c "start_input_stream failed" "$RES/logcat-media-muted.txt" || true)
+    # and the open's own errors once, not every second while it stays silent (24.0: hardware/waydroid 0022)
+    nh=$(grep -c "Error setting HW params" "$RES/logcat-media-muted.txt" || true)
     case $MR in
-        ok*) if [ "${ms:-0}" -ge 2500 ] && [ "${nf:-0}" -le 2 ]; then
-                 log "PASS media record, microphone not lent: ${ms} ms of silence for 3 s recorded, open failure logged $nf time(s)"
-             else log "FAIL media record, microphone not lent: ${ms:-?} ms for 3 s recorded (want >= 2500), open failure logged $nf time(s): $MR"; fi ;;
+        ok*) if [ "${ms:-0}" -ge 2500 ] && [ "${nf:-0}" -le 2 ] && [ "${nh:-0}" -le 2 ]; then
+                 log "PASS media record, microphone not lent: ${ms} ms of silence for 3 s recorded, open failure logged $nf time(s), HW params error $nh time(s)"
+             else log "FAIL media record, microphone not lent: ${ms:-?} ms for 3 s recorded (want >= 2500), open failure logged $nf time(s), HW params error $nh time(s) (want <= 2 each): $MR"; fi ;;
         *) log "FAIL media record, microphone not lent: ${MR:-no result in 40 s}" ;;
     esac
     sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+    # Microphone lent, taken back, recorded again (LordOS QA 2026-12-14, "stop failed"): once in a while the first
+    # capture open after the take-back blocked ~9.7 s, MediaRecorder's stop waited on it and failed. Each round: lend,
+    # record 3 s, take the microphone back mid-recording, wait for that result (even rounds: then SoundPool and the
+    # H.264 codec, as in the failed runs), then after 0-2.5 s (the proxy reads
+    # the microphone flag once a second) record again without it: that record must give ~3 s of silence and return
+    # in time, and no binder call may wait on the HAL for seconds. A round that hangs gets the audio HAL's stacks
+    # (debuggerd -b) while it hangs. MIC_LOOPS sets the rounds (default 30, 0 skips); MIC_LOOP_ONLY=1 ends the run
+    # after this case (the exit trap restores the VM as always).
+    ml_wait() {   # ml_wait MARK MAXS -> the result line (empty when none); at 4 s still waiting: the audio processes'
+                  # stacks (debuggerd -b) and the host's I/O pressure, at most 3 times a run
+        mw=0
+        while [ $mw -lt $(($2 * 2)) ]; do
+            ML=$(since "$1" | grep -o "MediaProbe: record .*" | tail -1)
+            [ -n "$ML" ] && { echo "$ML"; return; }
+            if [ $mw -eq 8 ] && [ "${MLSTK:-0}" -lt 3 ]; then
+                MLSTK=$((${MLSTK:-0} + 1))
+                { date '+%T'; cat /proc/pressure/io 2>/dev/null; } >> "$RES/mic-loop-stacks-$1.txt"
+                for hp in $(sh_ ps -A -o PID,NAME | awk '/audio/ { print $1 }'); do
+                    sh_ debuggerd -b "$hp" >> "$RES/mic-loop-stacks-$1.txt" 2>&1 || true
+                done
+            fi
+            sleep 0.5; mw=$((mw + 1))
+        done
+    }
+    ml=0 mlbad=0 mlmax=0
+    while [ $ml -lt "${MIC_LOOPS:-30}" ]; do
+        ml=$((ml + 1))
+        "$LD" mic-on "$U" > /dev/null 2>&1 || true
+        sleep 2
+        mark "ml-a-$ml"
+        sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE record > /dev/null 2>&1 || true
+        sleep "$(awk -v i=$ml 'BEGIN { print 0.5 + (i % 5) * 0.5 }')"
+        "$LD" mic-off "$U" > /dev/null 2>&1 || true
+        RA=$(ml_wait "ml-a-$ml" 40)
+        sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+        # even rounds: SoundPool and the H.264 codec in between, as in the three runs that failed (playback and
+        # codec clients come and go just before the muted record)
+        if [ $((ml % 2)) = 0 ]; then
+            for bc in soundpool avc; do
+                mark "ml-$bc-$ml"
+                sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE $bc > /dev/null 2>&1 || true
+                bw=0; while [ $bw -lt 30 ] && ! since "ml-$bc-$ml" | grep -q "MediaProbe: $bc "; do sleep 0.5; bw=$((bw + 1)); done
+                sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+            done
+        fi
+        sleep "$(awk -v i=$ml 'BEGIN { print (i % 6) * 0.5 }')"
+        mark "ml-b-$ml"
+        t0=$(date +%s.%N)
+        sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE record > /dev/null 2>&1 || true
+        RB=$(ml_wait "ml-b-$ml" 40)
+        el=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
+        since "ml-a-$ml" > "$RES/logcat-mic-loop-$ml.txt" 2>/dev/null || true
+        sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+        msb=$(printf '%s\n' "$RB" | sed -n 's/.* ms=\([0-9]*\).*/\1/p')
+        slow=$(sed -n '/LordOSCheck: mark ml-b-/,$p' "$RES/logcat-mic-loop-$ml.txt" | grep -oE 'Binder transaction to [^ ]+ code [0-9]+ took [0-9]+ms' \
+               | awk '{ v = $NF; sub(/ms/, "", v); if (v + 0 > 2000) print }' | head -1)
+        mlmax=$(awk -v a="$mlmax" -v b="$el" 'BEGIN { print (b > a) ? b : a }')
+        echo "round $ml: first ${RA#MediaProbe: record } | again ${RB#MediaProbe: record } in ${el} s${slow:+ | $slow}" >> "$RES/mic-loop.txt"
+        case $RB in
+            *"record ok"*) if [ "${msb:-0}" -lt 2500 ] || [ "${el%%.*}" -ge "${MIC_LOOP_MAX_S:-10}" ] || [ -n "$slow" ]; then
+                               mlbad=$((mlbad + 1)); log "  mic loop round $ml: ${msb:-?} ms recorded, returned in ${el} s${slow:+, $slow}"; fi ;;
+            *) mlbad=$((mlbad + 1)); log "  mic loop round $ml: ${RB:-no result in 40 s} (${el} s)${slow:+, $slow}" ;;
+        esac
+    done
+    if [ "${MIC_LOOPS:-30}" -gt 0 ]; then
+        if [ $mlbad -eq 0 ]; then log "PASS microphone taken back x$ml: every record after it returned ~3 s of silence in time (slowest ${mlmax} s), no binder call over 2 s"
+        else log "FAIL microphone taken back x$ml: $mlbad round(s) failed or slow (slowest ${mlmax} s; mic-loop.txt)"; fi
+    fi
+    if [ "${MIC_LOOP_ONLY:-0}" = 1 ]; then
+        NFAIL=$(grep -c ' FAIL ' "$RES/summary.txt" || true)
+        if [ "${NFAIL:-0}" -gt 0 ]; then log "RESULT (MIC_LOOP_ONLY): $NFAIL check(s) failed"; exit 1; fi
+        log "RESULT (MIC_LOOP_ONLY): all checks passed"; exit 0
+    fi
 else log "SKIP media: needs MediaProbe.apk here"; fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
@@ -423,6 +514,13 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
             FB=$(grep -A3 -E '^ *\* Task\{.*org\.fdroid\.fdroid' "$RES/activities.txt" | grep -o 'mBounds=Rect([^)]*)' | head -1 || true)
             case $FT in *mode=freeform*) log "PASS F-Droid window: freeform task, $FB" ;; *) log "FAIL F-Droid window: not freeform (${FT:-no task})" ;; esac
             grep -c 'creating toplevel' "$RES/logcat-fdroid.txt" 2>/dev/null | sed 's/^/  hwcomposer toplevels: /' | tee -a "$RES/summary.txt" || true
+            # the LordOS window itself: the hwcomposer must have made a toplevel for F-Droid's task. A freeform task
+            # alone is not enough: on Android 17 its layers were named "VRI-..." (client surfaces) with no task id, and
+            # no window was ever made (LordOS QA 2026-12-13, F-Droid and VLC; vendor/lineage 0001)
+            FTID=$(printf '%s\n' "$FT" | sed -n 's/.*#\([0-9][0-9]*\) .*/\1/p')
+            if [ -n "$FTID" ] && grep -q "creating toplevel task=$FTID app=org.fdroid.fdroid" "$RES/logcat-fdroid.txt"; then
+                log "PASS F-Droid toplevel: the hwcomposer made task $FTID's LordOS window"
+            else log "FAIL F-Droid toplevel: no LordOS window for task ${FTID:-?} (layers: $(grep -m1 -o 'layer set changed: [^|]*|[^|]*|[^|]*' "$RES/logcat-fdroid.txt" | tail -c 160))"; fi
             if grep -q 'host resized .*display' "$RES/logcat-fdroid.txt" 2>/dev/null; then log "FAIL display: the host resized Android's display"; fi
             # a second app, DocumentsUI: its launcher activity opens the real one in a new task (a trampoline);
             # it must get its own window too, and no new freeform window may run past the display or span over 90 % of it
@@ -473,6 +571,8 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 mark windowprobe
                 "$LD" app "$U" launch $PKGW > "$RES/windowprobe.txt" 2>&1 || true
                 sleep 10
+                # a window the session remembers maximized keeps the display's size whatever Android asks
+                [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$LSOCK" unmax > /dev/null 2>&1 || true
                 set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
                 WID=$1 WM=$2 WW=$(( $5 - $3 )) WH=$(( $6 - $4 ))
                 since windowprobe > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
@@ -537,6 +637,60 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 LF2=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
                 if [ "$ARC" = 0 ] && [ -z "$LF2" ]; then log "PASS next launch: exit 0, launch_failed cleared"
                 else log "FAIL next launch: exit $ARC, launch_failed='${LF2}'"; fi
+                # Android's own crash and ANR dialogs are off (LordOSHome sets hide_error_dialogs at every start): on a
+                # repeated crash "X keeps stopping" was drawn inside ANOTHER app's LordOS window and raised that app over
+                # LordOS's notice (Store e2e of C-1, 2026-12-14). DocumentsUI stays open; CrashProbe crashes three times
+                # (AppErrors: the 2nd quick crash marks it bad, the 3rd is "repeating" and gets "keeps stopping");
+                # then HangActivity stops responding to a key: no error dialog window, no "Showing crash dialog", the
+                # composer never asks the host to raise DocumentsUI's window, and Android closes the hung app itself.
+                sleep 2
+                HED=$(sh_ settings get global hide_error_dialogs | tr -d '\r')
+                DTASK=$(sh_ logcat -d | sed -n 's/.*creating toplevel task=\([0-9]*\) app=com\.android\.documentsui.*/\1/p' | tail -1)
+                crash3() {   # crash3 TAG: three crashes 2 s apart, then the dialog windows and "Showing crash dialog" lines
+                    mark "$1"
+                    for cn in 1 2 3; do "$LD" app "$U" launch $PKGC >> "$RES/crashprobe-$1.txt" 2>&1 || true; sleep 2; done
+                    sleep 3
+                    sh_ dumpsys window windows > "$RES/windows-$1.txt" 2>/dev/null || true
+                    since "$1" > "$RES/logcat-$1.txt" 2>/dev/null || true
+                    DLG=$(grep -cE 'Application Error|AppErrorDialog|Application Not Responding' "$RES/windows-$1.txt" || true)
+                    SHOWN=$(grep -c 'Showing crash dialog' "$RES/logcat-$1.txt" || true)
+                }
+                # DIALOG_AB=1 (an image without LordOSHome's setting): first the bug as it is, then the setting put by
+                # hand, to show that the setting alone removes the dialog. min_crash_interval 20 s (the launches are
+                # ~5 s apart, so the 2nd is still "quick" and the 3rd "repeating") and a 21 s gap, so the second series
+                # is judged afresh, as the first.
+                if [ "${DIALOG_AB:-0}" = 1 ] && [ "$HED" != 1 ]; then
+                    sh_ settings put global activity_manager_constants min_crash_interval=20000 > /dev/null 2>&1 || true
+                    crash3 crash-dialogs-before
+                    RB0=0
+                    [ -n "$DTASK" ] && RB0=$(grep -cE "asking the host to raise $DTASK( |\$)" "$RES/logcat-crash-dialogs-before.txt" || true)
+                    # the dialog lives ~1.5 s (the dump after the series may miss it): its log line and the raise count
+                    log "  DIALOG_AB without the setting: 'Showing crash dialog' ${SHOWN:-?}, dialog windows at the end ${DLG:-?}, raises of DocumentsUI ${RB0:-?}"
+                    sh_ settings put global hide_error_dialogs 1 > /dev/null 2>&1 || true
+                    HED=$(sh_ settings get global hide_error_dialogs | tr -d '\r')
+                    sleep 21
+                fi
+                crash3 crash-dialogs
+                RAISED=0
+                [ -n "$DTASK" ] && RAISED=$(grep -cE "asking the host to raise $DTASK( |\$)" "$RES/logcat-crash-dialogs.txt" || true)
+                [ "${DIALOG_AB:-0}" = 1 ] && sh_ settings delete global activity_manager_constants > /dev/null 2>&1 || true
+                if [ "$HED" = 1 ] && [ "${DLG:-0}" = 0 ] && [ "${SHOWN:-0}" = 0 ] && [ "${RAISED:-0}" = 0 ]; then
+                    log "PASS crash three times with another app open: no Android error dialog, DocumentsUI (task ${DTASK:-?}) not raised"
+                else log "FAIL crash three times with another app open: hide_error_dialogs=${HED:-?}, dialog windows ${DLG:-?}, 'Showing crash dialog' ${SHOWN:-?}, raises of DocumentsUI ${RAISED:-?}"; fi
+                mark anr
+                sh_ am start -n $PKGC/.HangActivity > /dev/null 2>&1 || true
+                sleep 3
+                for k in 1 2 3; do sh_ input keyevent KEYCODE_A > /dev/null 2>&1 || true; sleep 1; done
+                an=0; while [ $an -lt 30 ] && [ -n "$(sh_ pidof $PKGC)" ]; do sleep 1; an=$((an + 1)); done
+                sh_ dumpsys window windows > "$RES/windows-after-anr.txt" 2>/dev/null || true
+                since anr > "$RES/logcat-anr.txt" 2>/dev/null || true
+                ANR=$(grep -c "ANR in $PKGC" "$RES/logcat-anr.txt" || true)
+                ADLG=$(grep -cE 'Application Not Responding|AppNotRespondingDialog' "$RES/windows-after-anr.txt" || true)
+                ALIVE=$(sh_ pidof $PKGC | tr -d '\r')
+                if [ "${ANR:-0}" -ge 1 ] && [ "${ADLG:-0}" = 0 ] && [ -z "$ALIVE" ]; then
+                    log "PASS app not responding: Android declared the ANR, showed no dialog and closed the app (gone ${an} s after the last key)"
+                else log "FAIL app not responding: ANR lines ${ANR:-?}, dialog windows ${ADLG:-?}, still running '${ALIVE}'"; fi
+                sh_ am force-stop $PKGC > /dev/null 2>&1 || true
                 sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
                 sh_ pm uninstall $PKGC > /dev/null 2>&1 || true
             else log "SKIP app closes as it opens: needs CrashProbe.apk here"; fi
@@ -640,6 +794,93 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                     sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
                 fi
             else log "SKIP host close: no LordOS session to drive (remote.sock)"; fi
+            # Long drags from LordOS (LordOS QA 2026-12-14, RZ-1 and RZ-2 on 24.0 build 16): Android 17 animates a
+            # task resize, and the window used to pass those frames to LordOS, which answered with them; drags ended
+            # short with both sides agreeing on the wrong size, and at rest the sides could cycle a pixel apart
+            # (hardware/waydroid 0021 on 24.0). Three drags of the window's top-left corner, each a stream of 48 pointer
+            # events at 60 Hz, on an app with a transparent first activity (WindowProbe, as VLC) and a plain one
+            # (DocumentsUI): the host must ask for a new size, the task and the LordOS
+            # window must end at exactly that size, and nothing may change in the 20 s after.
+            dtask() {   # <affinity regex> -> "id mode left top right bottom" of that app's task
+                sh_ dumpsys activity activities > "$RES/activities-drag.txt" 2>/dev/null || true
+                awk -v a="$1" '/^ *\* Task\{/ { t = ($0 ~ ("(A=[0-9]+:|I=)" a "[ }/]")); if (t) { id = $0; sub(/.*Task\{[0-9a-f]* #/, "", id); sub(/ .*/, "", id)
+                        m = ($0 ~ /mode=freeform/) ? "freeform" : "other" } }
+                    t && /mBounds=Rect\(/ { b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - /, " ", b); gsub(/[^0-9-]+/, " ", b); print id, m, b; exit }' \
+                    "$RES/activities-drag.txt"
+            }
+            drag_case() {   # <package> <affinity regex> <label>
+                dpkg_=$1 daff=$2 dlab=$3
+                for p in org.lordos.test.windowprobe com.android.documentsui org.fdroid.fdroid org.videolan.vlc; do sh_ am force-stop $p > /dev/null 2>&1 || true; done
+                sleep 4
+                "$LD" app "$U" launch "$dpkg_" > "$RES/drag-$dlab.txt" 2>&1 || true
+                sleep 8
+                # a viewer on the session makes it draw, and so map and size the new window (it may restore a size
+                # it remembers for the app) before anything is measured
+                timeout -k 5 30 python3 -I "$UI" "$LSOCK" wait:6 > /dev/null 2>&1 || true
+                # the window settles first (the session may still size a new window): the same size twice, 4 s apart
+                dprev=
+                for _ in 1 2 3 4 5 6; do
+                    set -- $(dtask "$daff") x x 0 0 0 0
+                    [ "$*" = "$dprev" ] && break; dprev="$*"; sleep 4
+                done
+                did=$1 dw=$(( $5 - $3 )) dh=$(( $6 - $4 ))
+                if [ "$2" != freeform ] || [ "$dw" -le 0 ]; then log "FAIL drag resize ($dlab): no freeform task ($*)"; return 0; fi
+                dbad=0 dnotes= dpx= dpy=
+                dn=0
+                # the three changes add up to nothing, so the app's size the session remembers stays put run after
+                # run; the second is a long stream (150 events, 2.5 s)
+                for dd in -150,-100,48 200,120,150 -50,-20,48; do
+                    ddx=${dd%%,*} ddy=${dd#*,} dst=${ddy#*,} ddy=${ddy%,*} dn=$((dn + 1))
+                    # the size it has now (the session may have given the new window a size it remembers)
+                    set -- $(dtask "$daff") x x 0 0 0 0; dw=$(( $5 - $3 )) dh=$(( $6 - $4 ))
+                    mark "drag$dlab"
+                    # the focused window (the app's) is found by its title bar's buttons before each drag
+                    dout=$(timeout -k 5 90 python3 -I "$UI" "$LSOCK" "dragtl:$ddx,$ddy,$dst,60,$RES/drag-$dlab-$dn.png" 2>&1 | tail -1)
+                    case "$dout" in *"window corner"*) ;; *) dbad=$((dbad + 1)); dnotes="$dnotes [$ddx,$ddy: $dout]"; continue ;; esac
+                    # the corner it found and the change it asked for (a growing drag is cut short below the top bar)
+                    set -- $(echo "$dout" | sed -n 's/.*window corner \(-*[0-9]*\),\(-*[0-9]*\) grows by \(-*[0-9]*\),\(-*[0-9]*\).*/\1 \2 \3 \4/p') 0 0 0 0
+                    dcx=$1 dcy=$2 ddx=$3 ddy=$4
+                    # measured on the screen, not from the composer: the corner moved by the last drag's size change
+                    dcorner=ok
+                    [ -n "$dpx" ] && { [ "$dcx" = "$dpx" ] && [ "$dcy" = "$dpy" ] || dcorner="corner $dcx,$dcy, expected $dpx,$dpy"; }
+                    sleep 4
+                    mark "dragrest$dlab"
+                    set -- $(dtask "$daff") x x 0 0 0 0; dsz1="$(( $5 - $3 ))x$(( $6 - $4 ))"
+                    sleep 20
+                    set -- $(dtask "$daff") x x 0 0 0 0; dsz2="$(( $5 - $3 ))x$(( $6 - $4 ))"
+                    since "drag$dlab" > "$RES/logcat-drag-$dlab-$dn.txt" 2>/dev/null || true
+                    since "dragrest$dlab" > "$RES/logcat-dragrest-$dlab-$dn.txt" 2>/dev/null || true
+                    dask=$(grep -o "hwcomposer: task $did: the host asked for [0-9]*x[0-9]*" "$RES/logcat-drag-$dlab-$dn.txt" | tail -1 | sed 's/.* //')
+                    dwin=$(grep -o "hwcomposer: task $did: window [0-9]*x[0-9]*" "$RES/logcat-drag-$dlab-$dn.txt" | tail -1 | sed 's/.* //')
+                    dlate=$(grep -c "hwcomposer: task $did: \(the host asked for\|window \)" "$RES/logcat-dragrest-$dlab-$dn.txt" || true)
+                    # the drag reached Android: the host asked for a new size (the top bar may stop a growing window
+                    # short of the pointer's way, so how far is not checked)
+                    # and the host asked for exactly the pointer's way: the old size plus the drag
+                    dwant="$(( dw + ddx ))x$(( dh + ddy ))"
+                    dnotes="$dnotes [$ddx,$ddy in $dst events: from ${dw}x${dh}, pointer's way $dwant, asked ${dask:-none}, task $dsz1 then $dsz2, window ${dwin:-none}, changes at rest ${dlate:-?}, $dcorner]"
+                    echo "  drag $dlab $dd: $dout" | tee -a "$RES/summary.txt"
+                    if [ "$dask" = "$dwant" ] && [ "$dsz1" = "$dask" ] && [ "$dsz2" = "$dask" ] && [ "$dwin" = "$dask" ] && [ "${dlate:-1}" = 0 ] && [ "$dcorner" = ok ]; then :
+                    else dbad=$((dbad + 1)); fi
+                    # where the next drag must find the corner: the right and bottom edges stay
+                    dpx=$(( dcx - (${dsz2%x*} - dw) )) dpy=$(( dcy - (${dsz2#*x} - dh) ))
+                done
+                sh_ am force-stop "$dpkg_" > /dev/null 2>&1 || true
+                if [ "$dbad" = 0 ]; then log "PASS drag resize ($dlab): 3 drags at 60 Hz (48, 150 and 48 pointer events), each exactly the pointer's way on both sides and still for 20 s, the corner where the sizes put it;$dnotes"
+                else log "FAIL drag resize ($dlab): $dbad of 3 drags not exact or not still;$dnotes"; fi
+            }
+            if [ -f "$UI" ] && [ -S "$LSOCK" ]; then
+                if sh_ pm path org.lordos.test.windowprobe > /dev/null 2>&1; then drag_case org.lordos.test.windowprobe 'org\.lordos\.test\.windowprobe' transparent
+                else log "SKIP drag resize (transparent): needs WindowProbe.apk here"; fi
+                drag_case com.android.documentsui 'com\.android\.documentsui' plain
+                # VLC itself, the app QA's long drags ended short with (RZ-1): a release gate for Android 17
+                # (F-Droid's org.videolan.vlc 3.7.2, fetched and checked against the signed index with
+                # lordos-bridge-store download, as Nivel and NewPipe)
+                if [ -f "$HERE/org.videolan.vlc-13070208.apk" ]; then
+                    as_person cat "$HERE/org.videolan.vlc-13070208.apk" | "$LD" shell "$U" 'cat > /data/local/tmp/t.apk'
+                    sh_ pm install -r /data/local/tmp/t.apk > "$RES/install-org.videolan.vlc.txt" 2>&1 || true
+                    drag_case org.videolan.vlc 'org\.videolan\.vlc' vlc
+                else log "SKIP drag resize (vlc): org.videolan.vlc-13070208.apk not given"; fi
+            else log "SKIP drag resize: no LordOS session to drive (remote.sock)"; fi
             # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
             # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
             for app in org.woheller69.level:org.woheller69.level-35 org.schabi.newpipe:org.schabi.newpipe-1017; do

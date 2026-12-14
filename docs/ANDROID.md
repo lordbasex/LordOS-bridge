@@ -172,6 +172,12 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
   state file carries `launch_failed=<package> <unix seconds>` until the next launch, so LordOS can show "the app
   didn't open" instead of waiting for a window. No new root verb: the same file LordOS reads for
   `lord.android.state`.
+- **No crash or ANR dialogs of Android's own**: LordOSHome sets `hide_error_dialogs` at every start. Android's
+  dialogs are system windows with no task, so on a repeated crash "X keeps stopping" was drawn inside another app's
+  LordOS window and raised that app over LordOS's notice (Store e2e, 2026-12-14). Now a crash closes the app as
+  "Close app" would (LordOS's notice with Retry tells the person), and an app that stops responding is closed by
+  Android when its dialog would have shown (about 5 s after the input it did not answer): the person sees its window
+  stop responding, then close. Until then the person can close it from LordOS as any window.
 - **`lord-fdroid --apk` is mandatory** in lord-server before anything goes to root: the APK's package, versionCode
   and signer certificate SHA-256 must equal the verified index's V line. The signer is the one Android 16 verifies
   (v3.1 for SDK 36, else v3, else v2, else v1); the index's signer may also equal one of the older certificates of

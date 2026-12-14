@@ -49,6 +49,7 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
 	sh tests/share_cli_test.sh
 	./build/pulse-test
 	./build/pulse-relay-test
+	python3 -I image/lordos-android/tests/check-no-test-apps.py --self-test
 	./build/android-test
 	sh tests/android_cli_test.sh
 	sh tests/clean_key_test.sh 2>/dev/null

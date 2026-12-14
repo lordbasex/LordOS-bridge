@@ -14,6 +14,9 @@ import java.util.Locale;
  * check (dw_png_check_export). Per app, the lines the host reads (Name, packageName, categories) come first; the
  * others (activity, iconShape, versionCode, iconCrc) are skipped by today's parser and make the file change whenever
  * an app is updated or its icon changes, which is what `lord-droid-wm watch --list` looks at.
+ * "notifications: granted|denied" (POST_NOTIFICATIONS) and "push: yes|no" (the app declares a receiver for FCM's
+ * com.google.android.c2dm.intent.RECEIVE) let LordOS keep apps that may notify running when their window closes
+ * (lord-droid-wm: X-LordOS-Android-Notifications / -Push); a host without them reads their absence as "may notify".
  */
 public final class AppsList {
     /** Must equal DW_EXPORT_MAGIC in android/wm/droidwm.h. */
@@ -33,18 +36,26 @@ public final class AppsList {
 
     private AppsList() {}
 
-    /** One launchable app. */
+    /** One launchable app. notifications and push: null when unknown (the line is then not written). */
     public static final class Entry {
         public final String pkg, activity, label, shape;
         public final long versionCode, iconCrc;
+        public final Boolean notifications, push;
 
         public Entry(String pkg, String activity, String label, String shape, long versionCode, long iconCrc) {
+            this(pkg, activity, label, shape, versionCode, iconCrc, null, null);
+        }
+
+        public Entry(String pkg, String activity, String label, String shape, long versionCode, long iconCrc,
+                Boolean notifications, Boolean push) {
             this.pkg = pkg;
             this.activity = activity;
             this.label = label;
             this.shape = shape;
             this.versionCode = versionCode;
             this.iconCrc = iconCrc;
+            this.notifications = notifications;
+            this.push = push;
         }
     }
 
@@ -130,6 +141,8 @@ public final class AppsList {
             sb.append("iconShape: ").append(e.shape == null ? SHAPE_NONE : e.shape).append('\n');
             sb.append("versionCode: ").append(e.versionCode).append('\n');
             sb.append("iconCrc: ").append(String.format(Locale.ROOT, "%08x", e.iconCrc & 0xffffffffL)).append('\n');
+            if (e.notifications != null) sb.append("notifications: ").append(e.notifications ? "granted" : "denied").append('\n');
+            if (e.push != null) sb.append("push: ").append(e.push ? "yes" : "no").append('\n');
             sb.append("categories:\n\tandroid.intent.category.LAUNCHER\n\n");
         }
         return sb.toString();

@@ -8,7 +8,7 @@ labelled "TEST — not for release", built on the build host (the maintainer's P
   (hwcomposer patches 0001–0010 under `patches/lineage-23.2/hardware/waydroid/`), copy and paste both ways,
   drag-resize, icons, file sharing.
 - Signed releases go through `sign.sh` (§6). It is not yet run with our real keys.
-- The Android 17 fork (§2, step 2) is on hold until the maintainer gives his OK.
+- The Android 17 port (LineageOS 24.0) is in progress on its own branch (§11): first TEST image built 2026-12-13.
 
 Status 2026-12-06 (kept for history): recipe written (build, pinned sources, fail-closed signing), not built yet.
 Decision (maintainer, 2026-12-06): instead of a root action that loads Android's BPF programs (docs/ANDROID.md §9.2,
@@ -626,3 +626,247 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |
 | Multi-window: closing an app's window sometimes crashes the composer (`hwcomposer.waydroid.so snapshot_inactive_app_window()+37`, null dereference), and surfaceflinger, zygote and system_server restart (ws235, ws237: 1 close in 2) | the card being frozen to a snapshot had no layers any more (its task had just closed) and the function read `window->layers[0]` first | hwcomposer 0009 (23.2 and 24.0): no snapshot for a window without layers. Built and tested in round 15: boot-check closes five app windows per run with the composer, surfaceflinger and system_server keeping their pids and no tombstone. Until then lord-droid sets `launcher_s` back to -1 while system_server is down, so LordOS sees Android as not ready during the restart |
 | Multi-window: an app opened from LordOS runs but never gets a window; NewPipe (ws237) showed its first-run permission dialog (`GrantPermissionsActivity`) on top, `waydroid.active_apps` followed it to `com.android.permissioncontroller`, and nothing mapped | most likely Android was asleep (to confirm on the VM): `am start`'s `LaunchState UNKNOWN`, the task's `isSleeping=true`; asleep, SurfaceFlinger composes nothing and the hwcomposer gets no layer to map (WayDroidService wakes the device before its own launches; `lord-droid app launch` did not). `active_apps` following the foreground task is normal: any package name means per-task windows, the windows are keyed by task, not by that value | `lord-droid app launch`, `info` and `share` run `cmd power wakeup` before starting the activity. And hwcomposer 0010 (23.2 and 24.0, **not built yet**): a card is named after its task's app (WMS's taskCreated), not after the first of its windows to draw: a layer is named `TID:<task>#<package>/<activity>` by its own window, so a dialog of another package drawing first named the card `waydroid.com.android.permissioncontroller`, which LordOS matches to no app. To confirm on the VM: NewPipe's first launch shows its permission dialog in a window with app id `waydroid.org.schabi.newpipe` (`dumpsys power \| grep mWakefulness` = Awake right after) |
+
+## 11. lineage-24.0 (Android 17) port
+
+Approved 2026-12-07: port lordos-android from LineageOS 23.2 (Android 16) to LineageOS 24.0 (Android 17), in
+parallel. 23.2 stays the main image until 24.0 passes the same tests (§9, `tests/boot-check.sh`). Status: patches
+ported, sources synced, **not built yet**.
+
+### 11.1 Where Waydroid stands on 24
+
+Checked 2026-12-07. LineageOS's `lineage-24.2` branch is still the same commit as `lineage-24.0`, so the base is
+`lineage-24.0`, with the 2026-12-01 security string.
+
+- **Waydroid** (`waydroid/*`) has no 24 branch. Its newest line is `dev/lineage-23.2`, with `manifests-36` and
+  `base-patches-36`, and it is still active (task streams, the task HAL and the multi-window hwcomposer that our
+  hwcomposer 0001–0008 build on).
+- **WayDroid-ATV** (`WayDroid-ATV/*`) has a `lineage-24.0` port (`android_vendor_waydroid@ea47f8f3`,
+  `manifests-37`, `base-patches-37`, 2026-10-10). It is a different line:
+  - It replaces seven LineageOS projects with its own forks (frameworks/base, av and native,
+    hardware/interfaces, system/core, system/vold and Settings) instead of patching them. On 2026-12-07 those forks
+    were behind `lineage-24.0` by 87 (frameworks/base), 22 (Settings), 12 (av), 5 (native), 4 (vold), 3
+    (hardware/interfaces) and 1 (system/core) commits, so they lack the November and December security merges.
+  - Its hardware/waydroid is a slimmer `lineage-23.0` tree without Waydroid's task scene, which our hwcomposer
+    patches need.
+  - Its WayDroidService is in frameworks/waydroid, while ours is in lineage-sdk.
+
+**Decision (maintainer, 2026-12-07):** we port Waydroid's own `dev/lineage-23.2` line onto stock LineageOS 24.0,
+which is current on security. We borrow WayDroid-ATV's Android 17 fixes, credited in each patch and here. One fork
+holds the port: `github.com/lordbasex/android_vendor_waydroid`, branch `lordos/lineage-24.0` (Waydroid's vendor
+repository, which is GPL-3.0 with the Navotpala GPL exception, see its `LICENSES/`. The fork is public and carries
+every change, so the source stays available as the licence asks; each patch keeps its author). Device and hardware
+changes stay as our patches (`patches/lineage-24.0/`), as on 23.2.
+
+### 11.2 The fork: `base-patches-37` and `manifests-37`
+
+`base-patches-37` is Waydroid's `base-patches-36` re-made against LineageOS 24.0. Each project is rebuilt
+twice: once at its lineage-23.2 pin with every 36 patch applied as a commit, and once at 24.0. Then each commit
+is cherry-picked onto 24.0 in order. Git's 3-way merge places each hunk by its ancestry, not by nearby text. The
+first of these that works is used:
+
+1. a clean cherry-pick, exported with its author, date and message;
+2. Waydroid's own patch applied with fuzz, but only when the function around each hunk is the same as in the
+   original (or a hand check shows it is);
+3. WayDroid-ATV's version of the same patch: its `base-patches-37` file, or the commit with the same subject in
+   its 24.0 fork;
+4. a hand port, noted in the patch message (`[lordos: rebased onto LineageOS 24.0: …]`).
+
+Fuzz alone is not trusted. On the first pass it put hunks into the wrong place several times:
+- `#if 0` around the wrong lines of ashmem;
+- Waydroid's pixel formats into Codec2Mapper's APV level table;
+- a release-fence merge into the middle of a call's argument list;
+- the status bar's callback removal into the privacy-indicator code.
+
+The 3-way pass caught each of them.
+
+Left out:
+
+| Patch | Why |
+|---|---|
+| system/core 0020 (ashmem EPERM fallback) | replaced by our `system/core/0002`, as on 23.2 |
+| system/core 0019 (do not check for ashmem-on-memfd kernel support) | Android 17 no longer has that check; memfd is chosen by `sys.use_memfd`, which lord-droid sets to true |
+| system/memory/libdmabufheap 0001 (export the BufferAllocator destructor) | LineageOS 24.0 already defines it out of line |
+
+Kept although unused here: frameworks/native 0014, 0018 and 0024 (host AIDL services through
+`/dev/host_binder`). They serve Halium hosts, which have an Android servicemanager of their own. lord-droid creates
+no `/dev/host_binder`, so they stay inert, as they are in the 23.2 image. 0014 is WayDroid-ATV's A17 port, which ATV
+itself later reverted only because the changed signatures break Magisk modules.
+
+`manifests-37` is Waydroid's `manifests-36` with:
+
+- `vendor/extra` from our fork;
+- the Android 17 branches WayDroid-ATV uses for minigbm and libdrm (`lineage-24.0`), android-crates-io
+  (`android17-release`), ndk_translation (`17arm64`) and gapps (`cinnamonbun`). The last two are not built into our
+  image;
+- LineageOS's own TvSettings (Waydroid's `lineage-23.2` copy has no 24 branch, and we are not a TV product).
+
+WayDroid-ATV's `houdini` project is not added. `apply-patches.sh` selects `base-patches-37`.
+
+Pinned in `manifests/waydroid.lock` (sixth column: the repository) at `c0da873b` of
+`lordbasex/android_vendor_waydroid`, branch `lordos/lineage-24.0` (created 2026-12-08, public). 214 of Waydroid's
+217 patches are carried: 176 picked cleanly, 12 with verified fuzz, 11 from WayDroid-ATV, 9 by hand, 6 unchanged
+external pins. Every one applies without fuzz to the lineage-24.0 checkout (`git apply` on a scratch index). The placement check reads C, C++ and Java function context only, so the build
+found one more misplaced hunk: native 0015's header library had gone into `libsurfaceflingerflags`, which Android 17
+also builds for Windows (Soong: "missing variant os:windows"). It is ported by hand; every other fuzz hunk in an
+`Android.bp`, JSON or XML file was checked by reading its enclosing module and property.
+The first compile found five more, each ported in the fork: base 0013 (`rc` unused, now an error), base 0020
+(`shouldShowWindowDecor` is `shouldCreateWindowDecor`; SystemUI's status bar controller lost its main executor),
+Connectivity 0002 (the `AF_KEY` stub also left one socket open per call: it now closes it), lineage-sdk 0016 (task
+snapshots moved to `ITaskSnapshotManager`, called directly so system_server keeps no client snapshot cache) and
+Settings 0001 (WayDroid-ATV's 24.0 copy, with the preference purpose string 17 requires). The second compile found one more: system/core 0001
+leaves init's `selinux_check_access_lock` without users, now an error (marked `[[maybe_unused]]`). The third: native 0028's
+direct-layer check used `RoundedCornerState::hasRoundedCorners()`, which 17 replaced by separate radii; SurfaceFlinger-drawn
+corners are now `hasSfDrawnRadius()`.
+
+### 11.3 Our patches on 24.0
+
+Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on top of 24.0 plus `base-patches-37`:
+
+| Patch | On 24.0 |
+|---|---|
+| system/core 0001 ueventd, 0003 rlimit; netd 0001; Connectivity 0001; lineage-sdk 0001 | apply as is |
+| system/core 0002 ashmem readlink EPERM | rewritten: Android 17 has no `has_memfd_support()`; memfd is chosen by `use_memfd()` (`sys.use_memfd`). On EPERM with memfd in use, the name check is skipped and the new seal check (b/498720726: `F_GET_SEALS`, sealed against grow and shrink) decides, which is stricter than 23.2's "assume memfd" |
+| device/waydroid 0001–0002, hardware/waydroid 0001–0012, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
+| system/core 0004 metadata tmpfs | context moved; placement checked (first `on early-init` in init.rc) |
+| system/bpf 0001 | rewritten: `bpfloader.rs` builds its program list at run time (`get_file_vec`); same rule (no bpffs: no panic) |
+| DnsResolver 0001 | rewritten: Android 17 calls `ADnsHelper_init()` in the `DnsProxyListener` constructor and aborts on any error. On ENOENT (no BPF maps) it now logs once and `isUidNetworkingBlocked` answers "not blocked", as on 23.2. Fuzz had put the 23.2 hunk into the wrong function |
+| system/apex 0001 flattened payloads | `apex_database.cpp` now resolves mounts from a `MountInfo`; the flattened check stays after the temp-mount check (fuzz had moved it before) |
+| system/vold 0001 pass-through bind recursive (from 23.2, the ~/Android share) | applies unchanged; `BindMount`'s new `recursive` argument defaults to false, so 24.0's other callers are unchanged |
+| system/vold 0002 AppFuse without SELinux labels; hardware/interfaces 0001 camera provider 2.7 prefer32 (from 23.2) | apply to the 24.0 pin unchanged; 24.0 is 64-bit-only too (shared device tree, round 15), so the camera service needs prefer32 here as well |
+| frameworks/base 0002 no binder freezer, 0003 no recent tasks restored at boot (from 23.2, QA B1/B10) | apply unchanged on top of 0001 (microG); Android 17's only `BINDER_FREEZE`/`GET_FROZEN_INFO` callers are still `Freezer`'s three methods (its natives are private), so the freezer stays off for good |
+| external/wayland 0001 client waits for a full socket (its final form: the wait is in `wl_connection_write`, `queue` and `put_fd`); hardware/waydroid 0012 display error wakes the reconnect (from 23.2, QA B9) | apply unchanged |
+| frameworks/base 0004 wmshell without a desk; external/alsa-lib 0001 plugin dir on every 64-bit ABI; hardware/waydroid 0013 input region only when it changes, 0014 SHM copy bounded by its source, 0015 bootstrap window freed on the dispatch thread (from 23.2 rounds 15d–15e) | apply unchanged |
+| frameworks/base 0005 no desks restored at boot (from 23.2 round 15d) | hand port: 24.0's `DesktopRepositoryInitializerImpl.initialize()` tests only the persistence flag; the same early return is forced |
+| frameworks/base 0006 transparent first activity stays freeform (from 23.2 round 15f) | hand port: 24.0's `DesktopModeCompatPolicy` also exempts privileged apps (behind a flag) and keeps a device-config ignore list; only platform-signed transparent stacks leave the desktop, the ignore list still applies |
+| hardware/waydroid 0016 window size logged on a task resize (from 23.2 round 15f) | as is |
+| hardware/waydroid 0017 no card after a task is removed (from 23.2 round 15f) | as is; the 24.0-only lights stub and task HAL codes are now 0019 and 0020. The device's `persist.waydroid.reconnect_on_close=false` and `debug.stagefright.c2-poolmask=0xd0000` apply unchanged: 24.0's hwcomposer reads the same property, and Codec2's allocator ids (ION 0x10, BUFFERQUEUE 0x12, BLOB 0x13) are the same on 17 |
+| external/stagefright-plugins 0001 ByteBuffer decoding gets YUV (from 23.2 round 15f) | as is: 24.0's stagefright-plugins is the same commit as 23.2's |
+| hardware/waydroid 0018 audio capture silence when it cannot open, lineage-sdk 0002 no container manager or DMA-BUF warnings (from 23.2 round 15i) | as is |
+| frameworks/av 0001 (new, 24.0 only) | Android 17 maps every linear block through `C2DmaBufAllocator::Map` when the device has no ION, and that refuses a BLOB (gralloc) handle with `C2_BAD_VALUE`: with the BLOB pool the device selects (no DMA-BUF system heap in the container), no app could read a codec's output (`readView.error()=22`; MediaRecorder, SoundPool and ByteBuffer MediaCodec failed on build 15). Only a DMA-BUF handle goes through it now; any other allocation maps itself, as on 16 |
+| hardware/waydroid 0021 (new, 24.0 only) | Android 17 animates a task resize, and the hwcomposer gave each frame's size to the LordOS window, which answered with configures of its own: a long drag could end short (VLC, 9 of 20 drags in QA on build 16) and at rest the size could cycle by 1 px (922x404, 923x405, 924x406). Sizes are now told apart by cause, not by value: while the host's request is in flight (until Android reaches it, at most 1.5 s plus 150 ms of stability) the window keeps the host's size and no animation frame is reported; a size Android makes itself (an app's own resize) is reported once it has been still for 150 ms. The host's newest request always replaces the one in flight. If Android settles elsewhere, the host's size is asked once more; a size Android refuses twice is accepted and not asked again |
+| hardware/waydroid 0022 (new, 24.0 only) | with the microphone not lent, the audio HAL's silent capture (0018) still logged `Error setting HW params.` and the other `start_input_stream` errors about once a second while an app recorded. They are verbose-only while the stream is silent; a real device error still logs |
+| hardware/waydroid 0023 (new; ported to 23.2 as its 0019) | closing a window from LordOS asks Android to remove its task, and the handler then locked `windowsMutex` through the window. Android's `taskRemoved` can come first on another thread and, for a task without a connection of its own, frees the window at once: the composer died with SIGSEGV in `xdg_toplevel_handle_close` (boot-check on 24.0 build 17, 4th of 5 closes from LordOS). The handler copies the task and app IDs before `removeTask`, locks through the display it already holds, and erases the window only if it is still the one in the table |
+| hardware/waydroid 0024 (new; 23.2 has the same code) | `hwc_set` creates the SystemDialog and InputMethod windows (and every window without per-task connections) with `windowsMutex` held, then waits for the first configure, which the connection's dispatch thread delivers. That thread can itself be waiting for `windowsMutex` in another window's handler (`attach_pending_stream_buffer`). The configure then never came, the composer hung, SurfaceFlinger blocked behind it and system_server's watchdog killed it (boot-check on 24.0 build 18: a SystemDialog made right after seven apps opened under a stopped compositor). The wait now ends after a second, and the window goes on unconfigured, as windows made with `sync_configure=false` already do |
+| hardware/waydroid 0025 windows freed on their dispatch thread, 0026 clipboard transfers bounded with no SIGPIPE (from 23.2 round 15j, its 0020 and 0021) | as is. A window taken out of the table is freed from a `wl_display.sync` callback on its connection's dispatch thread, so no handler of it is running then; the clipboard has one 2 s read deadline overall and non-blocking writes with a deadline, and SIGPIPE is blocked (host test `tests/clipio-test.sh`) |
+| hardware/waydroid 0027 capture open has one deadline, external/alsa-plugins 0001 every pulse wait has a deadline (from 23.2, its 0023 and alsa-plugins 0001; not built on 23.2, which is frozen) | as is. `start_input_stream` gives up after 2.5 s in all, retries included, and every mainloop wait of the ALSA pulse plugin has a deadline (2 s connect, 2 s stream state, 5 s operation, then `-ETIMEDOUT`): a capture opened while the microphone was being taken back could block the HAL for about 10 s |
+| hardware/waydroid 0028 (new, 24.0 only) | when the focused task goes away (an app crashes or is closed), Android moves its focus to another task, and the composer asked LordOS to raise that task's window: the next Android app came up over whatever the person was using, after every crash (boot-check on 24.0 build 21, "crash three times with another app open": DocumentsUI raised three times, with Android's error dialogs already off). The first focus change within a second of the focused task's removal raises nothing, and a raise whose token comes back after LordOS already activated the window is not sent |
+| hardware/waydroid 0029 (new; 23.2 has the same code) | a scene layer's crop was checked against the size Android gives for the layer, but the buffer the subsurface holds can be smaller while an app resizes its SurfaceView (Nivel: a 432x499 buffer under a 500x576 crop). LordOS then ended the connection ("wp_viewport ... source rectangle is outside the buffer") and every window was made again (boot-check on 24.0 build 21, Nivel for 300 s: four reconnects). The viewport source is cut to the attached buffer, as SurfaceFlinger clips such a crop |
+| vendor/lineage 0001 (new, 24.0 only) | Android 17 turns on `com.android.window.flags.use_client_surface`: each window creates its own layer, named `VRI-<title>`. The multi-window hwcomposer finds a window's task in the `TID:<task>#` prefix that WindowStateAnimator gives the surfaces it creates, so apps whose layers are all window surfaces (F-Droid, VLC) got no LordOS window; Level kept one only through its SurfaceView's TID name (LordOS QA 2026-12-13). The flag is off in LineageOS's cp2a value set: windows keep server-side surfaces as on 16 |
+| packages/modules/Connectivity 0003 (new, 24.0 only) | Android 17's `BpfCoordinator.collectAndSendKernelStatsMetrics` reads `.val` of a kernel stats map value; without BPF the map is 0001's empty in-memory one and `getValue()` gives null. The NullPointerException crash-looped `com.android.networkstack.process` (about 5000 times per run), so eth0 never got an address. Missing keys now report nothing |
+| hardware/waydroid 0020 (new, 24.0 only) | the task HAL calls `IActivityTaskManager` through a hand-written proxy with fixed transaction codes. Android 17 removed `startActivityWithConfig` and `isTaskMoveAllowedOnDisplay` before them, so every code moved down by two: with 23.2's codes, focusing a window from LordOS (`setFocusedTask`, 20) removed its task, closing one (`removeTask`, 22) only listed tasks, and `resizeTask` (49) hit another method. Codes now 18, 20, 21, 47 |
+| device/waydroid 0003, hardware/waydroid 0019 (new, 24.0 only) | Android 17 removes the compatibility matrices for levels 3–6 and the HIDL `light@2.0` and `memtrack@1.0`. The device manifests go to level 7; lights and memtrack use AOSP's AIDL example services; the HIDL lights stub is deleted (Soong parses every `Android.bp`). Every other HIDL HAL of the device is still allowed at level 7 and is kept. After WayDroid-ATV's d98aa4a and f7e616f (SupeChicken666), limited to what Android 17 requires |
+
+Device: `BoardConfig.mk` adds `prebuilts/mesa-tools` to `BUILD_BROKEN_SRC_DIR_RW_ALLOWLIST`. Android 17's
+read-only source tree otherwise stops Mesa's meson build (WayDroid-ATV, "Suppress EROFS error when building Mesa on
+A17"). WayDroid-ATV's other device change, the A17 GApps fingerprint, does not apply: our product clears
+`BUILD_FINGERPRINT`.
+
+Image packaging is unchanged: build/make 24.0 still builds `system.img` from make's `file_list.txt` for
+non-`aosp_*` products, so `flatten-apex.py` works as on 23.2.
+
+### 11.4 Host kernel (Debian 13, 6.12)
+
+No static blocker. `kernel/configs` at `android-17.0.0_r1` adds requirements only for `android-6.18`, and its base
+config has no line that the 6.12 one (Android 16) lacks. `android16-6.12` stays supported until 2029-07. Runtime
+use of newer kernel features is proven only by the first boot.
+
+One change is known: Connectivity's `nativeSynchronizeKernelRCU` opens an `AF_KEY` socket. Waydroid's
+base-patches-36 already stubs it out, and it is kept in 37.
+
+Connectivity's netd library has new kernel-version branches in 24.0: on kernels 6.1 to 6.17 it attaches an L4S
+`sock_ops` program and tests the `TCP_ANDROID_L4S` socket option. That option is implemented by Android's own BPF
+programs, not by the kernel, and the whole path runs inside `BpfHandler::init`, which in the container fails before
+it (no BPF) and is not fatal there (Waydroid's Connectivity patch). Not a host-kernel requirement.
+
+### 11.5 Build and test
+
+`BASE=lineage-24.0 build-host.sh bootstrap|sync|patch|build|test-boot`, tree `src-lineage-24.0`, under the same
+limits as §5.1. Scope units now carry the base (`lordos-android-lineage-24.0-<step>-<pid>`), so `status`, `stop`
+and `retune` of one base never touch the other base's build. Test VM: a new VM of ours on the Proxmox host,
+`lordos-android-l24`, a full clone of the lord-droid test VM setup, stopped when idle (`TEST_VM=<its ssh name>`).
+
+**First TEST build, 2026-12-13.** `lineage-24.0-userdebug-20261213-TEST`: Android 17, security patch 2026-12-01,
+`system.img` 2.2 GB, `vendor.img` 336 MB, 41 flattened APEXes checked in the images. It includes microG (M1) and
+every 23.2 patch ported so far. Getting there took seven compile rounds (§11.2 lists the ports), plus one change to
+the image step: in 24.0 every `m` regenerates Kati's ninja and rewrites `file_list.txt`, so `build-host.sh` now
+packs the two images with the build's own `build_image` call right after `flatten-apex.py`, not with a second `m`.
+
+**First boot test (VM `lordos-android-l24`, no GPU): FAIL.**
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `sys.boot_completed` never set; SurfaceFlinger and the composer abort with `gralloc-mapper is missing` | Android 17's libui refuses gralloc 2/3 at device API level 36+; without a GPU lord-droid uses the software gralloc (`ro.hardware.gralloc=default`), whose only mapper is HIDL 2.0 | `BoardConfig.mk` sets LineageOS's `libui:legacy_gralloc`, which keeps 2/3 as a fallback; with a GPU, minigbm's mapper 5/4 is still tried first |
+| (second test, after the gralloc fix) system_server aborts on every start in `LocalNetEventHandler::GetRingbuf()` while ConnectivityService starts | Android 17's new BPF ring buffers (local network access, loopback access) are opened unconditionally, and `BpfRingbuf`'s constructor aborts when the pinned map is missing; there is no BPF in the container | `packages/modules/Connectivity` 0002: no map, no ring buffer (events off); with BPF nothing changes |
+| first start after the VM boots: `lord-droid: no free loop device` | the loop module loads on the first `/dev/loop-control` use, and devtmpfs creates `/dev/loopN` a moment later, after lord-droid's retries | lord-droid's `droid_loop_acquire` backs off on ENOENT (bridge main); it holds on this VM with no `modprobe loop` first, on every run since |
+
+**Boot-check passes, 2026-12-13 (build 12).** With Connectivity 0003 and hardware/waydroid 0020 (numbered 0014 in build 12), `--multiwin` fresh
+and warm pass every check: boot, cgroups, HOME, no task restore, network (table eth0, ping, DNS, f-droid.org),
+F-Droid and DocumentsUI windows, closing five windows, Level and NewPipe, a busy compositor, the freezer, and a window
+after a composer crash. Before them (build 11) Android 17 booted to HOME and opened windows, but had no network and
+closed Level's window one second after it opened.
+
+| Symptom (build 11) | Cause | Fix |
+|---|---|---|
+| no `table eth0` route, no ping, no F-Droid | `com.android.networkstack.process` crash-looped (NPE in Tethering's kernel stats metrics) | Connectivity 0003 |
+| Level's window closed one second after it opened | the task HAL's `setFocusedTask` used `removeTask`'s transaction code on 17 | hardware/waydroid 0020 |
+
+**Store install, end to end.** On the TEST image left running: `lordos-bridge-store refresh` and `download` (size and
+SHA-256 against F-Droid's signed index), `lordos-bridge-fdroid --apk` (identity matches), then what admin.c's
+`android-app-install` runs, `lord-droid app <uid> install <pkg> <versionCode> <size> <sha256>` with the APK on stdin.
+Binary Eye 184 installed at that versionCode and opened in a freeform window. (The test VM has no LordOS, so admin.c
+itself is not in the chain.)
+
+**Timed boots, same VM (8 vCPU, no GPU), lord-droid from bridge main.**
+
+| Image | first boot (`sys.boot_completed`) | warm start |
+|---|---|---|
+| 23.2 round 15d | 47.7 s | 20.5 s |
+| 24.0 build 11 (network stack crash-looping) | 64.0 s | 17.8 s |
+| 24.0 build 12 | 51.1 s, 45.3 s | 19.5 s, 17.6 s |
+| 23.2 round 15d (second run) | 40.5 s | — |
+| 24.0 build 14 | 48.6 s | 17.9 s |
+
+Single runs with mixed boot-check options (`--early`, `--locale`, `--multiwin`): the same 23.2 image took 47.7 s and
+40.5 s, a spread as wide as any gap between the images, so the table shows no measured difference between 16 and 17
+once 24.0's network stack stopped crash-looping (build 11's 64 s).
+
+**Not covered yet on 24.0.** The sound and microphone cases skip on the test VM (no ShareProbe.apk there and no
+sound server in its session), so ALSA 0001 is unverified on 24.0 until QA on a real LordOS. The task HAL codes:
+`setFocusedTask` (Level stays open) and `resizeTask` (Android logs resizeTask transitions) are exercised by boot-check;
+`removeTask` and `removeAllVisibleRecentTasks` are fixed by reading Android 17's AIDL only (boot-check closes with
+`am stack remove`), so QA closes windows from LordOS.
+
+**Locale.** With `lord-droid start --locale es-AR`, both 23.2 and 24.0 ran in es-AR (the global configuration is
+`[es_AR]`, from `persist.sys.locale`), but `Settings.System.system_locales` stayed null at the first boot and at the
+next start, on both: Android writes it only on a foreground user switch or a locale change by the person. lord-droid
+now writes it once Android is ready, when it is null (never over a list the person set), with `cmd settings`
+(the `settings` script finds `cmd` by PATH, which the supervisor's systemd PATH lacks). `boot-check --locale <tag>`
+checks all three; it passes on 23.2 round 15d and 24.0 build 14.
+
+**No LordOS window for most apps (QA on LordOS, build 12).** F-Droid and VLC opened as Android tasks but never as
+LordOS windows; Level did. The cause was Android 17's client surfaces (vendor/lineage 0001 above). boot-check had
+missed it because it checked only Android's freeform task; it now also requires the hwcomposer's toplevel for
+F-Droid's task ("F-Droid toplevel"). Build 14 passes it fresh and warm, and VLC, installed through the Store chain,
+opens as a LordOS window.
+
+### 11.6 arm64 (plan; not in this release)
+
+Android ships on PCs (amd64) only in this release; arm64 comes in a later one. Neither the 23.2 nor the 24.0 image has
+been built for arm64: our product is `lordos_android_x86_64` only. What arm64 needs:
+
+- **Product.** A `lordos_android_arm64` product: ours, on Waydroid's `waydroid_arm64_only` board (64-bit only, as on
+  x86_64). Its Mesa list already has the Raspberry Pi 5's drivers (gallium `v3d` and `vc4`, Vulkan `broadcom`).
+- **Scripts.** `build.sh` and `build-host.sh` name the product (`lordos_android_x86_64`, also in `LINEAGE_BUILD` and in
+  the boot animation's device folder); they take it as a parameter.
+- **Tree and patches.** The same `src-lineage-24.0` tree and the same patches: every one in §11.3 is
+  architecture-neutral, and alsa-lib 0001 already covers `lib64` on every 64-bit ABI. A second product has its own
+  out folder in the same tree.
+- **Build.** Cross-compiled on the same x86-64 build host, no arm64 machine needed. Estimate: 3–5 h for the first
+  build at `-j10` (a first 24.0 x86_64 build took 136 min at the old, higher limits), about 40 min for an incremental
+  one; about 120 GB more disk.
+- **Host.** The LordOS Raspberry Pi kernel (6.18, `rpi-2712`) has binder and binderfs built in. It uses **16 KB
+  pages** (`CONFIG_ARM64_16K_PAGES`). Android 17's own arm64 userspace is 16 KB-ready, but apps whose native
+  libraries are aligned to 4 KB need Android's page-size compatibility mode, and the reports of Waydroid on a Pi 5 are
+  with 4 KB kernels. This is tested on a real Pi 5 before any claim; there is no arm64 test VM.
+- **lord-droid** is built and tested on arm64 too.
