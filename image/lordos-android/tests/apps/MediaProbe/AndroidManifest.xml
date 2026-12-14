@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TEST — not for release. MediaProbe: boot-check's media cases (LordOS QA 2026-12-13, R-1: MediaRecorder, SoundPool
+     and MediaCodec could not allocate their buffers). Started with an extra naming the case; logs one result line
+     "MediaProbe: <case> ok|fail ..." per case. Makes everything it plays or decodes itself (no media file in the
+     repository). Signed with the AOSP test key; never part of an image. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lordos.test.mediaprobe">
+    <!-- the record case; the test grants it with pm grant and lends the microphone with lord-droid mic-on -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <application
+        android:label="MediaProbe (TEST)"
+        android:allowBackup="false"
+        android:hasCode="true">
+        <activity android:name=".ProbeActivity"
+            android:label="MediaProbe (TEST)"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -1,6 +1,10 @@
 #!/bin/sh
 # build-test-apks.sh — TEST — not for release. Builds, without Soong, the APKs the share e2e needs on a TEST image:
 #   ShareProbe.apk         the test app (tests/apps/ShareProbe), AOSP test key (testkey); `pm install` it
+#   WindowProbe.apk        boot-check's window app (tests/apps/WindowProbe: transparent start activity, a fixed
+#                          portrait window), AOSP test key
+#   MediaProbe.apk         boot-check's media app (tests/apps/MediaProbe: MediaRecorder, SoundPool, MediaCodec), AOSP
+#                          test key
 #   LordOSShare.apk        apps/LordOSShare against the SDK's system API, AOSP test platform key
 #   LordOSShareTarget.apk  apps/LordOSShare/target, AOSP test platform key
 # The last two are for build-host.sh swap into a hot-swapped copy of a TEST image only (test-keys images); a real
@@ -57,6 +61,10 @@ PY
 
 build ShareProbe "$here/ShareProbe/AndroidManifest.xml" "$PUB" testkey "$OUT/ShareProbe.assets" \
     "$here"/ShareProbe/src/org/lordos/test/shareprobe/*.java
+build WindowProbe "$here/WindowProbe/AndroidManifest.xml" "$PUB" testkey - \
+    "$here"/WindowProbe/src/org/lordos/test/windowprobe/*.java
+build MediaProbe "$here/MediaProbe/AndroidManifest.xml" "$PUB" testkey - \
+    "$here"/MediaProbe/src/org/lordos/test/mediaprobe/*.java
 build LordOSShare "$share/AndroidManifest.xml" "$SYS" platform - "$share"/src/org/lordos/share/*.java
 build LordOSShareTarget "$share/target/AndroidManifest.xml" "$PUB" platform - \
     "$share"/src/org/lordos/share/target/*.java "$share/src/org/lordos/share/OutboxIndex.java" \
