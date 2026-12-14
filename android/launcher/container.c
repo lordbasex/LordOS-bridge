@@ -1386,7 +1386,7 @@ int droid_run(DroidCfg *c) {
             logf_("stopping Android (SIGTERM to init)");
             kill(C, SIGTERM);
             term_at = t;
-        }
+        } else if (term_at && paused) android_thaw();      /* a pause that came after the SIGTERM never holds the stop */
         if (term_at && t - term_at > 15) { kill(C, SIGKILL); term_at = t + 1e9; }
     }
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
