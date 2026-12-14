@@ -146,6 +146,30 @@ static void t_export_list(void) {
     CHECK(!dw_applist_is_export(LIST, sizeof LIST - 1));
     CHECK(!dw_applist_is_export(EXPORT_LIST, 5));
     CHECK(!dw_applist_is_export(NULL, 0));
+    /* an image without the two lines: absent (-1), and the entry says nothing (LordOS: may notify) */
+    CHECK(a[0].notify == -1 && a[0].push == -1);
+    char out[2048];
+    CHECK(dw_desktop_render(&a[0], "/usr/lib/lordos/bin/lord-droid-wm", "", 0, out, sizeof out) > 0);
+    CHECK(!strstr(out, "X-LordOS-Android-Notifications") && !strstr(out, "X-LordOS-Android-Push"));
+    /* LordOSIconExport's notifications: and push: lines (plan A, 2026-12-14) */
+    static const char L2[] = DW_EXPORT_MAGIC
+        "Name: Signal\npackageName: org.thoughtcrime.securesms\nversionCode: 5\nnotifications: granted\npush: yes\n"
+        "categories:\n\tandroid.intent.category.LAUNCHER\n\n"
+        "Name: VLC\npackageName: org.videolan.vlc\nnotifications: denied\npush: no\ncategories:\n\tandroid.intent.category.LAUNCHER\n\n"
+        "Name: Odd\npackageName: com.odd.app\nnotifications: Granted\npush: yes please\nnotifications:\n\n"
+        "Name: Last\npackageName: com.last.app\npush: no\n";
+    n = dw_applist_parse(L2, sizeof L2 - 1, a, 8, &bad);
+    CHECK(n == 4 && bad == 0);
+    CHECK(a[0].notify == 1 && a[0].push == 1 && a[0].version == 5 && a[0].launcher);
+    CHECK(a[1].notify == 0 && a[1].push == 0 && a[1].launcher);
+    CHECK(a[2].notify == -1 && a[2].push == -1);                 /* anything but the exact words: absent */
+    CHECK(a[3].notify == -1 && a[3].push == 0);                   /* each line on its own; a new entry starts fresh */
+    CHECK(dw_desktop_render(&a[0], "/usr/lib/lordos/bin/lord-droid-wm", "", 0, out, sizeof out) > 0);
+    CHECK(strstr(out, "\nX-LordOS-Android-Notifications=granted\n") && strstr(out, "\nX-LordOS-Android-Push=yes\n"));
+    CHECK(dw_desktop_render(&a[1], "/usr/lib/lordos/bin/lord-droid-wm", "", 0, out, sizeof out) > 0);
+    CHECK(strstr(out, "\nX-LordOS-Android-Notifications=denied\n") && strstr(out, "\nX-LordOS-Android-Push=no\n"));
+    CHECK(dw_desktop_render(&a[3], "/usr/lib/lordos/bin/lord-droid-wm", "", 0, out, sizeof out) > 0);
+    CHECK(!strstr(out, "Notifications=") && strstr(out, "\nX-LordOS-Android-Push=no\n"));
 }
 
 static void t_png_export(void) {

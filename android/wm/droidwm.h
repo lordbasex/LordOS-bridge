@@ -28,6 +28,8 @@ typedef struct {
     char label[DW_LABEL_MAX + 1];
     int launcher;               /* has android.intent.category.LAUNCHER: gets a visible entry */
     long long version;          /* the export's versionCode (0..2^53), -1 when absent */
+    signed char notify;         /* the export's "notifications: granted|denied": 1, 0, -1 absent (LordOS: may notify) */
+    signed char push;           /* the export's "push: yes|no" (declares FCM's c2dm RECEIVE): 1, 0, -1 absent */
 } DwApp;
 
 /* A valid Android package name: two or more dot-separated segments, each [A-Za-z][A-Za-z0-9_]*, at most DW_PKG_MAX
@@ -60,7 +62,8 @@ const char *dw_png_check_export(const unsigned char *b, size_t n);
 
 /* 1 if the list text is LordOSIconExport's apps.list (starts with DW_EXPORT_MAGIC); its icons then go through
  * dw_png_check_export. The rest of that file is the `waydroid app list` text dw_applist_parse reads, with extra
- * per-app lines ("activity:", "iconShape:", "versionCode:", "iconCrc:") that the parser skips. */
+ * per-app lines ("activity:", "iconShape:", "iconCrc:") that the parser skips, and "versionCode:", "notifications:"
+ * (granted|denied: POST_NOTIFICATIONS) and "push:" (yes|no) that it reads; anything else in those two is "absent". */
 int dw_applist_is_export(const char *text, size_t len);
 
 /* System packages kept out of the launcher (IME, private space, the stock apps Waydroid hides…): NoDisplay=true.
