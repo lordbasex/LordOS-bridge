@@ -1,0 +1,45 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] audio: the capture open has one deadline, retries included
+
+start_input_stream retried snd_pcm_open up to 100 times with no overall limit, under the input stream's and the
+device's locks that AudioFlinger's stop and standby wait on. An open that blocked ~9.7 s right after the microphone
+was taken back made MediaRecorder's stop fail (LordOS QA 2026-12-14, "stop failed"). The open now gives up after
+2.5 s in all (-ETIMEDOUT: the read path gives silence and tries again a second later, 0018); the pulse plugin bounds
+each of its own waits (external/alsa-plugins 0001).
+---
+--- a/audio/audio_hw.c
++++ b/audio/audio_hw.c
+@@ -536,12 +536,20 @@
+  * the person has not lent the microphone) */
+ #define CAPTURE_ERR(in, ...) do { if ((in)->silent) ALOGV(__VA_ARGS__); else ALOGE(__VA_ARGS__); } while (0)
+ 
++static int64_t monotonic_ns(void);
++
++/* the whole capture open (retries included) gives up after this: it runs under the stream's and the device's locks,
++ * and AudioFlinger's stop and standby wait on them (an open that blocked ~9.7 s made MediaRecorder's stop fail,
++ * LordOS QA 2026-12-14); the pulse plugin bounds each of its own waits too (external/alsa-plugins 0001) */
++#define CAPTURE_OPEN_DEADLINE_NS 2500000000LL
++
+ static int start_input_stream(struct alsa_stream_in *in)
+ {
+     struct alsa_audio_device *adev = in->dev;
+     snd_pcm_hw_params_t *hwparams;
+     in->unavailable = true;
+     unsigned int pcm_retry_count = PCM_OPEN_RETRIES;
++    int64_t deadline = monotonic_ns() + CAPTURE_OPEN_DEADLINE_NS;
+     int ret;
+ 
+     while (1) {
+@@ -551,6 +559,12 @@
+                 snd_pcm_close(in->pcm);
+                 in->pcm = NULL;
+             }
++            if (monotonic_ns() >= deadline) {
++                CAPTURE_ERR(in, "Failed to open pcm_in in %lld ms (%d tries)", CAPTURE_OPEN_DEADLINE_NS / 1000000,
++                            PCM_OPEN_RETRIES - pcm_retry_count + 1);
++                adev->active_input = NULL;
++                return -ETIMEDOUT;
++            }
+             if (--pcm_retry_count == 0) {
+                 CAPTURE_ERR(in, "Failed to open pcm_in after %d tries", PCM_OPEN_RETRIES);
+                 adev->active_input = NULL;
