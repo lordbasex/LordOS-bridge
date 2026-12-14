@@ -391,10 +391,12 @@ if [ -f "$HERE/MediaProbe.apk" ]; then
     MR=$(grep -o "MediaProbe: record .*" "$RES/logcat-media-muted.txt" | tail -1 | sed "s/^MediaProbe: record //")
     ms=$(printf '%s\n' "$MR" | sed -n 's/.* ms=\([0-9]*\).*/\1/p')
     nf=$(grep -c "start_input_stream failed" "$RES/logcat-media-muted.txt" || true)
+    # and the open's own errors once, not every second while it stays silent (24.0: hardware/waydroid 0022)
+    nh=$(grep -c "Error setting HW params" "$RES/logcat-media-muted.txt" || true)
     case $MR in
-        ok*) if [ "${ms:-0}" -ge 2500 ] && [ "${nf:-0}" -le 2 ]; then
-                 log "PASS media record, microphone not lent: ${ms} ms of silence for 3 s recorded, open failure logged $nf time(s)"
-             else log "FAIL media record, microphone not lent: ${ms:-?} ms for 3 s recorded (want >= 2500), open failure logged $nf time(s): $MR"; fi ;;
+        ok*) if [ "${ms:-0}" -ge 2500 ] && [ "${nf:-0}" -le 2 ] && [ "${nh:-0}" -le 2 ]; then
+                 log "PASS media record, microphone not lent: ${ms} ms of silence for 3 s recorded, open failure logged $nf time(s), HW params error $nh time(s)"
+             else log "FAIL media record, microphone not lent: ${ms:-?} ms for 3 s recorded (want >= 2500), open failure logged $nf time(s), HW params error $nh time(s) (want <= 2 each): $MR"; fi ;;
         *) log "FAIL media record, microphone not lent: ${MR:-no result in 40 s}" ;;
     esac
     sh_ am force-stop $PKGM > /dev/null 2>&1 || true
@@ -493,6 +495,8 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 mark windowprobe
                 "$LD" app "$U" launch $PKGW > "$RES/windowprobe.txt" 2>&1 || true
                 sleep 10
+                # a window the session remembers maximized keeps the display's size whatever Android asks
+                [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$LSOCK" unmax > /dev/null 2>&1 || true
                 set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
                 WID=$1 WM=$2 WW=$(( $5 - $3 )) WH=$(( $6 - $4 ))
                 since windowprobe > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
@@ -626,6 +630,85 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                     log "PASS host close: 5 windows closed from LordOS, no reconnect, no window made again"
                 else log "FAIL host close: $hclosed of 5 closed from LordOS; reconnects $RCN, self-healed $HEAL, windows made again $AGAIN"; fi
             else log "SKIP host close: no LordOS session to drive (remote.sock)"; fi
+            # Long drags from LordOS (LordOS QA 2026-12-14, RZ-1 and RZ-2 on 24.0 build 16): Android 17 animates a
+            # task resize, and the window used to pass those frames to LordOS, which answered with them; drags ended
+            # short with both sides agreeing on the wrong size, and at rest the sides could cycle a pixel apart
+            # (hardware/waydroid 0021 on 24.0). Three drags of the window's top-left corner, each a stream of 48 pointer
+            # events at 60 Hz, on an app with a transparent first activity (WindowProbe, as VLC) and a plain one
+            # (DocumentsUI): the host must ask for a new size, the task and the LordOS
+            # window must end at exactly that size, and nothing may change in the 20 s after.
+            dtask() {   # <affinity regex> -> "id mode left top right bottom" of that app's task
+                sh_ dumpsys activity activities > "$RES/activities-drag.txt" 2>/dev/null || true
+                awk -v a="$1" '/^ *\* Task\{/ { t = ($0 ~ ("(A=[0-9]+:|I=)" a "[ }/]")); if (t) { id = $0; sub(/.*Task\{[0-9a-f]* #/, "", id); sub(/ .*/, "", id)
+                        m = ($0 ~ /mode=freeform/) ? "freeform" : "other" } }
+                    t && /mBounds=Rect\(/ { b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - /, " ", b); gsub(/[^0-9-]+/, " ", b); print id, m, b; exit }' \
+                    "$RES/activities-drag.txt"
+            }
+            drag_case() {   # <package> <affinity regex> <label>
+                dpkg_=$1 daff=$2 dlab=$3
+                for p in org.lordos.test.windowprobe com.android.documentsui org.fdroid.fdroid; do sh_ am force-stop $p > /dev/null 2>&1 || true; done
+                sleep 4
+                "$LD" app "$U" launch "$dpkg_" > "$RES/drag-$dlab.txt" 2>&1 || true
+                sleep 8
+                # a viewer on the session makes it draw, and so map and size the new window (it may restore a size
+                # it remembers for the app) before anything is measured
+                timeout -k 5 30 python3 -I "$UI" "$LSOCK" wait:6 > /dev/null 2>&1 || true
+                # the window settles first (the session may still size a new window): the same size twice, 4 s apart
+                dprev=
+                for _ in 1 2 3 4 5 6; do
+                    set -- $(dtask "$daff") x x 0 0 0 0
+                    [ "$*" = "$dprev" ] && break; dprev="$*"; sleep 4
+                done
+                did=$1 dw=$(( $5 - $3 )) dh=$(( $6 - $4 ))
+                if [ "$2" != freeform ] || [ "$dw" -le 0 ]; then log "FAIL drag resize ($dlab): no freeform task ($*)"; return 0; fi
+                dbad=0 dnotes= dpx= dpy=
+                dn=0
+                # the three changes add up to nothing, so the app's size the session remembers stays put run after
+                # run; the second is a long stream (150 events, 2.5 s)
+                for dd in -150,-100,48 200,120,150 -50,-20,48; do
+                    ddx=${dd%%,*} ddy=${dd#*,} dst=${ddy#*,} ddy=${ddy%,*} dn=$((dn + 1))
+                    # the size it has now (the session may have given the new window a size it remembers)
+                    set -- $(dtask "$daff") x x 0 0 0 0; dw=$(( $5 - $3 )) dh=$(( $6 - $4 ))
+                    mark "drag$dlab"
+                    # the focused window (the app's) is found by its title bar's buttons before each drag
+                    dout=$(timeout -k 5 90 python3 -I "$UI" "$LSOCK" "dragtl:$ddx,$ddy,$dst,60,$RES/drag-$dlab-$dn.png" 2>&1 | tail -1)
+                    case "$dout" in *"window corner"*) ;; *) dbad=$((dbad + 1)); dnotes="$dnotes [$ddx,$ddy: $dout]"; continue ;; esac
+                    # the corner it found and the change it asked for (a growing drag is cut short below the top bar)
+                    set -- $(echo "$dout" | sed -n 's/.*window corner \(-*[0-9]*\),\(-*[0-9]*\) grows by \(-*[0-9]*\),\(-*[0-9]*\).*/\1 \2 \3 \4/p') 0 0 0 0
+                    dcx=$1 dcy=$2 ddx=$3 ddy=$4
+                    # measured on the screen, not from the composer: the corner moved by the last drag's size change
+                    dcorner=ok
+                    [ -n "$dpx" ] && { [ "$dcx" = "$dpx" ] && [ "$dcy" = "$dpy" ] || dcorner="corner $dcx,$dcy, expected $dpx,$dpy"; }
+                    sleep 4
+                    mark "dragrest$dlab"
+                    set -- $(dtask "$daff") x x 0 0 0 0; dsz1="$(( $5 - $3 ))x$(( $6 - $4 ))"
+                    sleep 20
+                    set -- $(dtask "$daff") x x 0 0 0 0; dsz2="$(( $5 - $3 ))x$(( $6 - $4 ))"
+                    since "drag$dlab" > "$RES/logcat-drag-$dlab-$dn.txt" 2>/dev/null || true
+                    since "dragrest$dlab" > "$RES/logcat-dragrest-$dlab-$dn.txt" 2>/dev/null || true
+                    dask=$(grep -o "hwcomposer: task $did: the host asked for [0-9]*x[0-9]*" "$RES/logcat-drag-$dlab-$dn.txt" | tail -1 | sed 's/.* //')
+                    dwin=$(grep -o "hwcomposer: task $did: window [0-9]*x[0-9]*" "$RES/logcat-drag-$dlab-$dn.txt" | tail -1 | sed 's/.* //')
+                    dlate=$(grep -c "hwcomposer: task $did: \(the host asked for\|window \)" "$RES/logcat-dragrest-$dlab-$dn.txt" || true)
+                    # the drag reached Android: the host asked for a new size (the top bar may stop a growing window
+                    # short of the pointer's way, so how far is not checked)
+                    # and the host asked for exactly the pointer's way: the old size plus the drag
+                    dwant="$(( dw + ddx ))x$(( dh + ddy ))"
+                    dnotes="$dnotes [$ddx,$ddy in $dst events: from ${dw}x${dh}, pointer's way $dwant, asked ${dask:-none}, task $dsz1 then $dsz2, window ${dwin:-none}, changes at rest ${dlate:-?}, $dcorner]"
+                    echo "  drag $dlab $dd: $dout" | tee -a "$RES/summary.txt"
+                    if [ "$dask" = "$dwant" ] && [ "$dsz1" = "$dask" ] && [ "$dsz2" = "$dask" ] && [ "$dwin" = "$dask" ] && [ "${dlate:-1}" = 0 ] && [ "$dcorner" = ok ]; then :
+                    else dbad=$((dbad + 1)); fi
+                    # where the next drag must find the corner: the right and bottom edges stay
+                    dpx=$(( dcx - (${dsz2%x*} - dw) )) dpy=$(( dcy - (${dsz2#*x} - dh) ))
+                done
+                sh_ am force-stop "$dpkg_" > /dev/null 2>&1 || true
+                if [ "$dbad" = 0 ]; then log "PASS drag resize ($dlab): 3 drags at 60 Hz (48, 150 and 48 pointer events), each exactly the pointer's way on both sides and still for 20 s, the corner where the sizes put it;$dnotes"
+                else log "FAIL drag resize ($dlab): $dbad of 3 drags not exact or not still;$dnotes"; fi
+            }
+            if [ -f "$UI" ] && [ -S "$LSOCK" ]; then
+                if sh_ pm path org.lordos.test.windowprobe > /dev/null 2>&1; then drag_case org.lordos.test.windowprobe 'org\.lordos\.test\.windowprobe' transparent
+                else log "SKIP drag resize (transparent): needs WindowProbe.apk here"; fi
+                drag_case com.android.documentsui 'com\.android\.documentsui' plain
+            else log "SKIP drag resize: no LordOS session to drive (remote.sock)"; fi
             # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
             # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
             for app in org.woheller69.level:org.woheller69.level-35 org.schabi.newpipe:org.schabi.newpipe-1017; do
