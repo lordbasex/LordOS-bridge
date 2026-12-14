@@ -349,6 +349,35 @@ else
     sh_ am force-stop $PKGP > /dev/null 2>&1 || true
 fi
 
+# Media (LordOS QA 2026-12-13, R-1): MediaRecorder gave 0-byte files ("start failed: -2147483648"), SoundPool could not
+# load a sound and MediaCodec reported NO_MEMORY: Codec2's linear buffers came from the "system" DMA-BUF heap, which
+# the container does not have (debug.stagefright.c2-poolmask now takes them from gralloc's BLOB buffers). MediaProbe:
+# record 3 s of the lent microphone to .m4a and decode it back; load and play a short WAV with SoundPool; encode 30
+# H.264 frames and decode them. Needs MediaProbe.apk next to this script.
+PKGM=org.lordos.test.mediaprobe
+if [ -f "$HERE/MediaProbe.apk" ]; then
+    "$LD" shell "$U" 'cat > /data/local/tmp/mp.apk' < "$HERE/MediaProbe.apk" 2>/dev/null
+    sh_ pm install -r /data/local/tmp/mp.apk > "$RES/media-install.txt" 2>&1 || true
+    sh_ pm grant $PKGM android.permission.RECORD_AUDIO > /dev/null 2>&1 || true
+    sh_ appops set $PKGM RECORD_AUDIO allow > /dev/null 2>&1 || true
+    sleep 3
+    for c in record soundpool avc; do
+        [ "$c" = record ] && { "$LD" mic-on "$U" > /dev/null 2>&1 || true; sleep 2; }
+        mark "media-$c"
+        sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE $c > /dev/null 2>&1 || true
+        i=0; while [ $i -lt 40 ] && ! since "media-$c" | grep -q "MediaProbe: $c "; do sleep 1; i=$((i + 1)); done
+        since "media-$c" > "$RES/logcat-media-$c.txt" 2>/dev/null || true
+        [ "$c" = record ] && { "$LD" mic-off "$U" > /dev/null 2>&1 || true; }
+        MR=$(grep -o "MediaProbe: $c .*" "$RES/logcat-media-$c.txt" | tail -1 | sed "s/^MediaProbe: $c //")
+        case $MR in
+            ok*) log "PASS media $c: $MR" ;;
+            *) log "FAIL media $c: ${MR:-no result in 40 s}"
+               grep -E 'DMABUFHEAPS|cannot allocate|NO_MEMORY|unable to load' "$RES/logcat-media-$c.txt" | head -2 | sed 's/^/  media: /' | tee -a "$RES/summary.txt" || true ;;
+        esac
+        sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+    done
+else log "SKIP media: needs MediaProbe.apk here"; fi
+
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
 sleep 10
 sh_ ip rule > "$RES/ip-rule.txt"; sh_ ip route show table all > "$RES/ip-route.txt"
@@ -528,6 +557,32 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 log "FAIL close window: composer or system services restarted (before: $P0 tombstones ${T0:-?}; after: $P1 tombstones ${T1:-?})"
                 sh_ logcat -d -b crash | tail -20 | sed 's/^/  crash: /' | tee -a "$RES/summary.txt" || true
             fi
+            # Closing from LordOS (the red button, here the session's ❖Q on the front window: an xdg_toplevel.close)
+            # made the composer reconnect to the session ("last toplevel closed by compositor, forcing wayland
+            # reconnect") and re-create the closed task's window from its last frames ("never pushed by WMS;
+            # self-healed", "creating toplevel task=N"; LordOS QA 2026-12-13, r15e; hwcomposer 0017 and
+            # persist.waydroid.reconnect_on_close=false). Five closes: zero reconnects, zero windows made again.
+            if [ -f "$UI" ] && [ -S "$LSOCK" ]; then
+                hclosed=0 RCN=0 HEAL=0 AGAIN=0
+                for n in 1 2 3 4 5; do
+                    "$LD" app "$U" launch com.android.documentsui >> "$RES/host-close.txt" 2>&1 || true
+                    sleep 6
+                    tid=$(sh_ am stack list | tr -d '\r' | sed -n 's/.*taskId=\([0-9]*\): com\.android\.documentsui.*/\1/p' | head -1)
+                    [ -n "$tid" ] || continue
+                    mark hostclose
+                    timeout -k 5 20 python3 -I "$UI" "$LSOCK" combo:125+16 >/dev/null 2>&1 || true
+                    sleep 5
+                    since hostclose > "$RES/logcat-host-close-$n.txt" 2>/dev/null || true
+                    if ! sh_ am stack list | tr -d '\r' | grep -q "taskId=$tid:"; then hclosed=$((hclosed + 1))
+                    else sh_ am stack remove "$tid" > /dev/null 2>&1 || true; fi
+                    RCN=$((RCN + $(grep -c 'forcing wayland reconnect\|Wayland client was disconnected' "$RES/logcat-host-close-$n.txt" || true)))
+                    HEAL=$((HEAL + $(grep -c "task $tid (.*never pushed by WMS" "$RES/logcat-host-close-$n.txt" || true)))
+                    AGAIN=$((AGAIN + $(grep -c "creating toplevel task=$tid " "$RES/logcat-host-close-$n.txt" || true)))
+                done
+                if [ "$hclosed" = 5 ] && [ "$RCN" = 0 ] && [ "$HEAL" = 0 ] && [ "$AGAIN" = 0 ]; then
+                    log "PASS host close: 5 windows closed from LordOS, no reconnect, no window made again"
+                else log "FAIL host close: $hclosed of 5 closed from LordOS; reconnects $RCN, self-healed $HEAL, windows made again $AGAIN"; fi
+            else log "SKIP host close: no LordOS session to drive (remote.sock)"; fi
             # Nivel (a SurfaceView, RGB_565) and NewPipe crashed the composer on launch: update_shm_buffer_default read
             # 2-byte pixels as 4 and ran past the buffer (hwcomposer 0011). Each must open with the composer up.
             for app in org.woheller69.level:org.woheller69.level-35 org.schabi.newpipe:org.schabi.newpipe-1017; do
