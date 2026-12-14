@@ -327,7 +327,12 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
 
 - **Limits.** The maintainer's budget (2026-12-07) is up to 80 % of the machine for the build and 20 % for the
   OS. Every heavy step runs in a transient systemd user scope (`CPUQuota=1600%`, `MemoryHigh=92G`,
-  `MemoryMax=100G` of 125 GB, `IOWeight=20`, nice 19, ionice idle) with `-j16`, pinned with `taskset` to CPUs
+  `MemoryMax=100G` of 125 GB, `IOWeight=20`, nice 19, ionice idle) with `-j10` (was `-j16`/`-j18` until
+  2026-12-14, when a 24.0 build's r8/d8 JVMs put the desktop at load 110 on 20 cores while LordOS suites with
+  timing checks ran; a slower build is fine), `GOMAXPROCS=10` for soong and `NINJA_HIGHMEM_NUM_JOBS=2` for the
+  high-memory pool (r8 and the other JVM jobs that run many threads each). Any script that starts a build
+  (`state/tools/build-*.sh`) goes through `build-host.sh`, or runs `nice -n 19 ionice -c 3 … m -j10` with the
+  same two variables. Pinned with `taskset` to CPUs
   0-7,10-17. On the i9-10900, CPU n and n+10 share a core, so cores 8-9 (CPUs 8, 9, 18, 19) stay entirely free
   for the person. The first runs on 2026-12-06 used 12 CPUs (0-5,10-15), 1200 %, `-j12` and 56G/64G. A quota alone
   is not enough: soong (Go) and the JVM start one thread per host CPU, and the throttled threads pile up. A guard
