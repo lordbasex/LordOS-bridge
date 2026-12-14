@@ -1,0 +1,185 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: clipboard transfers bounded in all and safe from a reader that closes early
+
+Both run on the connection's dispatch thread (LordOS security review, 2026-12-14, two MEDIUM):
+- Reading the host's selection applied its 2 s limit to each poll, not to the whole read: a source writing one
+  byte every 1.9 s held the thread as long as it liked. The limit now covers the whole read (the 4 MiB cap
+  stays).
+- A paste into a host client was one blocking write() with SIGPIPE at its default: a target that closed its end
+  early killed the composer, one that never read blocked it for good. The fd is made non-blocking, the write
+  loops with poll for what is left of one 2 s deadline, EPIPE and EAGAIN end it, and SIGPIPE is blocked on this
+  thread around the writes (one they raised is taken back before the old mask returns).
+The transfers live in ClipboardIO.h, free of Android and Wayland, so the host tests them as shipped
+(LordOS-bridge image/lordos-android/tests/clipio-test.sh).
+---
+diff --git a/hwcomposer/ClipboardIO.h b/hwcomposer/ClipboardIO.h
+new file mode 100644
+--- /dev/null
++++ b/hwcomposer/ClipboardIO.h
+@@ -0,0 +1,84 @@
++/* ClipboardIO.h — LordOS: the clipboard's pipe transfers, bounded in time, for the connection's dispatch thread.
++ * Header-only and free of Android and Wayland so the host can test it as it is (LordOS-bridge
++ * image/lordos-android/tests/clipio_test.cpp: a peer that closes at once, one that never reads, one that trickles). */
++#pragma once
++
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <pthread.h>
++#include <signal.h>
++#include <stdint.h>
++#include <string>
++#include <time.h>
++#include <unistd.h>
++
++namespace clipio {
++
++enum class Result { Done, Timeout, TooBig, PeerClosed, Error };
++
++inline int64_t now_ms() {
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++
++/* All of buf into a pipe a paste target gave us: never blocking (O_NONBLOCK, and poll for what is left of one
++ * overall deadline of timeout_ms), and never killed by a reader that closed its end: SIGPIPE is blocked on this
++ * thread around the writes and one they raised is taken back before the old mask returns; EPIPE ends the paste.
++ * *sent: the bytes written. */
++inline Result write_all(int fd, const char *buf, size_t len, int timeout_ms, size_t *sent) {
++    *sent = 0;
++    int fl = fcntl(fd, F_GETFL);
++    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0)
++        return Result::Error;
++    sigset_t pipe_set, old_set, pending;
++    sigemptyset(&pipe_set);
++    sigaddset(&pipe_set, SIGPIPE);
++    sigpending(&pending);
++    const bool was_pending = sigismember(&pending, SIGPIPE) == 1;
++    pthread_sigmask(SIG_BLOCK, &pipe_set, &old_set);
++    const int64_t deadline = now_ms() + timeout_ms;
++    Result r = Result::Done;
++    while (*sent < len) {
++        ssize_t n = write(fd, buf + *sent, len - *sent);
++        if (n > 0) { *sent += (size_t)n; continue; }
++        if (n < 0 && errno == EINTR) continue;
++        if (n < 0 && errno == EAGAIN) {
++            int64_t left = deadline - now_ms();
++            struct pollfd pfd = { fd, POLLOUT, 0 };
++            if (left <= 0 || poll(&pfd, 1, (int)left) <= 0) { r = Result::Timeout; break; }
++            continue;
++        }
++        r = (n < 0 && errno == EPIPE) ? Result::PeerClosed : Result::Error;
++        break;
++    }
++    if (!was_pending) {
++        struct timespec zero = { 0, 0 };
++        while (sigtimedwait(&pipe_set, nullptr, &zero) > 0) {}
++    }
++    pthread_sigmask(SIG_SETMASK, &old_set, nullptr);
++    return r;
++}
++
++/* Everything a source writes into fd until it closes it: at most max bytes, within timeout_ms in all, not per
++ * piece (a source trickling one byte at a time held the dispatch thread for as long as it liked). out is left
++ * empty unless the result is Done. */
++inline Result read_all(int fd, size_t max, int timeout_ms, std::string *out) {
++    out->clear();
++    const int64_t deadline = now_ms() + timeout_ms;
++    for (;;) {
++        struct pollfd pfd = { fd, POLLIN, 0 };
++        int64_t left = deadline - now_ms();
++        if (left <= 0 || poll(&pfd, 1, (int)left) <= 0) { out->clear(); return Result::Timeout; }
++        char buf[4096];
++        ssize_t n = read(fd, buf, sizeof(buf));
++        if (n < 0 && errno == EINTR) continue;
++        if (n < 0) { out->clear(); return Result::Error; }
++        if (n == 0) return Result::Done;
++        if (out->size() + (size_t)n > max) { out->clear(); return Result::TooBig; }
++        out->append(buf, (size_t)n);
++    }
++}
++
++}  // namespace clipio
+diff --git a/hwcomposer/WaydroidClipboard.cpp b/hwcomposer/WaydroidClipboard.cpp
+--- a/hwcomposer/WaydroidClipboard.cpp
++++ b/hwcomposer/WaydroidClipboard.cpp
+@@ -19,6 +19,7 @@
+  */
+ 
+ #include "WaydroidClipboard.h"
++#include "ClipboardIO.h"
+ 
+ #include <log/log.h>
+ #include <errno.h>
+@@ -32,6 +33,9 @@
+ 
+ #include <wayland-client.h>
+ 
++/* How long one paste may hold the connection's dispatch thread. */
++static constexpr int kTransferTimeoutMs = 2000;
++
+ static const std::vector<std::string> MIME_TYPES = {
+     "text/plain;charset=utf-8",
+     "UTF8_STRING",
+@@ -43,9 +47,16 @@ static const std::vector<std::string> MIME_TYPES = {
+ static void data_source_handle_send(void *data, struct wl_data_source *, const char *mime_type, int fd) {
+     // An application wants to paste the clipboard contents
+     const char *text = (const char *)data;
+-    if (std::find(MIME_TYPES.begin(), MIME_TYPES.end(), mime_type) != MIME_TYPES.end())
+-        write(fd, text, strlen((char *)text));
+-    else
++    if (std::find(MIME_TYPES.begin(), MIME_TYPES.end(), mime_type) != MIME_TYPES.end()) {
++        /* this is the dispatch thread: a target that never reads costs at most kTransferTimeoutMs, and one that
++         * closes early ends the paste instead of the composer (SIGPIPE) */
++        size_t len = strlen(text), sent = 0;
++        clipio::Result r = clipio::write_all(fd, text, len, kTransferTimeoutMs, &sent);
++        if (r == clipio::Result::Timeout)
++            ALOGW("clipboard: paste target did not read in time; %zu of %zu bytes sent", sent, len);
++        else if (r == clipio::Result::Error)
++            ALOGW("clipboard: paste write failed: %s", strerror(errno));
++    } else
+         ALOGE("Destination client requested unsupported MIME type: %s", mime_type);
+     close(fd);
+ }
+@@ -107,34 +118,14 @@ static void read_selection(struct wl_conn *conn, struct wl_data_offer *offer, co
+      */
+     wl_display_roundtrip(conn->display);
+ 
+-    // Read the clipboard contents: at most kMaxClipboardBytes, and never
+-    // waiting longer than kReadTimeoutMs for the next piece (this is the
+-    // connection's dispatch thread).
++    // Read the clipboard contents: at most kMaxClipboardBytes, within
++    // kReadTimeoutMs in all (this is the connection's dispatch thread).
+     std::string contents;
+-    bool too_big = false;
+-    while (true) {
+-        struct pollfd pfd = { fds[0], POLLIN, 0 };
+-        if (poll(&pfd, 1, kReadTimeoutMs) <= 0) {
+-            ALOGW("clipboard: host selection not read in time; ignored");
+-            contents.clear();
+-            break;
+-        }
+-        char buf[4096];
+-        ssize_t n = read(fds[0], buf, sizeof(buf));
+-        if (n < 0 && errno == EINTR)
+-            continue;
+-        if (n <= 0)
+-            break;
+-        if (contents.size() + (size_t)n > kMaxClipboardBytes) {
+-            too_big = true;
+-            break;
+-        }
+-        contents.append(buf, (size_t)n);
+-    }
+-    if (too_big) {
++    clipio::Result r = clipio::read_all(fds[0], kMaxClipboardBytes, kReadTimeoutMs, &contents);
++    if (r == clipio::Result::Timeout)
++        ALOGW("clipboard: host selection not read in time; ignored");
++    else if (r == clipio::Result::TooBig)
+         ALOGW("clipboard: host selection over %zu bytes; ignored", kMaxClipboardBytes);
+-        contents.clear();
+-    }
+ 
+     // Keep what we have if the host handed us nothing, so a failed handshake
+     // doesn't wipe a clip an Android app just set.
