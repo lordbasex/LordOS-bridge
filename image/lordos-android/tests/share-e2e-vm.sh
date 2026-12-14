@@ -1,7 +1,7 @@
 #!/bin/sh
 # share-e2e-vm.sh — TEST VM ONLY, TEST — not for release. Share e2e session (docs/proto/android-share-dnd.md):
 # boot the TEST image (boot-check.sh --keep, first boot), start again on the same /data (packages.list now exists,
-# ~/Android shared), run (a)-(e) with ShareProbe, then restore as boot-check.sh restore() does.
+# ~/Android shared), run (a)-(f) with ShareProbe, then restore as boot-check.sh restore() does.
 # Run as root from the test folder that holds boot-check.sh, the TEST images, lord-droid-wm, waydroid-shim,
 # ShareProbe.apk and drop.png, inside flock /tmp/lbr-droid.lock:
 #   flock /tmp/lbr-droid.lock sh share-e2e-vm.sh <uid>
@@ -167,6 +167,17 @@ if [ -n "$got" ] && [ -n "$hs" ] && [ "$(sha256sum "$got" | cut -d' ' -f1)" = "$
     log "PASS (e): Received/$(basename "$got") is the person's, 0600, sha256 $hs matches"
 else log "FAIL (e)"; fi
 "$LD" logs "$U" 2>/dev/null | grep -i 'received' | tail -1 | say "log: "
+# (f) Share -> LordOS of text only (LordOS QA 2026-12-13, N-7: it did nothing): the probe shares a line of text with
+# the subject "e2e note"; it must land as Received/e2e note.txt, the person's, 0600, with the same bytes
+ash logcat -c
+ash am start -n $PKG/.ProbeActivity --es org.lordos.test.shareprobe.SHARE_TEXT org.lordos.share.target > /dev/null
+sleep 8
+probe_log | grep 'sharing text' | tee "$R/f.txt" | say
+ht=$(sed -n 's/.*sharing text sha256=\([0-9a-f]*\).*/\1/p' "$R/f.txt" | head -1)
+gt=$(find "$H/Android/Received" -maxdepth 1 -type f -name 'e2e note*.txt' 2>/dev/null | head -1)
+if [ -n "$gt" ] && [ -n "$ht" ] && [ "$(sha256sum "$gt" | cut -d' ' -f1)" = "$ht" ] && [ "$(stat -c %u:%a "$gt")" = "$U:600" ]; then
+    log "PASS (f): shared text is Received/$(basename "$gt"), the person's, 0600, sha256 $ht matches"
+else log "FAIL (f): no Received/e2e note.txt with the shared text (${gt:-none})"; fi
 ash am start -n $PKG/.ProbeActivity --es org.lordos.test.shareprobe.SHARE chooser > /dev/null
 sleep 5; ashot chooser; lshot chooser
 exit 0
