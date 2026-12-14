@@ -1133,6 +1133,8 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
      * not at all: readers (LordOS's lord.android.state) never see a half-written file */
     int lk = droid_state_lock(c->run);
     if (droid_busy_marker(c->run)) fputs("busy=install\n", f);
+    char lf[DROID_APP_PKG_MAX + 16];
+    if (droid_launchfail_marker(c->run, lf, sizeof lf)) fprintf(f, "launch_failed=%s\n", lf);
     int ok = !fflush(f) && !fsync(fileno(f));
     if (fclose(f) || !ok || rename(tmp, p)) unlink(tmp);
     if (lk >= 0) close(lk);
