@@ -114,5 +114,25 @@ for cp in (0x85, 0x9f, 0x061c, 0x200e, 0x202e, 0x2066, 0x2028, 0x2029, 0x200b, 0
             pass
 for cp in (0x2027, 0x202f, 0x200a, 0x2070, 0xfffc, 0xe0080, 0x3165, 0xf1):
     check('U+%04X accepted' % cp, bl.text_ok('Sig' + chr(cp) + 'nal', 80))
+
+# the list's sdk is the one whose signer the helper reads (apk.h APK_SDK): Android 17 (37) since 2026-12-14; a list for
+# Android 16 (36, frozen) names the certificates that SDK binds and is refused by --check
+import re, tempfile
+sdk_h = re.search(r'#define APK_SDK +([0-9]+)', open(os.path.join(ROOT, 'store', 'fdroid', 'apk.h')).read())
+check('build-list SDK %d equals apk.h APK_SDK %s' % (bl.SDK, sdk_h and sdk_h.group(1)), sdk_h and int(sdk_h.group(1)) == bl.SDK == 37)
+committed = os.path.join(ROOT, 'docs', 'proto', 'commercial', 'commercial-amd64.json')
+doc = json.load(open(committed))
+check('the committed list says sdk %s' % doc.get('sdk'), doc.get('sdk') == bl.SDK)
+for other in (36, 38):
+    d2 = dict(doc, sdk=other)
+    with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as t:
+        json.dump(d2, t, ensure_ascii=False, indent=1)
+    try:
+        bl.check_list(t.name)
+        check('a list for sdk %d refused' % other, False)
+    except SystemExit as x:
+        check('a list for sdk %d refused for its sdk' % other, 'sdk' in str(x))
+    finally:
+        os.unlink(t.name)
 print('commercial selftest: %d failed' % fails)
 sys.exit(1 if fails else 0)

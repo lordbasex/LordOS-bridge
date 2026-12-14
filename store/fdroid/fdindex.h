@@ -20,7 +20,7 @@
  *   P <package> <versionCode> <signer certificate sha256> <minSdk or -1> <lineage: sha256s,>
  *     (the only line of "--apk" mode, apk.h: an APK's identity, for the caller to compare with the index's V line;
  *     versionCode is versionCodeMajor << 32 | versionCode, so up to 2^63-1, wider than a V line's 10 digits. The signer
- *     is the certificate Android 16 verifies (v3.1, else v3, else v2, else v1); the lineage, empty or up to
+ *     is the certificate Android 17 verifies (v3.1, else v3, else v2, else v1); the lineage, empty or up to
  *     FD_LINEAGE_MAX certificates oldest first, the older certificates whose proof-of-rotation links up to the signer
  *     all verified. The index's signer matches when it equals the signer or one of the lineage's.)
  *   (--apk-verify writes the same P line followed by L / A / E lines of its own grammar: those are read by apk.h's
