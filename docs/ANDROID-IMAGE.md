@@ -808,6 +808,16 @@ itself is not in the chain.)
 | 23.2 round 15d (second run) | 40.5 s | — |
 | 24.0 build 14 | 48.6 s | 17.9 s |
 
+Single runs with mixed boot-check options (`--early`, `--locale`, `--multiwin`): the same 23.2 image took 47.7 s and
+40.5 s, a spread as wide as any gap between the images, so the table shows no measured difference between 16 and 17
+once 24.0's network stack stopped crash-looping (build 11's 64 s).
+
+**Not covered yet on 24.0.** The sound and microphone cases skip on the test VM (no ShareProbe.apk there and no
+sound server in its session), so ALSA 0001 is unverified on 24.0 until QA on a real LordOS. The task HAL codes:
+`setFocusedTask` (Level stays open) and `resizeTask` (Android logs resizeTask transitions) are exercised by boot-check;
+`removeTask` and `removeAllVisibleRecentTasks` are fixed by reading Android 17's AIDL only (boot-check closes with
+`am stack remove`), so QA closes windows from LordOS.
+
 **Locale.** With `lord-droid start --locale es-AR`, both 23.2 and 24.0 ran in es-AR (the global configuration is
 `[es_AR]`, from `persist.sys.locale`), but `Settings.System.system_locales` stayed null at the first boot and at the
 next start, on both: Android writes it only on a foreground user switch or a locale change by the person. lord-droid
