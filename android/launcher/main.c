@@ -126,14 +126,16 @@ int droid_locale_apply(pid_t pid, const char *tag, int seed) {
     char t[16], out[4096];
     snprintf(t, sizeof t, "%d", (int)pid);
     if (seed) {
-        char *g[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "get", "system", "system_locales", NULL };
+        /* cmd, not the settings script: the script finds cmd by PATH, and the supervisor's (systemd's default) has
+         * no /bin, which is /system/bin in Android's root */
+        char *g[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "settings", "get", "system", "system_locales", NULL };
         if (run_capture(g, out, sizeof out, 5) != 0) return 1;
         if (!droid_locales_unset(out, strlen(out))) return 0;
     } else {
         char *a1[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/setprop", "persist.sys.locale", (char *)tag, NULL };
         if (run_capture(a1, out, sizeof out, 5) != 0) return 1;
     }
-    char *a2[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/settings", "put", "system", "system_locales", (char *)tag, NULL };
+    char *a2[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/cmd", "settings", "put", "system", "system_locales", (char *)tag, NULL };
     return run_capture(a2, out, sizeof out, 5) != 0;
 }
 
