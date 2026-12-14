@@ -138,11 +138,9 @@ static long cgroup_read(const char *sub, const char *file) {
 /* LordOS pauses Android by freezing android/ alone (its admin action android-freeze writes android/cgroup.freeze), so
  * this supervisor stays awake: a stop, ours or the one systemd sends at shutdown, thaws Android first (a frozen init
  * never sees SIGTERM; systemd refuses to stop a unit frozen whole, ~90 s at reboot, LordOS ws244 e2e) */
-static int android_paused(void) { return cgroup_read("android", "cgroup.freeze") == 1; }
+static int android_paused(void) { return (droid_paused_bits(cg_svc) & DROID_PAUSED_CHILD) != 0; }
 static void android_thaw(void) {
-    char p[700];
-    snprintf(p, sizeof p, "%s/android/cgroup.freeze", cg_svc);
-    if (write_file(p, "0")) logf_("could not thaw Android: %s", strerror(errno));
+    if (droid_child_thaw(cg_svc)) logf_("could not thaw Android: %s", strerror(errno));   /* plan.c: never through a link */
 }
 
 static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg, int *code);

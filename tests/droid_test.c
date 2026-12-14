@@ -264,7 +264,14 @@ int main(void) {
         CHECK(droid_child_thaw(d) == -1);
         f = fopen(t, "r"); ch = 0; CHECK(f && fread(&ch, 1, 1, f) == 1); if (f) fclose(f);
         CHECK(ch == '1');
-        unlink(t); unlink(q); rmdir(real); unlink(p);
+        unlink(t); unlink(q); rmdir(real);
+        /* a FIFO for cgroup.freeze: neither read nor written, and nothing waits on it */
+        CHECK(mkdir(q, 0700) == 0);
+        snprintf(t, sizeof t, "%s/android/cgroup.freeze", d);
+        CHECK(mkfifo(t, 0600) == 0);
+        CHECK(droid_paused_bits(d) == 0);
+        CHECK(droid_child_thaw(d) == -1);
+        unlink(t); rmdir(q); unlink(p);
         snprintf(t, sizeof t, "%s/target", d); unlink(t);
         CHECK(rmdir(d) == 0);
     }

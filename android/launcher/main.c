@@ -659,8 +659,8 @@ int main(int argc, char **argv) {
         /* a paused Android thawed first: systemd refuses to stop a unit frozen whole ("Cannot perform operation on
          * frozen unit", QA: lord-droid stop while paused), and a frozen init never sees the SIGTERM */
         char ucg[128];
-        snprintf(ucg, sizeof ucg, "/sys/fs/cgroup/system.slice/%s", unit);
-        int paused = droid_paused_bits(ucg);
+        int ul = snprintf(ucg, sizeof ucg, "/sys/fs/cgroup/system.slice/%s", unit);
+        int paused = ul > 0 && (size_t)ul < sizeof ucg ? droid_paused_bits(ucg) : 0;
         if (paused & DROID_PAUSED_UNIT) {
             char *tv[] = { "/usr/bin/systemctl", "thaw", unit, NULL };
             if (run_wait(tv)) fprintf(stderr, "lord-droid: could not thaw %s before stopping it\n", unit);
