@@ -595,6 +595,38 @@ int main(void) {
         CHECK(droid_state_busy(s1, strlen(s1), 0, sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nshared=on\n"));
         CHECK(droid_state_busy("", 0, 0, sb, sizeof sb) == 0 && !sb[0]);
         CHECK(droid_state_busy(s0, strlen(s0), 1, sb, 20) == -1);
+        /* launch_failed= (C-1: the launched app's process gone right after its window) */
+        CHECK(droid_launchfail_ok("org.videolan.vlc 1765689712"));
+        CHECK(droid_launchfail_ok("a.b 1"));
+        CHECK(!droid_launchfail_ok("org.videolan.vlc"));
+        CHECK(!droid_launchfail_ok("org.videolan.vlc "));
+        CHECK(!droid_launchfail_ok(" 12"));
+        CHECK(!droid_launchfail_ok("vlc 12"));
+        CHECK(!droid_launchfail_ok("org.a.b 12x"));
+        CHECK(!droid_launchfail_ok("org.a.b 1234567890123"));
+        CHECK(!droid_launchfail_ok("org.a.b 12 3"));
+        CHECK(!droid_launchfail_ok("org.a.b\n12"));
+        CHECK(!droid_launchfail_ok(NULL));
+        const char *s2 = "pid=9\nlaunch_failed=org.a.b 5\nbusy=install\n";
+        CHECK(droid_state_launchfail(s2, strlen(s2), "org.c.d 7", sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nbusy=install\nlaunch_failed=org.c.d 7\n"));
+        CHECK(droid_state_launchfail(s2, strlen(s2), NULL, sb, sizeof sb) > 0 && !strcmp(sb, "pid=9\nbusy=install\n"));
+        CHECK(droid_state_launchfail(s0, strlen(s0), "org.c.d 7", sb, 30) == -1);
+        CHECK(droid_state_launchfail("", 0, NULL, sb, sizeof sb) == 0 && !sb[0]);
+        {
+            char rd[] = "/tmp/droid-lf-XXXXXX", fp[64], lv[64];
+            CHECK(mkdtemp(rd) != NULL);
+            snprintf(fp, sizeof fp, "%s/%s", rd, DROID_LAUNCH_FAIL_FILE);
+            CHECK(!droid_launchfail_marker(rd, lv, sizeof lv));
+            FILE *lf = fopen(fp, "w");
+            if (lf) { fputs("org.videolan.vlc 1765689712\n", lf); fclose(lf); }
+            CHECK(droid_launchfail_marker(rd, lv, sizeof lv) && !strcmp(lv, "org.videolan.vlc 1765689712"));
+            CHECK(!droid_launchfail_marker(rd, lv, 10));
+            lf = fopen(fp, "w");
+            if (lf) { fputs("org.videolan.vlc; rm -rf / 1\n", lf); fclose(lf); }
+            CHECK(!droid_launchfail_marker(rd, lv, sizeof lv));
+            unlink(fp);
+            rmdir(rd);
+        }
         const char *av[24];
         CHECK(droid_app_argv(DROID_APP_STEP_INSTALL, "42", "1000", av, 24) == 11);
         CHECK(!strcmp(av[0], "/usr/bin/nsenter") && !strcmp(av[2], "42") && !strcmp(av[3], "-a") &&

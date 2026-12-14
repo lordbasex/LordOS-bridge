@@ -220,6 +220,60 @@ int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg) {
     return 0;
 }
 
+int droid_launchfail_ok(const char *v) {
+    const char *sp = v ? strchr(v, ' ') : NULL;
+    if (!sp || sp == v || (size_t)(sp - v) > DROID_APP_PKG_MAX) return 0;
+    char pkg[DROID_APP_PKG_MAX + 1];
+    memcpy(pkg, v, (size_t)(sp - v));
+    pkg[sp - v] = 0;
+    if (!droid_app_pkg_ok(pkg)) return 0;
+    size_t d = 0;
+    for (const char *q = sp + 1; *q; q++, d++) if (*q < '0' || *q > '9') return 0;
+    return d >= 1 && d <= 12;
+}
+
+int droid_launchfail_marker(const char *run, char *v, size_t n) {
+    char p[400], b[DROID_APP_PKG_MAX + 16];
+    if (n == 0 || snprintf(p, sizeof p, "%s/%s", run, DROID_LAUNCH_FAIL_FILE) >= (int)sizeof p) return 0;
+    int fd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (r <= 0) return 0;
+    b[r] = 0;
+    b[strcspn(b, "\n")] = 0;
+    if (!droid_launchfail_ok(b) || strlen(b) >= n) return 0;
+    memcpy(v, b, strlen(b) + 1);
+    return 1;
+}
+
+long droid_state_launchfail(const char *in, size_t n, const char *val, char *out, size_t cap) {
+    static const char k[] = "launch_failed=";
+    size_t o = 0, i = 0, kl = sizeof k - 1;
+    while (i < n) {
+        size_t j = i;
+        while (j < n && in[j] != '\n') j++;
+        size_t ll = j - i;
+        if (!(ll >= kl && !memcmp(in + i, k, kl)) && ll) {
+            if (o + ll + 1 >= cap) return -1;
+            memcpy(out + o, in + i, ll);
+            o += ll;
+            out[o++] = '\n';
+        }
+        i = j < n ? j + 1 : j;
+    }
+    if (val) {
+        size_t vl = strlen(val);
+        if (o + kl + vl + 2 > cap) return -1;
+        memcpy(out + o, k, kl); o += kl;
+        memcpy(out + o, val, vl); o += vl;
+        out[o++] = '\n';
+    }
+    if (o >= cap) return -1;
+    out[o] = 0;
+    return (long)o;
+}
+
 int droid_busy_marker(const char *run) {
     char p[400], v[16];
     if (snprintf(p, sizeof p, "%s/%s", run, DROID_APP_BUSY_FILE) >= (int)sizeof p) return 0;

@@ -1,0 +1,42 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] WayDroidService: no "integration not functional" or "DMA-BUF heap missing" warnings in LordOS
+
+At every boot system_server logged "Waydroid integration is not functional" and "DMA-BUF system heap is
+missing" and posted Android notifications pointing at Waydroid's help pages. Neither is a fault in LordOS:
+Waydroid's container manager (UserMonitor) is replaced by LordOS's bridge, and the container has no DMA-BUF
+heap on purpose (Codec2 uses gralloc buffers, debug.stagefright.c2-poolmask). Both are now one info line and
+no notification (LordOS QA 2026-12-14). The software-rendering warning stays: it is true when there is no GPU.
+---
+--- a/lineage/lib/main/java/org/lineageos/platform/internal/WayDroidService.java
++++ b/lineage/lib/main/java/org/lineageos/platform/internal/WayDroidService.java
+@@ -201,24 +201,16 @@ public class WayDroidService extends LineageSystemService {
+         if (phase == PHASE_BOOT_COMPLETED) {
+             mNotificationManager = mContext.getSystemService(NotificationManager.class);
+ 
++            // LordOS: neither is a fault here. Waydroid's container manager (UserMonitor) is not part of LordOS, whose
++            // bridge does that work; and the container is given no DMA-BUF heap on purpose, Codec2 takes its linear
++            // buffers from gralloc instead (debug.stagefright.c2-poolmask). No warning, no notification with
++            // Waydroid's help links.
+             if (mUM == null && !SystemProperties.get("waydroid.tools_version").isEmpty()) {
+-                Log.w(TAG, "Waydroid integration is not functional");
+-                showNotification(
+-                    INTEGRATION_WARN_ID,
+-                    mContext.getString(R.string.broken_waydroid_integration_title),
+-                    mContext.getString(R.string.broken_waydroid_integration_msg),
+-                    mContext.getString(R.string.broken_waydroid_integration_url)
+-                );
++                Log.i(TAG, "no Waydroid container manager: LordOS's bridge does its work");
+             }
+ 
+             if (!new File("/dev/dma_heap/system").exists()) {
+-                Log.w(TAG, "DMA-BUF system heap is missing");
+-                showNotification(
+-                    DMABUF_WARN_ID,
+-                    mContext.getString(R.string.dmabuf_missing_title),
+-                    mContext.getString(R.string.dmabuf_missing_msg),
+-                    mContext.getString(R.string.dmabuf_missing_url)
+-                );
++                Log.i(TAG, "no DMA-BUF system heap (by design in LordOS): codecs use gralloc buffers");
+             }
+ 
+             if (SystemProperties.get("ro.hardware.egl").equals("angle") && SystemProperties.get("ro.hardware.vulkan").equals("pastel")) {

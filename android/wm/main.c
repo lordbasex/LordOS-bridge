@@ -16,7 +16,8 @@
  * (/run/lordos-android/<uid>/ctl.sock, android/launcher/ctlproto.h; decision B, approved 2026-12-08): one request line a
  * call, checked here with the same grammar the root side checks again (package grammar and Android's installed list,
  * drop ids, MIME types, settings values, sizes). Exit codes: the verb's own, 2 refused, 3 Android isn't running,
- * 4 not an installed app. `launch` (and, briefly, `share` and `info`) wait for an Android that is still starting (its
+ * 4 not an installed app, 5 (launch) the app's process was gone 3 s after its window (the state file then says
+ * launch_failed=, docs/ANDROID.md). `launch` (and, briefly, `share` and `info`) wait for an Android that is still starting (its
  * unit up, its launcher not yet: the state file's launcher_s) instead of answering 3 at once; paused or stopped still
  * answer 3 at once (ctl_verb). Extra verbs: `info PACKAGE` (App info), `apply-settings KEY=VALUE...` (locale, tz, dark,
  * accent), `resize PACKAGE WIDTH HEIGHT` (hook N2).

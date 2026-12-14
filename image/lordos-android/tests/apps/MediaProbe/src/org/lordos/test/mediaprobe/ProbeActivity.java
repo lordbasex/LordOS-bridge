@@ -64,6 +64,23 @@ public class ProbeActivity extends Activity {
         }, "mediaprobe").start();
     }
 
+    /* the file's audio duration in ms (the container's track duration), -1 if unknown */
+    private static long durationMs(String path) {
+        MediaExtractor ex = new MediaExtractor();
+        try {
+            ex.setDataSource(path);
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                MediaFormat f = ex.getTrackFormat(i);
+                if (f.containsKey(MediaFormat.KEY_DURATION)) return f.getLong(MediaFormat.KEY_DURATION) / 1000;
+            }
+        } catch (IOException e) {
+            return -1;
+        } finally {
+            ex.release();
+        }
+        return -1;
+    }
+
     private String record() throws IOException, InterruptedException {
         File f = new File(getFilesDir(), "rec.m4a");
         if (f.exists() && !f.delete()) return "fail cannot remove the old file";
@@ -87,7 +104,8 @@ public class ProbeActivity extends Activity {
         long size = f.length();
         if (size == 0) return "fail empty file";
         long pcm = decodeAll(f.getPath(), "audio/");
-        return pcm > 0 ? "ok bytes=" + size + " decoded=" + pcm : "fail bytes=" + size + " decoded=" + pcm;
+        long ms = durationMs(f.getPath());
+        return (pcm > 0 ? "ok" : "fail") + " bytes=" + size + " decoded=" + pcm + " ms=" + ms;
     }
 
     /** Decodes the first track of that kind to the end; returns the decoded bytes (or -1 without such a track). */

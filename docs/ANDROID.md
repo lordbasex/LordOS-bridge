@@ -158,6 +158,12 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
   container with a fixed argv and no shell, and an install counts only when Android then lists exactly the
   requested versionCode. While either runs, the state file carries `busy=install`, so the lifecycle never freezes or
   stops Android mid-install.
+- **An app that closes as it opens**: `lord-droid app <uid> launch <package>` (what a launcher entry's
+  `lord-droid-wm launch` reaches through the control socket) watches the app's process for 3 s after Android shows
+  it. Gone by then (VLC's own service crash on a cold start, LordOS QA 2026-12-14, C-1), the launch exits 5 and the
+  state file carries `launch_failed=<package> <unix seconds>` until the next launch, so LordOS can show "the app
+  didn't open" instead of waiting for a window. No new root verb: the same file LordOS reads for
+  `lord.android.state`.
 - **`lord-fdroid --apk` is mandatory** in lord-server before anything goes to root: the APK's package, versionCode
   and signer certificate SHA-256 must equal the verified index's V line. The signer is the one Android 16 verifies
   (v3.1 for SDK 36, else v3, else v2, else v1); the index's signer may also equal one of the older certificates of

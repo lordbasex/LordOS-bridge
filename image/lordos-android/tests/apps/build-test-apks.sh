@@ -3,6 +3,7 @@
 #   ShareProbe.apk         the test app (tests/apps/ShareProbe), AOSP test key (testkey); `pm install` it
 #   WindowProbe.apk        boot-check's window app (tests/apps/WindowProbe: transparent start activity, a fixed
 #                          portrait window), AOSP test key
+#   CrashProbe.apk         boot-check's app that dies right after its window (tests/apps/CrashProbe), AOSP test key
 #   MediaProbe.apk         boot-check's media app (tests/apps/MediaProbe: MediaRecorder, SoundPool, MediaCodec), AOSP
 #                          test key
 #   LordOSShare.apk        apps/LordOSShare against the SDK's system API, AOSP test platform key
@@ -63,6 +64,8 @@ build ShareProbe "$here/ShareProbe/AndroidManifest.xml" "$PUB" testkey "$OUT/Sha
     "$here"/ShareProbe/src/org/lordos/test/shareprobe/*.java
 build WindowProbe "$here/WindowProbe/AndroidManifest.xml" "$PUB" testkey - \
     "$here"/WindowProbe/src/org/lordos/test/windowprobe/*.java
+build CrashProbe "$here/CrashProbe/AndroidManifest.xml" "$PUB" testkey - \
+    "$here"/CrashProbe/src/org/lordos/test/crashprobe/*.java
 build MediaProbe "$here/MediaProbe/AndroidManifest.xml" "$PUB" testkey - \
     "$here"/MediaProbe/src/org/lordos/test/mediaprobe/*.java
 build LordOSShare "$share/AndroidManifest.xml" "$SYS" platform - "$share"/src/org/lordos/share/*.java
