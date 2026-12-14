@@ -26,17 +26,35 @@ typedef struct {
     PfBuf cout, sout;       /* to write: to the client, to the server */
     PfConn st;
     double last;            /* last traffic (monotonic seconds) */
+    double t0;              /* accepted */
+    double t_auth;          /* the client's AUTH went to the server (0: not yet, or answered) */
+    double t_denied;        /* the first refusal */
 } Conn;
+
+static double mono(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + t.tv_nsec / 1e9;
+}
 
 static int mic_allowed(int fd) {
     char b = '0';
     return fd >= 0 && pread(fd, &b, 1, 0) == 1 && b == '1';
 }
 
-static void conn_close(Conn *c) {
+/* why: what ended it (the client left, the server left, a bad packet, the microphone taken back, ...). Logged when a
+ * command was refused or the handshake was still waiting: a client that waits on us is what makes a recorder stall. */
+static void conn_close(Conn *c, const char *why) {
     if (c->cfd >= 0) close(c->cfd);
     if (c->sfd >= 0) close(c->sfd);
-    if (c->st.denied) fprintf(stderr, "lord-droid: sound: a client ended, %u command(s) refused\n", c->st.denied);
+    double now = mono();
+    if (c->st.denied)
+        fprintf(stderr, "lord-droid: sound: a client ended (%s) %.2f s after it connected, %u command(s) refused "
+                "(last: command %u, %.2f s after it connected)\n", why, now - c->t0, c->st.denied, c->st.last_denied,
+                c->t_denied - c->t0);
+    else if (c->t_auth > 0)
+        fprintf(stderr, "lord-droid: sound: a client ended (%s) %.2f s after it connected, its handshake not answered "
+                "by the sound server in %.2f s\n", why, now - c->t0, now - c->t_auth);
     pf_free(&c->cin); pf_free(&c->sin); pf_free(&c->cout); pf_free(&c->sout);
     memset(c, 0, sizeof *c);
     c->cfd = c->sfd = -1;
@@ -48,15 +66,24 @@ static int pump(int fd, PfBuf *in, Conn *c, int from_client, int mic) {
     ssize_t r = recv(fd, tmp, sizeof tmp, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
     if (r == 0) return -1;
     if (r < 0) return errno == EAGAIN || errno == EINTR ? 0 : -1;
-    if (pf_put(in, tmp, (size_t)r)) return -1;
+    if (pf_put(in, tmp, (size_t)r)) return -2;
     size_t off = 0, len;
     for (;;) {
         int need = pf_frame(in->p + off, in->n - off, &len);
-        if (need < 0) return -1;
+        if (need < 0) return -2;
         if (need > 0) break;
+        int pending = c->st.auth_pending;
+        unsigned denied = c->st.denied;
         int bad = from_client ? pf_client_packet(&c->st, in->p + off, len, mic, &c->sout, &c->cout)
                               : pf_server_packet(&c->st, in->p + off, len, &c->cout);
-        if (bad) return -1;
+        if (bad) return -2;
+        if (!pending && c->st.auth_pending) c->t_auth = mono();
+        if (pending && !c->st.auth_pending) {
+            double w = mono() - c->t_auth;
+            if (w > 1.0) fprintf(stderr, "lord-droid: sound: the sound server answered a client's handshake in %.2f s\n", w);
+            c->t_auth = 0;
+        }
+        if (!denied && c->st.denied) c->t_denied = mono();
         off += len;
     }
     memmove(in->p, in->p + off, in->n - off);
@@ -78,9 +105,15 @@ static int connect_server(const char *path) {
     struct sockaddr_un a = { .sun_family = AF_UNIX };
     if (strlen(path) >= sizeof a.sun_path) return -1;
     memcpy(a.sun_path, path, strlen(path) + 1);
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    /* non-blocking: the relay is one thread, and a server whose accept queue is full would block the connect and with
+     * it every other client; refused at once (EAGAIN), the new client's connection is closed and its open fails fast */
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return -1;
-    if (connect(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return -1; }
+    if (connect(fd, (struct sockaddr *)&a, sizeof a)) {
+        if (errno == EAGAIN) fprintf(stderr, "lord-droid: sound: the sound server is busy (its queue is full): a client refused\n");
+        close(fd);
+        return -1;
+    }
     return fd;
 }
 
@@ -116,7 +149,7 @@ int droid_pulse_proxy(int listen_fd, const char *server_path, int mic_fd) {
             if (m != mic) {
                 fprintf(stderr, "lord-droid: sound: microphone %s\n", m ? "allowed" : "turned off");
                 /* turned off: a client that records loses its connection (the HAL reconnects, without the mic) */
-                if (!m) for (int i = 0; i < MAX_CONN; i++) if (conns[i].cfd >= 0 && conns[i].st.recorded) conn_close(&conns[i]);
+                if (!m) for (int i = 0; i < MAX_CONN; i++) if (conns[i].cfd >= 0 && conns[i].st.recorded) conn_close(&conns[i], "microphone taken back");
                 mic = m;
             }
         }
@@ -129,9 +162,11 @@ int droid_pulse_proxy(int listen_fd, const char *server_path, int mic_fd) {
                 /* full: Waydroid's HAL leaves a connection behind after each failed open (seen when the microphone is
                  * refused); the one quiet the longest goes, a playing stream never is */
                 for (int i = 0; i < MAX_CONN; i++) if (slot < 0 || conns[i].last < conns[slot].last) slot = i;
-                conn_close(&conns[slot]);
+                conn_close(&conns[slot], "too many connections, the quietest went");
             }
+            double tc = mono();
             int sfd = slot >= 0 ? connect_server(server_path) : -1;
+            if (mono() - tc > 0.2) fprintf(stderr, "lord-droid: sound: connecting to the sound server took %.2f s\n", mono() - tc);
             if (cfd >= 0 && sfd < 0) {
                 close(cfd);
                 fprintf(stderr, "lord-droid: sound: the sound server is not there\n");
@@ -140,7 +175,7 @@ int droid_pulse_proxy(int listen_fd, const char *server_path, int mic_fd) {
                 c->cfd = cfd;
                 c->sfd = sfd;
                 c->st.proxy_pid = self;
-                c->last = (double)now.tv_sec + now.tv_nsec / 1e9;
+                c->last = c->t0 = (double)now.tv_sec + now.tv_nsec / 1e9;
             }
         }
         for (int k = 1; k < n; k++) {
@@ -148,12 +183,17 @@ int droid_pulse_proxy(int listen_fd, const char *server_path, int mic_fd) {
             if (c->cfd < 0 || !pf[k].revents) continue;
             int client = pf[k].fd == c->cfd;
             c->last = (double)now.tv_sec + now.tv_nsec / 1e9;
-            int bad = 0;
-            if (pf[k].revents & POLLOUT) bad = flush(pf[k].fd, client ? &c->cout : &c->sout);
-            if (!bad && (pf[k].revents & POLLIN)) bad = pump(pf[k].fd, client ? &c->cin : &c->sin, c, client, mic);
-            if (!bad && (pf[k].revents & (POLLHUP | POLLERR)) && !(pf[k].revents & POLLIN)) bad = 1;
-            if (!bad) bad = flush(c->cfd, &c->cout) || flush(c->sfd, &c->sout);
-            if (bad) conn_close(c);
+            const char *why = NULL;
+            if ((pf[k].revents & POLLOUT) && flush(pf[k].fd, client ? &c->cout : &c->sout)) why = client ? "client gone" : "server gone";
+            if (!why && (pf[k].revents & POLLIN)) {
+                int r2 = pump(pf[k].fd, client ? &c->cin : &c->sin, c, client, mic);
+                if (r2 == -2) why = client ? "bad packet from the client" : "bad packet from the server";
+                else if (r2) why = client ? "client left" : "server left";
+            }
+            if (!why && (pf[k].revents & (POLLHUP | POLLERR)) && !(pf[k].revents & POLLIN)) why = client ? "client hung up" : "server hung up";
+            if (!why && flush(c->cfd, &c->cout)) why = "client gone";
+            if (!why && flush(c->sfd, &c->sout)) why = "server gone";
+            if (why) conn_close(c, why);
         }
     }
 }

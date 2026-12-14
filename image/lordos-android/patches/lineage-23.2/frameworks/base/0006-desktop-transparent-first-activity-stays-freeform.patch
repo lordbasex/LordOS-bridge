@@ -1,0 +1,35 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] desktop: a transparent first activity does not take an app out of the desktop
+
+DesktopModeCompatPolicy exempted from desktop windowing a task whose activities are all transparent when the
+app asks for SYSTEM_ALERT_WINDOW or is platform-signed. The launch params then made it fullscreen and WM Shell
+treated the launch as incompatible; the task stayed fullscreen after the trampoline started the app's real
+activity, and resizeTask refused every resize (only freeform tasks can be resized). VLC's StartActivity is such
+a trampoline: in LordOS it was a screen-sized window with its bottom cut, neither the green button nor a corner
+drag resized it (LordOS QA 2026-12-13, r15e). Many launchers of games and banking apps are the same.
+
+Only platform-signed transparent stacks (system modals) still leave the desktop; every other app task is a
+freeform window. Used by both the launch params (system_server) and WM Shell.
+---
+--- a/core/java/com/android/internal/policy/DesktopModeCompatPolicy.java
++++ b/core/java/com/android/internal/policy/DesktopModeCompatPolicy.java
+@@ -140,12 +140,14 @@
+         if (isPartOfDefaultHomePackageOrNoHomeAvailable(packageName)) {
+             return true;
+         }
+-        // If all activities in task stack are transparent AND package has the relevant
+-        // fullscreen transparent permission OR is signed with platform key, safe to force out
+-        // of desktop.
++        // lordos-android: every app task is a freeform window of its own on the LordOS desktop,
++        // whatever its first activity looks like. A transparent first activity (a trampoline: VLC,
++        // launchers of games and banking apps) of an app that asks for SYSTEM_ALERT_WINDOW made
++        // the whole task fullscreen, never resizable (resizeTask refuses a fullscreen task). Only
++        // platform-signed transparent stacks (system modals) still leave the desktop.
+         return isTransparentTask(isActivityStackTransparent, numActivities)
+-                && (hasFullscreenTransparentPermission(packageName, userId)
+-                || hasPlatformSignature(info));
++                && info != null && info.applicationInfo != null
++                && info.applicationInfo.isSignedWithPlatformKey();
+     }
+ 
+     /** @see #shouldDisableDesktopEntryPoints(String, int, boolean, boolean, int) */

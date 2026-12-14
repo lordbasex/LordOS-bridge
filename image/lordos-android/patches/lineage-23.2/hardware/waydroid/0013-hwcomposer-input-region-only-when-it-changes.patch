@@ -1,0 +1,97 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: send the input region only when it changes
+
+window::reset_per_set_state emptied the input region with a subtract of everything and the next layers added
+their rectangles again, on the same wl_region, every frame. lord-server keeps a region as its list of add and
+subtract requests and caps it at 16384; with an app repainting all the time the cap was reached after
+~16000 frames and lord-server ended the composer's connection ("wl_display error 2: no memory"): the window was
+made again under a new id, came to the front and took the focus (LordOS QA 2026-12-13, N-3).
+
+The layers now only collect their rectangles; the commit compares them with the ones last sent and, when they
+changed, sends them in a new region that is destroyed right after set_input_region. A frame whose rectangles
+did not change sends no region request at all (a first version made a fresh region every commit, which added
+four requests and a delete_id event per frame).
+---
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -48,6 +48,8 @@
+ #include <deque>
+ #include <list>
+ #include <set>
++#include <array>
++#include <vector>
+ #include <pthread.h>
+ #include <semaphore.h>
+ #include <hardware/hwcomposer.h>
+@@ -446,6 +448,9 @@
+ 
+     // Reset every hwc_set cycle
+     struct wl_region* input_region;
++    /* The input rectangles of this frame's layers, and the ones last sent with
++     * wl_surface.set_input_region (empty: the empty region set at creation). */
++    std::vector<std::array<int32_t, 4>> input_rects, input_rects_sent;
+     int lastLayer;
+     std::shared_ptr<buffer> last_layer_buffer;
+ 
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1022,9 +1022,17 @@
+      * dropping it every frame left snapshot_inactive_app_window with nothing
+      * to snapshot from the second frame a card is absent onwards -- so its
+      * wait for the WMS snapshot file could never make progress. */
+-    if (input_region) {
+-        wl_region_subtract(input_region, 0, 0, INT_MAX, INT_MAX);
+-    }
++    /* Only the rectangles are collected here; the commit sends a region when
++     * they differ from the last ones sent. Emptying the same wl_region and
++     * adding the rectangles again every frame made it grow without end in a
++     * compositor that keeps a region as the list of its add and subtract
++     * requests: lord-server caps that list (16384) and ended the connection
++     * with "no memory", and an app repainting at 60 fps lost its window every
++     * 75-140 s (LordOS QA 2026-12-13, N-3). A fresh region every commit fixed
++     * that but sent four more requests and one more event (delete_id) per
++     * frame, which a compositor that was stopped for a while then has to
++     * answer at once. */
++    input_rects.clear();
+ }
+ 
+ void window::set_maximize(bool enabled) {
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -608,11 +608,11 @@
+     );
+ 
+     if (window->input_region) {
+-        wl_region_add(window->input_region,
+-                      -WINDOW_DECORATION_OUTSET + floor((hwc_layer->displayFrame.left - origin_x) / pdev->display->scale),
+-                      -WINDOW_DECORATION_OUTSET + floor((hwc_layer->displayFrame.top - origin_y) / pdev->display->scale),
+-                      2*WINDOW_DECORATION_OUTSET + ceil((hwc_layer->displayFrame.right - hwc_layer->displayFrame.left) / pdev->display->scale),
+-                      2*WINDOW_DECORATION_OUTSET + ceil((hwc_layer->displayFrame.bottom - hwc_layer->displayFrame.top) / pdev->display->scale));
++        window->input_rects.push_back({
++                (int32_t)(-WINDOW_DECORATION_OUTSET + floor((hwc_layer->displayFrame.left - origin_x) / pdev->display->scale)),
++                (int32_t)(-WINDOW_DECORATION_OUTSET + floor((hwc_layer->displayFrame.top - origin_y) / pdev->display->scale)),
++                (int32_t)(2*WINDOW_DECORATION_OUTSET + ceil((hwc_layer->displayFrame.right - hwc_layer->displayFrame.left) / pdev->display->scale)),
++                (int32_t)(2*WINDOW_DECORATION_OUTSET + ceil((hwc_layer->displayFrame.bottom - hwc_layer->displayFrame.top) / pdev->display->scale))});
+     }
+ 
+     window->conn->layers[window_layer.surface] = {
+@@ -910,8 +910,17 @@
+             wl_surface_damage(window->surface, 0, 0, INT32_MAX, INT32_MAX);
+             window->bg_pending = false;
+         }
+-        if (window->input_region) {
+-            wl_surface_set_input_region(window->surface, window->input_region);
++        /* A new region only when the rectangles changed; set_input_region
++         * copies it, so it is destroyed at once (see reset_per_set_state). */
++        if (window->input_region && window->input_rects != window->input_rects_sent) {
++            struct wl_region *region = wl_compositor_create_region(window->conn->compositor);
++            if (region) {
++                for (const auto &r : window->input_rects)
++                    wl_region_add(region, r[0], r[1], r[2], r[3]);
++                wl_surface_set_input_region(window->surface, region);
++                wl_region_destroy(region);
++                window->input_rects_sent = window->input_rects;
++            }
+         }
+         wl_surface_commit(window->surface);
+         if (!window->conn->is_ctl)

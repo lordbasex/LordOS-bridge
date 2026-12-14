@@ -36,6 +36,26 @@ public class ShareRulesTest {
     }
 
     @Test
+    public void sharedText() {
+        assertEquals("Shared text.txt", ShareRules.textFileName(null));
+        assertEquals("Shared text.txt", ShareRules.textFileName("  \n\t "));
+        assertEquals("Meeting notes.txt", ShareRules.textFileName("Meeting\nnotes"));
+        assertEquals("a b.txt", ShareRules.textFileName("a/b"));
+        assertEquals("hidden.txt", ShareRules.textFileName("..hidden"));
+        assertEquals("list.TXT", ShareRules.textFileName("list.TXT"));
+        String longName = ShareRules.textFileName("x".repeat(300));
+        assertEquals(64, longName.length());
+        assertNull(ShareRules.textBytes(null));
+        assertNull(ShareRules.textBytes(""));
+        assertArrayEquals(b("https://lordos.org/"), ShareRules.textBytes("https://lordos.org/"));
+        /* cut on a character boundary: never half of a two-byte character */
+        String big = "\u00e9".repeat(ShareRules.TEXT_MAX_BYTES);
+        byte[] cut = ShareRules.textBytes(big);
+        assertTrue(cut.length <= ShareRules.TEXT_MAX_BYTES);
+        assertEquals(0, cut.length % 2);
+    }
+
+    @Test
     public void packages() {
         assertTrue(ShareRules.packageOk("org.telegram.messenger"));
         assertTrue(ShareRules.packageOk("com.Example_1.app"));

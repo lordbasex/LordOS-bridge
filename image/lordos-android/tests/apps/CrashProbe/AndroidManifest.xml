@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TEST — not for release. CrashProbe: boot-check's app that dies right after its window shows, as VLC did on a
+     cold start (its own service crash 30 ms after the window, LordOS QA 2026-12-14, C-1). Signed with the AOSP test
+     key; never part of an image. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lordos.test.crashprobe">
+    <application
+        android:label="CrashProbe (TEST)"
+        android:allowBackup="false"
+        android:hasCode="true">
+        <activity android:name=".CrashActivity"
+            android:label="CrashProbe (TEST)"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

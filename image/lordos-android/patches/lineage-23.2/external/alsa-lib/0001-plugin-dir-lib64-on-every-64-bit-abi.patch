@@ -1,0 +1,21 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] android: ALSA plugins from /vendor/lib64/hw on every 64-bit ABI
+
+Only arm64 looked in /vendor/lib64/hw/; x86_64 looked in /vendor/lib/hw/. With 32-bit audioserver that folder held
+a matching 32-bit plugin, but the 64-bit-only lordos-android image has no /vendor/lib at all, so the audio HAL's
+snd_pcm_open("pulse") never found libasound_module_pcm_pulse.so and no Android app had sound (LordOS QA
+2026-12-13, A-1: "Failed to open pcm_out after 100 tries").
+---
+--- a/android/config.h
++++ b/android/config.h
+@@ -13,8 +13,8 @@
+ #define ALSA_DEVICE_DIRECTORY "/dev/snd/"
+ 
+ /* directory containing ALSA add-on modules */
+-#if defined(__aarch64__)
+-/* If we are on an arm64 build -- then the lib dir is lib64. */
++#if defined(__LP64__)
++/* On a 64-bit build (arm64, x86_64) the lib dir is lib64. */
+ #define ALSA_PLUGIN_DIR "/vendor/lib64/hw/"
+ #else
+ #define ALSA_PLUGIN_DIR "/vendor/lib/hw/"

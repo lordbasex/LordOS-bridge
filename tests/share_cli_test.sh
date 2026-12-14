@@ -116,6 +116,21 @@ expect '[ ! -e "$x/applications/lordos-android.desktop" ]' "the old show-full-ui
 # the same list again: nothing asked for, nothing written (LordOS syncs every 20 s)
 out=$(LORD_DROID_CTL="$S" XDG_DATA_HOME="$x" ./build/lord-droid-wm sync 2>/dev/null)
 expect '[ "$out" = unchanged ]' "an unchanged list skips the sync"
+# R-2 (2026-12-13): an entry of ours for an app no longer in the list goes at a sync even when the list is unchanged (a
+# removal whose own sync never got the list); its icon too; someone else's waydroid.* entry (no X-LordOS-Android) stays
+printf '[Desktop Entry]\nName=Gone\nExec=true\nX-LordOS-Android=org.example.gone\n' > "$x/applications/waydroid.org.example.gone.desktop"
+printf 'png' > "$x/lordos/android/icons/org.example.gone.png"
+printf '[Desktop Entry]\nName=Theirs\nExec=true\n' > "$x/applications/waydroid.org.example.theirs.desktop"
+printf '[Desktop Entry]\nName=Odd\nExec=true\nX-LordOS-Android=org.example.other\n' > "$x/applications/waydroid.org.example.odd.desktop"
+out=$(LORD_DROID_CTL="$S" XDG_DATA_HOME="$x" ./build/lord-droid-wm sync 2>/dev/null)
+expect '[ "$out" = "unchanged, removed 1" ]' "an unchanged list still sweeps a gone app's entry ($out)"
+expect '[ ! -e "$x/applications/waydroid.org.example.gone.desktop" ] && [ ! -e "$x/lordos/android/icons/org.example.gone.png" ]' "the gone app's entry and icon removed"
+expect '[ -e "$x/applications/waydroid.org.example.theirs.desktop" ]' "an entry that isn't ours is left alone"
+expect '[ -e "$x/applications/waydroid.org.example.odd.desktop" ]' "an entry marked for another package is left alone"
+expect '[ -f "$x/lordos/android/sync.lock" ]' "syncs take the per-person lock"
+expect '[ -e "$f" ] && [ -e "$x/applications/waydroid.com.android.settings.desktop" ]' "the listed apps' entries stay"
+out=$(LORD_DROID_CTL="$S" XDG_DATA_HOME="$x" ./build/lord-droid-wm sync 2>/dev/null)
+expect '[ "$out" = unchanged ]' "then unchanged again"
 rm "$f"; printf '# lordos-icon-export 1\nName: F-Droid\npackageName: org.fdroid.fdroid\nversionCode: 2\n' > "$t/data/lordos/icons/apps.list"
 syncit; expect '[ -e "$f" ] && grep -qx "X-LordOS-Android-Version=2" "$f"' "a changed list syncs again (the version reaches the entry)"
 # a list that isn't the exporter's: the server refuses it, sync fails, entries stay

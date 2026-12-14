@@ -37,7 +37,7 @@ build/lordos-bridge-store: $(STORESRC) $(FDHDR) $(wildcard store/src/*.h)
 	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -o $@ $(STORESRC)
 
 test: all build/detect-test build/android-test build/lordos-bridge-test build/lordos-bridge build/fdroid-test \
-      build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/ctl-test build/droidwm-test build/pulse-test build/droidhal-test build/share-test
+      build/lordos-bridge-fdroid build/lordos-bridge-store build/lordos-bridge-store-fakewd build/droid-test build/ctl-test build/droidwm-test build/pulse-test build/pulse-relay-test build/droidhal-test build/share-test
 	./build/detect-test
 	./build/droid-test
 	sh tests/droid_app_cli_test.sh
@@ -48,12 +48,14 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
 	./build/droidwm-test
 	sh tests/share_cli_test.sh
 	./build/pulse-test
+	./build/pulse-relay-test
 	./build/android-test
 	sh tests/android_cli_test.sh
 	sh tests/clean_key_test.sh 2>/dev/null
 	./build/fdroid-test
 	sh store/tests/store_cli_test.sh
 	node store/tests/androidstoremodel_test.mjs
+	sh image/lordos-android/tests/clipio-test.sh
 	@# the commercial list tool (tools/commercial): its offline self-test and the two-sandbox build with sign.sh's guard
 	@if ! command -v python3 >/dev/null; then echo "commercial selftest: skipped: needs python3"; \
 	elif ! python3 -I -c 'import PIL' 2>/dev/null; then echo "commercial selftest: skipped: needs python3-pil"; \
@@ -83,6 +85,9 @@ build/share-test: tests/share_test.c $(SHARE) android/launcher/share.h android/l
 build/pulse-test: tests/pulse_test.c android/launcher/pulsefilter.c android/launcher/pulse.h
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/pulse_test.c android/launcher/pulsefilter.c
+build/pulse-relay-test: tests/pulse_relay_test.c android/launcher/pulsefilter.c android/launcher/pulseproxy.c android/launcher/pulse.h
+	@mkdir -p build
+	$(TESTCC) -o $@ tests/pulse_relay_test.c android/launcher/pulsefilter.c android/launcher/pulseproxy.c
 build/detect-test: tests/detect_test.c $(LIB) $(wildcard src/*.h)
 	@mkdir -p build
 	$(TESTCC) -o $@ tests/detect_test.c $(LIB)

@@ -1133,6 +1133,8 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
      * not at all: readers (LordOS's lord.android.state) never see a half-written file */
     int lk = droid_state_lock(c->run);
     if (droid_busy_marker(c->run)) fputs("busy=install\n", f);
+    char lf[DROID_APP_PKG_MAX + 16];
+    if (droid_launchfail_marker(c->run, lf, sizeof lf)) fprintf(f, "launch_failed=%s\n", lf);
     int ok = !fflush(f) && !fsync(fileno(f));
     if (fclose(f) || !ok || rename(tmp, p)) unlink(tmp);
     if (lk >= 0) close(lk);
@@ -1308,10 +1310,18 @@ int droid_run(DroidCfg *c) {
                     launcher = t - t0;
                     ss_pid = ss;
                     launcher_pid = lp;
-                    if (!dropped)
+                    if (!dropped) {
                         logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
                               lp, launcher, cgroup_read("android", "memory.current") / 1048576);
-                    else
+                        /* start --locale: Android's locale list too, when it has none yet (droid_locales_unset); in
+                         * a child, a few tries while the settings service comes up; reaped by the waitpid above */
+                        if (c->locale[0] && droid_fork_stoppable() == 0) {
+                            int rc = 1;
+                            for (int k = 0; k < 10 && (rc = droid_locale_apply(C, c->locale, 1)); k++) sleep(3);
+                            if (rc) logf_("could not write Android's locale list (%s)", c->locale);
+                            _exit(rc);
+                        }
+                    } else
                         logf_("Android's system services and launcher (host pid %d) are back; ready again", lp);
                     write_state(c, C, t0, launcher);
                     stale_lp = 0;

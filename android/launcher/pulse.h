@@ -62,6 +62,7 @@ typedef struct {
     int auth_pending;
     int recorded;           /* a record stream was let through on this connection */
     unsigned denied;        /* commands answered with PA_ERR_ACCESS */
+    uint32_t last_denied;   /* the last command refused (for the proxy's log) */
     pid_t proxy_pid;        /* application.process.id in the client's properties */
 } PfConn;
 

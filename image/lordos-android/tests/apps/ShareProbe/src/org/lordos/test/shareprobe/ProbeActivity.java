@@ -26,10 +26,16 @@ public class ProbeActivity extends Activity {
     static final String TAG = "ShareProbe";
     /** am start ... --es org.lordos.test.shareprobe.SHARE <package>|chooser: share the picture right away */
     static final String EXTRA_SHARE = "org.lordos.test.shareprobe.SHARE";
+    /** am start ... --es org.lordos.test.shareprobe.SHARE_TEXT <package>: share a line of text (no stream) */
+    static final String EXTRA_SHARE_TEXT = "org.lordos.test.shareprobe.SHARE_TEXT";
     /** --es ...READ <name> / --es ...WRITE <name>: read (SHA-256) or write a file in /sdcard/LordOS as this app */
     static final String EXTRA_READ = "org.lordos.test.shareprobe.READ";
     static final String EXTRA_WRITE = "org.lordos.test.shareprobe.WRITE";
     static final String SHARED = "/storage/emulated/0/LordOS";
+    /** --ei ...TONE <seconds>: play a 440 Hz tone through AudioTrack (boot-check's sound case) */
+    static final String EXTRA_TONE = "org.lordos.test.shareprobe.TONE";
+    /** --ei ...RECORD <seconds>: record from the microphone through AudioRecord and log what came */
+    static final String EXTRA_RECORD = "org.lordos.test.shareprobe.RECORD";
     private TextView status;
 
     @Override
@@ -80,9 +86,78 @@ public class ProbeActivity extends Activity {
         } else if (plain(i.getStringExtra(EXTRA_READ)) || plain(i.getStringExtra(EXTRA_WRITE))) {
             String r = i.getStringExtra(EXTRA_READ), w = i.getStringExtra(EXTRA_WRITE);
             new Thread(() -> { if (plain(w)) write(w); if (plain(r)) read(r); }, "probe-fs").start();
+        } else if (i.getIntExtra(EXTRA_TONE, 0) > 0) {
+            int sec = Math.min(i.getIntExtra(EXTRA_TONE, 0), 30);
+            new Thread(() -> tone(sec), "probe-tone").start();
+        } else if (i.getIntExtra(EXTRA_RECORD, 0) > 0) {
+            int sec = Math.min(i.getIntExtra(EXTRA_RECORD, 0), 30);
+            new Thread(() -> record(sec), "probe-record").start();
+        } else if (i.getStringExtra(EXTRA_SHARE_TEXT) != null) {
+            shareText(i.getStringExtra(EXTRA_SHARE_TEXT));
         } else if (i.getStringExtra(EXTRA_SHARE) != null) {
             String to = i.getStringExtra(EXTRA_SHARE);
             share("chooser".equals(to) ? null : to);
+        }
+    }
+
+    private void tone(int sec) {
+        final int rate = 48000;
+        android.media.AudioTrack t = null;
+        try {
+            t = new android.media.AudioTrack.Builder()
+                    .setAudioAttributes(new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(new android.media.AudioFormat.Builder().setSampleRate(rate)
+                            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(android.media.AudioTrack.MODE_STREAM).build();
+            short[] b = new short[rate / 10];
+            t.play();
+            long frames = 0;
+            for (int k = 0; k < sec * 10; k++) {
+                for (int j = 0; j < b.length; j++)
+                    b[j] = (short) (Math.sin(2 * Math.PI * 440 * (frames + j) / rate) * 8000);
+                int n = t.write(b, 0, b.length);
+                if (n < 0) { Log.w(TAG, "tone write error=" + n); break; }
+                frames += n;
+            }
+            Thread.sleep(300);                          // the tail of what was written
+            int played = t.getPlaybackHeadPosition();   // before stop(), which may reset it
+            t.stop();
+            Log.i(TAG, "tone done frames=" + frames + " played=" + played);
+        } catch (RuntimeException | InterruptedException e) {
+            Log.w(TAG, "tone error=" + e);
+        } finally {
+            if (t != null) t.release();
+        }
+    }
+
+    private void record(int sec) {
+        final int rate = 48000;
+        android.media.AudioRecord r = null;
+        try {
+            int min = android.media.AudioRecord.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT);
+            r = new android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC, rate,
+                    android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT,
+                    Math.max(min, rate / 5));
+            short[] b = new short[rate / 10];
+            long got = 0;
+            int peak = 0;
+            r.startRecording();
+            for (int k = 0; k < sec * 10; k++) {
+                int n = r.read(b, 0, b.length);
+                if (n < 0) { Log.w(TAG, "record read error=" + n); break; }
+                got += n;
+                for (int j = 0; j < n; j++) peak = Math.max(peak, Math.abs((int) b[j]));
+            }
+            r.stop();
+            Log.i(TAG, "record done frames=" + got + " peak=" + peak);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "record error=" + e);
+        } finally {
+            if (r != null) r.release();
         }
     }
 
@@ -161,6 +236,24 @@ public class ProbeActivity extends Activity {
     }
 
     /** to: a package, or null for the chooser */
+    private void shareText(String to) {
+        String text = "LordOS share e2e text " + Long.toHexString(System.nanoTime()) + "\nsecond line, \u00e9\u00f1";
+        try {
+            long[] size = new long[1];
+            Log.i(TAG, "sharing text sha256=" + sha256(new java.io.ByteArrayInputStream(
+                    text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), size) + " to=" + to);
+        } catch (IOException | NoSuchAlgorithmException e) {
+            Log.w(TAG, "sharing text: " + e);
+            return;
+        }
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text)
+                .putExtra(Intent.EXTRA_SUBJECT, "e2e note")
+                .setPackage(to);
+        startActivity(send);
+    }
+
     private void share(String to) {
         File f;
         try {

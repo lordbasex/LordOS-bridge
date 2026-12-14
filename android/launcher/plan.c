@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -491,4 +492,20 @@ int droid_proc_role_ok(const char *status, size_t n, uid_t base, int role) {
 }
 int droid_stale_next(int stale, double dropped_at, double now) {
     return stale > 0 && now - dropped_at < DROID_STALE_S ? stale : 0;
+}
+
+int droid_locales_unset(const char *out, size_t n) {
+    size_t a = 0, b = n;
+    while (a < b && (out[a] == ' ' || out[a] == '\t' || out[a] == '\r' || out[a] == '\n')) a++;
+    while (b > a && (out[b - 1] == ' ' || out[b - 1] == '\t' || out[b - 1] == '\r' || out[b - 1] == '\n' || out[b - 1] == 0)) b--;
+    return b == a || (b - a == 4 && !memcmp(out + a, "null", 4));
+}
+
+pid_t droid_fork_stoppable(void) {
+    pid_t p = fork();
+    if (p == 0) {
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+    }
+    return p;
 }
