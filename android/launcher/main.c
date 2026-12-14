@@ -656,6 +656,17 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
     if (!strcmp(cmd, "stop")) {
+        /* a paused Android thawed first: systemd refuses to stop a unit frozen whole ("Cannot perform operation on
+         * frozen unit", QA: lord-droid stop while paused), and a frozen init never sees the SIGTERM */
+        char ucg[128];
+        int ul = snprintf(ucg, sizeof ucg, "/sys/fs/cgroup/system.slice/%s", unit);
+        int paused = ul > 0 && (size_t)ul < sizeof ucg ? droid_paused_bits(ucg) : 0;
+        if (paused & DROID_PAUSED_UNIT) {
+            char *tv[] = { "/usr/bin/systemctl", "thaw", unit, NULL };
+            if (run_wait(tv)) fprintf(stderr, "lord-droid: could not thaw %s before stopping it\n", unit);
+        }
+        if ((paused & DROID_PAUSED_CHILD) && droid_child_thaw(ucg))
+            fprintf(stderr, "lord-droid: could not thaw Android before stopping it\n");
         char *av[] = { "/usr/bin/systemctl", "stop", unit, NULL };
         if (run_wait(av)) return 1;
         int left = droid_leftover_mounts(&c, 1);   /* nothing of this person's Android stays mounted on the host */

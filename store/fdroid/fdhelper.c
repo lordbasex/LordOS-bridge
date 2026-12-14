@@ -7,14 +7,14 @@
  *     stdin: entry.jar   stdout: one 'N' line (which index-v2.json the signed entry names: SHA-256 and size)
  *   lordos-bridge-fdroid --apk
  *     stdin: an APK (a regular file or memfd, at most 2 GiB)   stdout: one 'P' line (apk.h: package, versionCode,
- *     the SHA-256 of the signer certificate Android 16 verifies, minSdk or -1, the verified older certificates of its
+ *     the SHA-256 of the signer certificate Android 17 verifies, minSdk or -1, the verified older certificates of its
  *     proof-of-rotation); nothing on stdout and exit != 0 on any refusal. The APK is not read
  *     whole: the helper locks itself in first, then reads only the parts it needs through the already open fd 0
  *     (lseek + read, both in the allowlist).
  *   lordos-bridge-fdroid --apk-verify
  *     stdin: as --apk   stdout: the P line, then L lines (the older certificates of the signer's proof-of-rotation),
  *     an A line (native ABIs) and "E verified" (apk.h apk_vlines): everything --apk checks, plus the signature and
- *     content digest of the signer Android 16 verifies (RSA PKCS#1 v1.5 SHA-256/512 only; anything else is refused).
+ *     content digest of the signer Android 17 verifies (RSA PKCS#1 v1.5 SHA-256/512 only; anything else is refused).
  *     For the Store's commercial origin, where no index hash pins the bytes. The caller reads the output with
  *     apk_vparse. Same lock-in as --apk; nothing on stdout and exit != 0 on any refusal.
  *

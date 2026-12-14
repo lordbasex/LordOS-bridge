@@ -125,11 +125,12 @@ static int packet(PfBuf *out, const PfBuf *payload) {
     return pf_put(out, h, PF_HDR) || pf_put(out, payload->p, payload->n);
 }
 
-static int refuse(PfConn *st, uint32_t tag, PfBuf *to_client) {
+static int refuse(PfConn *st, uint32_t cmd, uint32_t tag, PfBuf *to_client) {
     PfBuf b = { 0 };
     int r = put_u32(&b, PA_C_ERROR) || put_u32(&b, tag) || put_u32(&b, PA_E_ACCESS) || packet(to_client, &b);
     pf_free(&b);
     st->denied++;
+    st->last_denied = cmd;
     return r ? -1 : 0;
 }
 
@@ -230,7 +231,7 @@ int pf_client_packet(PfConn *st, const uint8_t *pkt, size_t n, int mic, PfBuf *t
         pf_free(&b);
         return r ? -1 : 0;
     }
-    if (!allowed(cmd, mic)) return refuse(st, tag, to_client);
+    if (!allowed(cmd, mic)) return refuse(st, cmd, tag, to_client);
     if (cmd == PA_C_CREATE_PLAYBACK_STREAM || cmd == PA_C_CREATE_RECORD_STREAM) {
         PfBuf b = { 0 };
         int rec = cmd == PA_C_CREATE_RECORD_STREAM;

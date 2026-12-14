@@ -220,6 +220,61 @@ int main(void) {
         int st = droid_stale_next(4242, 100.0, 161.0);
         CHECK(droid_ready_next(0, 1, 4242, st) == 1);
     }
+    {   /* lord-droid stop's thaw first: which pause a stop must undo, and the child's thaw (never through a link) */
+        char d[] = "/tmp/droid-paused-XXXXXX", p[300], q[300];
+        CHECK(mkdtemp(d) != NULL);
+        CHECK(droid_paused_bits(d) == 0);                               /* no files: running, not paused */
+        CHECK(droid_paused_bits("/nonexistent/lordos-android-1.service") == 0);
+        CHECK(droid_paused_bits(NULL) == 0);
+        CHECK(droid_child_thaw(d) == -1);                               /* no child: nothing written */
+        snprintf(p, sizeof p, "%s/cgroup.freeze", d);
+        FILE *f = fopen(p, "w"); fputs("1\n", f); fclose(f);
+        CHECK(droid_paused_bits(d) == DROID_PAUSED_UNIT);               /* frozen whole (an earlier LordOS) */
+        snprintf(q, sizeof q, "%s/android", d);
+        CHECK(mkdir(q, 0700) == 0);
+        snprintf(q, sizeof q, "%s/android/cgroup.freeze", d);
+        f = fopen(q, "w"); fputs("1\n", f); fclose(f);
+        CHECK(droid_paused_bits(d) == (DROID_PAUSED_UNIT | DROID_PAUSED_CHILD));
+        f = fopen(p, "w"); fputs("0\n", f); fclose(f);
+        CHECK(droid_paused_bits(d) == DROID_PAUSED_CHILD);              /* LordOS's android-freeze */
+        CHECK(droid_child_thaw(d) == 0);
+        char ch = 0;
+        f = fopen(q, "r"); CHECK(f && fread(&ch, 1, 1, f) == 1); if (f) fclose(f);
+        CHECK(ch == '0');
+        CHECK(droid_paused_bits(d) == 0);
+        /* a linked cgroup.freeze is neither read nor written; a linked android/ is not a child */
+        char t[300];
+        snprintf(t, sizeof t, "%s/target", d);
+        f = fopen(t, "w"); fputs("1\n", f); fclose(f);
+        CHECK(unlink(q) == 0 && symlink(t, q) == 0);
+        CHECK(droid_paused_bits(d) == 0);
+        CHECK(droid_child_thaw(d) == -1);
+        f = fopen(t, "r"); ch = 0; CHECK(f && fread(&ch, 1, 1, f) == 1); if (f) fclose(f);
+        CHECK(ch == '1');                                                /* the link's target untouched */
+        CHECK(unlink(q) == 0);
+        snprintf(q, sizeof q, "%s/android", d);
+        CHECK(rmdir(q) == 0);
+        char real[300];
+        snprintf(real, sizeof real, "%s/real", d);
+        CHECK(mkdir(real, 0700) == 0);
+        snprintf(t, sizeof t, "%s/real/cgroup.freeze", d);
+        f = fopen(t, "w"); fputs("1\n", f); fclose(f);
+        CHECK(symlink(real, q) == 0);
+        CHECK(droid_paused_bits(d) == 0);
+        CHECK(droid_child_thaw(d) == -1);
+        f = fopen(t, "r"); ch = 0; CHECK(f && fread(&ch, 1, 1, f) == 1); if (f) fclose(f);
+        CHECK(ch == '1');
+        unlink(t); unlink(q); rmdir(real);
+        /* a FIFO for cgroup.freeze: neither read nor written, and nothing waits on it */
+        CHECK(mkdir(q, 0700) == 0);
+        snprintf(t, sizeof t, "%s/android/cgroup.freeze", d);
+        CHECK(mkfifo(t, 0600) == 0);
+        CHECK(droid_paused_bits(d) == 0);
+        CHECK(droid_child_thaw(d) == -1);
+        unlink(t); rmdir(q); unlink(p);
+        snprintf(t, sizeof t, "%s/target", d); unlink(t);
+        CHECK(rmdir(d) == 0);
+    }
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android/x\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
