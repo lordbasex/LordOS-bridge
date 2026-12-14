@@ -3,14 +3,23 @@
 #include "share.h"
 #include <string.h>
 
-static const char *const verbs[] = { NULL, "list", "icon", "launch", "info", "share", "share-targets", "settings", "resize" };
+static const char *const verbs[] = { NULL, "list", "icon", "launch", "info", "share", "share-targets", "settings", "resize", "stop" };
 
 const char *ctl_verb_word(int verb) {
-    return verb >= CTL_LIST && verb <= CTL_RESIZE ? verbs[verb] : NULL;
+    return verb >= CTL_LIST && verb <= CTL_VERB_LAST ? verbs[verb] : NULL;
 }
 
 int ctl_verb_has_pkg(int verb) {
-    return verb == CTL_ICON || verb == CTL_LAUNCH || verb == CTL_INFO || verb == CTL_SHARE || verb == CTL_RESIZE;
+    return verb == CTL_ICON || verb == CTL_LAUNCH || verb == CTL_INFO || verb == CTL_SHARE || verb == CTL_RESIZE ||
+           verb == CTL_STOP;
+}
+
+int ctl_stop_pkg_ok(const char *pkg) {
+    static const char *const core[] = { "android", "com.android.systemui", "com.android.launcher3", "com.android.phone",
+                                        "com.android.shell", "com.google.android.gms", "com.android.vending", NULL };
+    if (!pkg || !pkg[0] || !strncmp(pkg, "org.lordos.", 11)) return 0;
+    for (int i = 0; core[i]; i++) if (!strcmp(pkg, core[i])) return 0;
+    return 1;
 }
 
 static int lower(char c) { return c >= 'a' && c <= 'z'; }
@@ -99,7 +108,7 @@ int ctl_parse(const char *line, size_t n, CtlReq *r) {
         if (i < n) { i++; if (i == n) return -1; }   /* a trailing space */
     }
     int verb = 0;
-    for (int v = CTL_LIST; v <= CTL_RESIZE; v++) if (!strcmp(tok[0], verbs[v])) verb = v;
+    for (int v = CTL_LIST; v <= CTL_VERB_LAST; v++) if (!strcmp(tok[0], verbs[v])) verb = v;
     int argc = nt - 1;
     switch (verb) {
     case CTL_LIST:
@@ -128,6 +137,9 @@ int ctl_parse(const char *line, size_t n, CtlReq *r) {
     }
     case CTL_RESIZE:
         if (argc != 3 || !share_pkg_ok(tok[1], SHARE_PKG_MAX) || !dim_ok(tok[2]) || !dim_ok(tok[3])) return -1;
+        break;
+    case CTL_STOP:
+        if (argc != 1 || !share_pkg_ok(tok[1], SHARE_PKG_MAX) || !ctl_stop_pkg_ok(tok[1])) return -1;
         break;
     default:
         return -1;

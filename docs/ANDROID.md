@@ -103,8 +103,14 @@ Dock entry).
   which root reads from Android's `/data/lordos/icons` as Android's system uid, no link followed, only the exporter's
   format; `--list FILE` reads a copy. Icons must pass `dw_png_check_export` (exact size, 8-bit
   RGBA, not interlaced) on top of `dw_png_check`. Entries run `lord-droid-wm launch <pkg>`, and `info`, `share`,
-  `share-targets`, `apply-settings` and `resize` (hook N2) go through the same socket, every argument checked again on
-  the root side. **Still open:** the re-encode in a sandbox (item N4 in
+  `share-targets`, `apply-settings`, `resize` (hook N2) and `stop` go through the same socket, every argument checked
+  again on the root side. `stop <pkg>` (approved 2026-12-14) is `am force-stop --user 0 <pkg>`: LordOS asks it when the
+  person closed an app's last window and the app is not on Settings → Android's "Run in the background" list (that list
+  is LordOS's and enforced in lord-server; the socket trusts any process of the person's, as for `launch`), because
+  removing the task leaves its services running (VLC's audio). The root side refuses a package not in Android's app
+  list, `android`, `org.lordos.*`, Android's core (`com.android.systemui`, `launcher3`, `phone`, `shell`) and microG's
+  own (`com.google.android.gms`, `com.android.vending`), and a
+  paused or not-ready Android (nothing is asked of a frozen init); caps word `app-stop`. **Still open:** the re-encode in a sandbox (item N4 in
   docs/proto/wm-lordos-needs.md): `lord-media` is driven only by lord-server, so it lands with lord-server writing the
   entries; the bridge has no approved way to call it.
   **Needs the maintainer's approval** if the icon must instead come from the APK on the host (a new parsing capability:
@@ -249,6 +255,9 @@ All approved by the maintainer on 2026-12-07, with the additions listed in docs/
 - `system.img` and `vendor.img` loop-mounted read-only; Android `/data` in `/var/lib/lordos-bridge/android/<uid>/` (owned by
   the mapped uids).
 - Scope `lordos-android-<uid>.scope` (root-owned): memory and pids limits; the freezer suspends Android when idle.
+  LordOS pauses only Android's own child cgroup (`lordos-android-<uid>.service/android/cgroup.freeze`, 2026-12-14),
+  never the whole unit: systemd 257 refuses to stop a frozen unit (~90 s at reboot). The supervisor stays awake and
+  thaws Android before any stop; `lord-droid stop` also thaws either pause first.
 - Devices as new inodes in a private `/dev` plus the cgroup device filter: `binder`, `hwbinder`, `vndbinder`, one
   render node the person can open (`renderD*` only, never `card*`; §9.3), `/dev/fuse`. Never cameras, uinput, uevents, or a permission change on a host node.
 - Capabilities bounded (never `sys_module`, `sys_rawio`, `sys_boot`); seccomp from Waydroid's list, tightened.
