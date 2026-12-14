@@ -1,0 +1,65 @@
+From 9cbc5a4871671cb9a7816a203976d47e8f089754 Mon Sep 17 00:00:00 2001
+From: Federico Pereira <lord.basex@gmail.com>
+Date: Tue, 8 Dec 2026 08:29:05 -0300
+Subject: [PATCH] LordOS: microG signature spoofing gated by ro.lordos.microg
+
+lord-droid writes ro.lordos.microg on every start: 1 only when the person turned
+microG on (admin.c android-microg), otherwise 0. When the key is present it decides
+on every build type, user builds included; without it upstream's rule stays
+(debuggable builds only). Upstream's package allowlist and the exact match on
+microG's real certificate are unchanged. Port of the lineage-23.2 patch to 24.0's
+MicrogUtils.
+
+LordOS-bridge docs/proto/microg-eval.md, exception M1.
+
+Signed-off-by: Federico Pereira <lord.basex@gmail.com>
+---
+ .../android/internal/content/MicrogUtils.java | 22 ++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/core/java/com/android/internal/content/MicrogUtils.java b/core/java/com/android/internal/content/MicrogUtils.java
+index 71b32ff..d4eabf6 100644
+--- a/core/java/com/android/internal/content/MicrogUtils.java
++++ b/core/java/com/android/internal/content/MicrogUtils.java
+@@ -14,6 +14,7 @@ import android.content.pm.PackageManager;
+ import android.content.pm.Signature;
+ import android.content.pm.SigningDetails;
+ import android.os.Bundle;
++import android.os.SystemProperties;
+ import android.text.TextUtils;
+ 
+ import com.android.server.pm.pkg.AndroidPackage;
+@@ -42,12 +43,27 @@ public final class MicrogUtils {
+     }
+ 
+     /**
+-     * Whether the package is a microG package signed with the real microG key. Always false on
+-     * non-debuggable builds.
++     * LordOS: whether microG's signature spoofing may apply at all. LordOS's launcher writes
++     * ro.lordos.microg on every start, "1" only when the person turned microG on, otherwise "0",
++     * and then that value decides on every build type (user builds included). Without the key
++     * (the image not started by LordOS) upstream's rule stays: debuggable builds only. The
++     * package and certificate rules are unchanged.
++     */
++    public static boolean isMicrogAllowed() {
++        final String gate = SystemProperties.get("ro.lordos.microg", "");
++        if (!gate.isEmpty()) {
++            return "1".equals(gate);
++        }
++        return isDebuggable();
++    }
++
++    /**
++     * Whether the package is a microG package signed with the real microG key. Always false
++     * unless {@link #isMicrogAllowed()}.
+      */
+     public static boolean isMicrogSigned(@NonNull AndroidPackage pkg) {
+         SigningDetails signingDetails = pkg.getSigningDetails();
+-        return isDebuggable() && isMicrogPackageName(pkg.getPackageName())
++        return isMicrogAllowed() && isMicrogPackageName(pkg.getPackageName())
+                 && signingDetails != null
+                 && Signature.areExactMatch(signingDetails, new Signature[]{REAL_SIGNATURE});
+     }
+-- 
+2.47.3
+

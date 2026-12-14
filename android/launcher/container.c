@@ -20,6 +20,7 @@
  *                                        mode: SIGTERM shuts Android down)
  *   reads /dev/kmsg (a FIFO) into the journal; watches for Android's launcher; SIGTERM -> C, then SIGKILL. */
 #include "droid.h"
+#include "ctlproto.h"
 #include "pulse.h"
 #include <dirent.h>
 #include <errno.h>
@@ -87,6 +88,22 @@ static int cgroup_setup(uid_t base) {
     if (mkdir(p, 0755) && errno != EEXIST) return -1;
     snprintf(p, sizeof p, "%s/supervisor/cgroup.procs", cg_svc);
     if (write_file(p, "0")) return -1;
+    /* Every other process of the service too (the sound proxy is started before this): cgroup v2 refuses to
+     * enable controllers for the children of a cgroup that still holds processes itself (EBUSY, LordOS QA B7). */
+    {
+        char procs[700], sup[700], pid[24];
+        snprintf(procs, sizeof procs, "%s/cgroup.procs", cg_svc);
+        snprintf(sup, sizeof sup, "%s/supervisor/cgroup.procs", cg_svc);
+        FILE *pf = fopen(procs, "re");
+        if (pf) {
+            while (fgets(pid, sizeof pid, pf)) {
+                pid[strcspn(pid, "\n")] = 0;
+                if (pid[0] && strspn(pid, "0123456789") == strlen(pid) && write_file(sup, pid))
+                    logf_("could not move pid %s into supervisor/: %s", pid, strerror(errno));
+            }
+            fclose(pf);
+        }
+    }
     snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
     if (write_file(p, "+memory +pids")) logf_("could not enable memory/pids controllers: %s", strerror(errno));
     static const char *const sub[] = { "android", "lordos-net-android.scope" };
@@ -120,29 +137,43 @@ static long cgroup_read(const char *sub, const char *file) {
 
 static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg, int *code);
 static int open_shared_as_person(const DroidCfg *c, const char *unused);
+static int shared_ro;                      /* H: ~/Android up, but Android can't write (the person's group is shared) */
 
 /* ---- H: the mounts ---- */
+typedef struct { int ctl, imgfd; } LoopReal;
+static int lr_get_free(void *ud) { return ioctl(((LoopReal *)ud)->ctl, LOOP_CTL_GET_FREE); }
+static int lr_open(void *ud, const char *dev) { (void)ud; return open(dev, O_RDONLY | O_CLOEXEC); }
+static int lr_configure(void *ud, int fd) {
+    struct loop_config cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.fd = (unsigned)((LoopReal *)ud)->imgfd;
+    cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+    return ioctl(fd, LOOP_CONFIGURE, &cfg);
+}
+static void lr_close(void *ud, int fd) { (void)ud; close(fd); }
+static void lr_sleep(void *ud, int ms) { (void)ud; struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L }; nanosleep(&ts, NULL); }
+
 static int loop_mount(const char *img, int userns) {
     int imgfd = open(img, O_RDONLY | O_CLOEXEC), ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC), lfd = -1;
     char dev[32];
-    if (imgfd < 0 || ctl < 0) { logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno)); return -1; }
-    for (int tries = 0; tries < 8 && lfd < 0; tries++) {
-        int n = ioctl(ctl, LOOP_CTL_GET_FREE);
-        if (n < 0) break;
-        snprintf(dev, sizeof dev, "/dev/loop%d", n);
-        lfd = open(dev, O_RDONLY | O_CLOEXEC);
-        if (lfd < 0) continue;
-        struct loop_config cfg;
-        memset(&cfg, 0, sizeof cfg);
-        cfg.fd = (unsigned)imgfd;
-        cfg.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
-        if (ioctl(lfd, LOOP_CONFIGURE, &cfg) == 0) break;
-        close(lfd);
-        lfd = -1;
+    if (imgfd < 0 || ctl < 0) {
+        logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno));
+        if (imgfd >= 0) close(imgfd);
+        if (ctl >= 0) close(ctl);
+        return -1;
     }
+    /* right after boot the node or loop-control may not be ready yet: a bounded backoff (droid_loop_acquire) */
+    LoopReal lr = { ctl, imgfd };
+    static const DroidLoopOps ops = { lr_get_free, lr_open, lr_configure, lr_close, lr_sleep };
+    int err = 0;
+    lfd = droid_loop_acquire(&ops, &lr, dev, sizeof dev, &err);
     close(ctl);
     close(imgfd);
-    if (lfd < 0) { logf_("no free loop device"); return -1; }
+    if (lfd < 0) {
+        logf_("no loop device for %s: %s%s", img, strerror(err),
+              err == EPERM ? " (the unit's device filter: was the loop driver loaded when it started?)" : "");
+        return -1;
+    }
     int fs = fsopen("ext4", FSOPEN_CLOEXEC), m = -1;
     if (fs < 0 || fsconfig(fs, FSCONFIG_SET_STRING, "source", dev, 0) ||
         fsconfig(fs, FSCONFIG_SET_FLAG, "ro", NULL, 0) || fsconfig(fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) ||
@@ -301,8 +332,8 @@ static int test_display_tree(const DroidCfg *c) {
     return private_tree(m, c->test_display);
 }
 
-/* The helper user namespace of the shared folder's idmap: only the person's uid and gid, each to base + media_rw
- * (droid_shared_map_line). A child unshares it and waits; its ns fd is kept, the child killed. fd or -1. */
+/* The helper user namespace of the shared folder's idmap: only the person's uid and gid, each to base + MediaProvider's
+ * uid (droid_shared_map_line); the gid only when it is the person's own. A child unshares it and waits; its ns fd is kept, the child killed. fd or -1. */
 /* Whether the person's primary group is theirs alone (droid_gid_private over the group entry and every account
  * with that primary gid). */
 static int gid_private(const DroidCfg *c) {
@@ -326,9 +357,15 @@ static int gid_private(const DroidCfg *c) {
 static int shared_idmap_ns(const DroidCfg *c, unsigned long media_uid) {
     char ul[64], gl[64], p[64];
     int map_gid = gid_private(c);
-    if (!map_gid) logf_("~/Android: the person's primary group is shared with others; only the uid is mapped");
+    if (!map_gid) {
+        shared_ro = 1;
+        logf_("~/Android: the person's primary group is shared with others; only the uid is mapped, so Android can "
+              "read the folder but not write to it (shared=on readonly)");
+    }
+    /* an app's primary gid is its uid (Android gives every app uid the group of the same number): MediaProvider
+     * creates files with it, so the person's gid maps there, or its writes fail with EOVERFLOW */
     if (droid_shared_map_line(ul, sizeof ul, c->uid, c->base, media_uid) < 0 ||
-        (map_gid && droid_shared_map_line(gl, sizeof gl, c->gid, c->base, DROID_AID_MEDIA_RW) < 0))
+        (map_gid && droid_shared_map_line(gl, sizeof gl, c->gid, c->base, media_uid) < 0))
         return -1;
     int pp[2];
     if (pipe2(pp, O_CLOEXEC)) return -1;
@@ -357,9 +394,9 @@ static int shared_idmap_ns(const DroidCfg *c, unsigned long media_uid) {
 
 /* The shared folder (docs/ANDROID.md §7, X6): the person's own ~/Android, opened as the person (person_fd: one
  * component from the home, O_PATH | O_NOFOLLOW, owner and mode checked), cloned alone (no submounts, nothing else of
- * the home), private, idmapped (the uid to MediaProvider's, the gid to media_rw), nosuid, nodev, noexec. A detached
+ * the home), private, idmapped (the uid and gid to MediaProvider's), nosuid, nodev, noexec. A detached
  * mount, -2 when the person has none to give, -1 on failure (Android then starts without it). */
-static const char *shared_off;             /* H: why the shared folder is off (droid_shared_reason_ok) */
+static const char *shared_off;             /* H: why the shared folder is off (droid_shared_state_ok) */
 static int shared_tree(const DroidCfg *c) {
     int code = 0;
     int dfd = person_fd(c, open_shared_as_person, NULL, &code);
@@ -371,14 +408,22 @@ static int shared_tree(const DroidCfg *c) {
     }
     shared_off = "mapfail";
     /* MediaProvider's uid from this /data's packages.list (the host directory attached as Android's /data); a
-     * first boot has none yet: no bind this time, the next start has it */
+     * first boot has none yet: no bind this time, the next start has it ("off firstboot": by design, not a failure) */
     unsigned long media_uid = 0;
     if (droid_media_uid(c->data, &media_uid)) {
+        char pl[400];
+        struct stat pst;
+        snprintf(pl, sizeof pl, "%s/system/packages.list", c->data);
+        shared_off = droid_shared_nomap_why(lstat(pl, &pst) == 0);
         close(dfd);
-        logf_("~/Android: not shared this time: no usable %s line in Android's /data/system/packages.list (a first "
-              "boot has none yet; the next start shares it)", DROID_MEDIA_PKG);
+        if (!strcmp(shared_off, "firstboot"))
+            logf_("~/Android: not shared this time: Android's first boot has no /data/system/packages.list yet; the "
+                  "next start shares it");
+        else
+            logf_("~/Android: not shared: no usable %s line in Android's /data/system/packages.list", DROID_MEDIA_PKG);
         return -1;
     }
+    shared_off = "mapfail";
     int m = (int)open_tree(dfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     close(dfd);
     if (m < 0) { logf_("open_tree ~/Android: %s", strerror(errno)); return -1; }
@@ -406,7 +451,7 @@ static int shared_file(const DroidCfg *c) {
 }
 static void write_shared(int fd, const char *off) {
     char v[32];
-    int n = snprintf(v, sizeof v, off ? "off %s\n" : "on\n", off);
+    int n = off ? snprintf(v, sizeof v, "off %s\n", off) : snprintf(v, sizeof v, shared_ro ? "on readonly\n" : "on\n");
     if (fd >= 0 && write(fd, v, (size_t)n) != n) logf_("run/shared: %s", strerror(errno));
     if (fd >= 0) close(fd);
 }
@@ -611,7 +656,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         return -1;
     if (shared >= 0 && !attach_shared(c, shared)) {
         shared_off = NULL;
-        logf_("~/Android shared as /sdcard/LordOS (idmapped to MediaProvider's uid and media_rw)");
+        logf_("~/Android shared as /sdcard/LordOS (idmapped to MediaProvider's uid and gid%s)", shared_ro ? "; read only for Android" : "");
     }
     write_shared(shf, shared_off);
     return 0;
@@ -982,27 +1027,91 @@ static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
     return p;
 }
 
-/* Android's launcher process (Trebuchet is com.android.launcher3; lordos-android's HOME is org.lordos.home)
- * among the container's processes */
-static int launcher_up(ino_t pidns) {
+/* one of Android's processes, by its name (its cmdline's first word) among the container's, and by its uids: the
+ * name alone is the process's own to write (droid_proc_role_ok). 1 or 0 */
+static int is_named(const char *pid, ino_t pidns, const char *const *names, uid_t base, int role) {
+    char p[300], cmd[64] = "", st_text[2048];
+    struct stat st;
+    snprintf(p, sizeof p, "/proc/%s/ns/pid", pid);
+    if (stat(p, &st) || st.st_ino != pidns) return 0;
+    snprintf(p, sizeof p, "/proc/%s/cmdline", pid);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, cmd, sizeof cmd - 1);
+    close(fd);
+    int named = 0;
+    for (int i = 0; r > 0 && names[i]; i++) if (!strcmp(cmd, names[i])) named = 1;
+    if (!named) return 0;
+    snprintf(p, sizeof p, "/proc/%s/status", pid);
+    fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    r = read(fd, st_text, sizeof st_text);
+    close(fd);
+    return r > 0 && droid_proc_role_ok(st_text, (size_t)r, base, role);
+}
+/* the first such process that is not skip (the launcher from before a drop, while it may still be dying): its host
+ * pid, or 0 */
+static int find_proc(ino_t pidns, const char *const *names, uid_t base, int role, int skip) {
     DIR *d = opendir("/proc");
     struct dirent *e;
     int found = 0;
     while (d && !found && (e = readdir(d))) {
         if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
-        char p[300], cmd[64] = "";
-        struct stat st;
-        snprintf(p, sizeof p, "/proc/%s/ns/pid", e->d_name);
-        if (stat(p, &st) || st.st_ino != pidns) continue;
-        snprintf(p, sizeof p, "/proc/%s/cmdline", e->d_name);
-        int fd = open(p, O_RDONLY | O_CLOEXEC);
-        if (fd < 0) continue;
-        ssize_t r = read(fd, cmd, sizeof cmd - 1);
-        close(fd);
-        if (r > 0 && (!strcmp(cmd, "com.android.launcher3") || !strcmp(cmd, "org.lordos.home"))) found = atoi(e->d_name);
+        int pid = atoi(e->d_name);
+        if (pid == skip) continue;
+        if (is_named(e->d_name, pidns, names, base, role)) found = pid;
     }
     if (d) closedir(d);
     return found;
+}
+/* Android's launcher process (Trebuchet is com.android.launcher3; lordos-android's HOME is org.lordos.home) */
+static const char *const launcher_names[] = { "com.android.launcher3", "org.lordos.home", NULL };
+static const char *const ss_names[] = { "system_server", NULL };
+/* that pid is still Android's system_server (checked by name, namespace and uid: a reused pid is not) */
+static int ss_alive(int pid, ino_t pidns, uid_t base) {
+    char b[16];
+    snprintf(b, sizeof b, "%d", pid);
+    return pid > 0 && is_named(b, pidns, ss_names, base, DROID_ROLE_SYSTEM_SERVER);
+}
+
+/* The bind that was up is still there: Android's /data/media/0/LordOS, walked from the container's root one component
+ * at a time (O_PATH | O_NOFOLLOW: nothing of Android's is followed or read), is another mount than its parent. A reset
+ * of vold (Android restarting its system services after a composer crash) unmounts its own recursive copy of
+ * /data/media, and the unmount propagates to ours (the two are peers since Android's init made its tree shared).
+ * 1 lost (run/shared rewritten "off lost", so the state file and LordOS say so), 0 there or never up, -1 can't tell. */
+static int shared_probe(const DroidCfg *c, pid_t pid) {
+    char p[300], sv[32] = "";
+    snprintf(p, sizeof p, "%s/shared", c->run);
+    int sfd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    ssize_t sn = sfd >= 0 ? read(sfd, sv, sizeof sv - 1) : -1;
+    if (sfd >= 0) close(sfd);
+    sv[sn > 0 ? sn : 0] = 0;
+    sv[strcspn(sv, "\n")] = 0;
+    if (!droid_shared_lost(sv, 0, 0, 0)) return 0;                 /* not up: nothing to lose */
+    snprintf(p, sizeof p, "/proc/%d/root", (int)pid);
+    int d = open(p, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    static const char *const steps[] = { "data", "media", "0" };
+    for (size_t i = 0; d >= 0 && i < sizeof steps / sizeof *steps; i++) {
+        int n = openat(d, steps[i], O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(d);
+        d = n;
+    }
+    if (d < 0) return -1;
+    struct statx px, dx;
+    memset(&px, 0, sizeof px);
+    memset(&dx, 0, sizeof dx);
+    int pk = statx(d, "", AT_EMPTY_PATH, STATX_MNT_ID, &px) == 0 && (px.stx_mask & STATX_MNT_ID);
+    int f = openat(d, "LordOS", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int e = errno;
+    close(d);
+    if (!pk || (f < 0 && e != ENOENT && e != ENOTDIR && e != ELOOP)) { if (f >= 0) close(f); return -1; }
+    int dk = f >= 0 && statx(f, "", AT_EMPTY_PATH, STATX_MNT_ID, &dx) == 0 && (dx.stx_mask & STATX_MNT_ID);
+    if (f >= 0) close(f);
+    if (f >= 0 && !dk) return -1;
+    if (!droid_shared_lost(sv, f >= 0, px.stx_mnt_id, dx.stx_mnt_id)) return 0;
+    snprintf(p, sizeof p, "%s/shared", c->run);
+    write_shared(open(p, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC), "lost");
+    return 1;
 }
 
 static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher) {
@@ -1020,8 +1129,13 @@ static void write_state(const DroidCfg *c, pid_t pid, double t0, double launcher
     sv[strcspn(sv, "\n")] = 0;
     fprintf(f, "pid=%d\nstarted=%.3f\nlauncher_s=%.2f\ncgroup=%s/android\nrender=%s\nshared=%s\n", (int)pid, t0, launcher,
             cg_svc, droid_render_name_ok(c->render) ? c->render : "", droid_shared_state_ok(sv) ? sv : "off refused");
-    fclose(f);
-    rename(tmp, p);
+    /* `app install|remove` (appinst.c) rewrite this file too, under the same lock: keep their busy= line; and whole or
+     * not at all: readers (LordOS's lord.android.state) never see a half-written file */
+    int lk = droid_state_lock(c->run);
+    if (droid_busy_marker(c->run)) fputs("busy=install\n", f);
+    int ok = !fflush(f) && !fsync(fileno(f));
+    if (fclose(f) || !ok || rename(tmp, p)) unlink(tmp);
+    if (lk >= 0) close(lk);
 }
 
 int droid_run(DroidCfg *c) {
@@ -1115,15 +1229,26 @@ int droid_run(DroidCfg *c) {
     struct stat nst;
     snprintf(p, sizeof p, "/proc/%d/ns/pid", (int)C);
     ino_t pidns = stat(p, &nst) == 0 ? nst.st_ino : 0;
-    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0;
+    double launcher = -1, next_scan = 0, term_at = 0, next_net = 0, next_recv = 0, dropped_at = 0, next_shared = 0;
+    int ss_pid = 0, launcher_pid = 0, stale_lp = 0, dropped = 0;      /* host pids: system_server, the launcher, the one before a drop */
     pid_t recv = -1;
     int net_ok = -1;
     write_state(c, C, t0, launcher);
+    /* the person's control socket (ctl.c): list, icon, launch, info, share, share-targets, settings, resize */
+    int ctl = droid_ctl_listen(c), ctl_n = 0;
+    pid_t ctl_w[CTL_WORKERS];
+    for (int i = 0; i < CTL_WORKERS; i++) ctl_w[i] = -1;
+    if (ctl < 0) logf_("control socket: %s (apps can't be opened from LordOS)", strerror(errno));
     char lb[4096];
     size_t ll = 0;
     for (;;) {
-        struct pollfd pf2 = { kmsg, POLLIN, 0 };
-        int n = poll(&pf2, kmsg >= 0 ? 1 : 0, 250);
+        struct pollfd pfs[2] = { { kmsg, POLLIN, 0 }, { ctl, POLLIN, 0 } };
+        int n = poll(pfs, 2, 250);
+        struct pollfd pf2 = pfs[0];
+        if (n > 0 && ctl >= 0 && (pfs[1].revents & POLLIN)) {
+            pid_t wk = droid_ctl_accept(c, ctl, &ctl_n);
+            for (int i = 0; wk > 0 && i < CTL_WORKERS; i++) if (ctl_w[i] < 0) { ctl_w[i] = wk; break; }
+        }
         if (n > 0 && (pf2.revents & POLLIN)) {
             ssize_t r = read(kmsg, lb + ll, sizeof lb - 1 - ll);
             if (r > 0) {
@@ -1152,6 +1277,10 @@ int droid_run(DroidCfg *c) {
             C = -1;
             break;
         }
+        for (int i = 0; w > 0 && i < CTL_WORKERS; i++) if (ctl_w[i] == w) { ctl_w[i] = -1; ctl_n--; }
+        /* every finished worker now, not one child a pass: a stale count would answer "busy" */
+        for (int i = 0; i < CTL_WORKERS; i++)
+            if (ctl_w[i] > 0 && waitpid(ctl_w[i], NULL, WNOHANG) == ctl_w[i]) { ctl_w[i] = -1; ctl_n--; }
         if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
         if (w == recv && recv > 0) {
             recv = -1;
@@ -1164,13 +1293,52 @@ int droid_run(DroidCfg *c) {
         }
         if (w == snd && snd > 0) { logf_("sound proxy exited (%d)", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws)); snd = -1; }
         double t = now_s();
-        if (launcher < 0 && t >= next_scan && pidns) {
-            next_scan = t + 0.5;
-            int lp = launcher_up(pidns);
-            if (lp) {
-                launcher = t - t0;
-                logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
-                      lp, launcher, cgroup_read("android", "memory.current") / 1048576);
+        /* launcher_s follows Android's readiness both ways (droid_ready_next): set once system_server and the
+         * launcher run, back to -1 while Android restarts its system services (a composer crash takes surfaceflinger,
+         * zygote and system_server down, ws237) and set again once they are back, so LordOS's `ready` and
+         * lord-droid-wm's wait see the restart. One stat and two reads a second while ready; a /proc scan every 0.5 s
+         * while not. */
+        if (t >= next_scan && pidns) {
+            if (launcher < 0) {
+                next_scan = t + 0.5;
+                stale_lp = droid_stale_next(stale_lp, dropped_at, t);
+                int ss = find_proc(pidns, ss_names, c->base, DROID_ROLE_SYSTEM_SERVER, 0);
+                int lp = ss ? find_proc(pidns, launcher_names, c->base, DROID_ROLE_LAUNCHER, stale_lp) : 0;
+                if (droid_ready_next(0, ss > 0, lp, stale_lp)) {
+                    launcher = t - t0;
+                    ss_pid = ss;
+                    launcher_pid = lp;
+                    if (!dropped)
+                        logf_("launcher (host pid %d) up %.2f s after start; container memory %ld MiB",
+                              lp, launcher, cgroup_read("android", "memory.current") / 1048576);
+                    else
+                        logf_("Android's system services and launcher (host pid %d) are back; ready again", lp);
+                    write_state(c, C, t0, launcher);
+                    stale_lp = 0;
+                    next_shared = 0;
+                }
+            } else {
+                next_scan = t + 1;
+                if (!droid_ready_next(1, ss_alive(ss_pid, pidns, c->base), 0, 0)) {
+                    logf_("system_server (host pid %d) is gone: Android is restarting its system services; not ready "
+                          "until they and the launcher are back", ss_pid);
+                    launcher = -1;
+                    stale_lp = launcher_pid;
+                    dropped_at = t;
+                    dropped = 1;
+                    ss_pid = 0;
+                    write_state(c, C, t0, launcher);
+                }
+            }
+        }
+        /* ~/Android's bind, looked at every 3 s while Android is ready and at once when its system services are back
+         * (next_shared is reset then): gone means "off lost" in the state file, so LordOS tells the person instead
+         * of showing a folder that no longer reaches Android (QA 2026-12-13, B3) */
+        if (launcher >= 0 && !stop_req && t >= next_shared) {
+            next_shared = t + 3;
+            if (shared_probe(c, C) == 1) {
+                logf_("~/Android: the bind is gone (Android restarted its system services and unmounted it); not "
+                      "shared until the next start (shared=off lost)");
                 write_state(c, C, t0, launcher);
             }
         }
@@ -1186,6 +1354,7 @@ int droid_run(DroidCfg *c) {
             next_recv = t + 2;
             recv = fork();
             if (recv == 0) {
+                if (ctl >= 0) close(ctl);                  /* the person's socket stays the supervisor's alone */
                 signal(SIGTERM, SIG_DFL);                  /* on_term only sets a flag: the worker must stop on it */
                 signal(SIGINT, SIG_DFL);
                 int r = droid_received_run(c);
@@ -1202,6 +1371,12 @@ int droid_run(DroidCfg *c) {
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }
     if (snd > 0) { kill(snd, SIGTERM); waitpid(snd, NULL, 0); }
     if (recv > 0) { kill(recv, SIGTERM); waitpid(recv, NULL, 0); }
+    if (ctl >= 0) {
+        close(ctl);
+        snprintf(p, sizeof p, "%s/%s", c->run, CTL_SOCK_NAME);
+        unlink(p);
+    }
+    for (int i = 0; i < CTL_WORKERS; i++) if (ctl_w[i] > 0) { kill(ctl_w[i], SIGKILL); waitpid(ctl_w[i], NULL, 0); }
     {   /* what Android left in ~/Android loses setuid, setgid and execute bits (as the person); Android has stopped */
         int sf = person_fd(c, open_shared_as_person, NULL, NULL);
         if (sf >= 0) close(sf);
@@ -1214,6 +1389,8 @@ int droid_run(DroidCfg *c) {
     snprintf(p, sizeof p, "%s/state", c->run);
     unlink(p);
     snprintf(p, sizeof p, "%s/shared", c->run);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/%s", c->run, DROID_APP_BUSY_FILE);
     unlink(p);
     snprintf(p, sizeof p, "%s/wl/wayland-0", c->run);
     unlink(p);

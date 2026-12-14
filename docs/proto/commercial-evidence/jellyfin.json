@@ -1,0 +1,42 @@
+{
+ "size": 8964986,
+ "sha256": "f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131",
+     "subject": "CN=Joshua Boniface,OU=Jellyfin Team,O=Jellyfin,L=Burlington,ST=Ontario,C=CA",
+     "key": "RSA-2048",
+     "notBefore": "2019-01-13"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 2070399,
+  "versionName": "2.7.3",
+  "package": "org.jellyfin.mobile",
+  "minSdk": 21,
+  "targetSdk": 36
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131",
+  "lineage": []
+ }
+}

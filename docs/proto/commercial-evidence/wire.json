@@ -1,0 +1,97 @@
+{
+ "size": 124534261,
+ "sha256": "3dbc1eb6612ca7f47793cda0a7d72177af61e8e3e8e16863a731f67d6eb07b7b",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+     "subject": "CN=Unknown,OU=Unknown,O=Zeta,L=Unknown,ST=Unknown,C=Unknown",
+     "key": "RSA-2048",
+     "notBefore": "2013-02-12"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014",
+     "subject": "CN=Unknown,OU=Unknown,O=Wire Swiss GmbH,L=Zug,ST=Zug,C=CH",
+     "key": "RSA-4096",
+     "notBefore": "2026-07-13"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     28,
+     2147483647
+    ],
+    "attrs": [
+     "0x3ba06f8c"
+    ],
+    "lineage": {
+     "version": 1,
+     "nodes": [
+      {
+       "sha256": "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+       "subject": "CN=Unknown,OU=Unknown,O=Zeta,L=Unknown,ST=Unknown,C=Unknown",
+       "key": "RSA-2048",
+       "notBefore": "2013-02-12",
+       "flags": 23,
+       "link_sigalg": null,
+       "next_sigalg": "0x103"
+      },
+      {
+       "sha256": "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014",
+       "subject": "CN=Unknown,OU=Unknown,O=Wire Swiss GmbH,L=Zug,ST=Zug,C=CH",
+       "key": "RSA-4096",
+       "notBefore": "2026-07-13",
+       "flags": 23,
+       "link_sigalg": "0x103",
+       "next_sigalg": "0x0"
+      }
+     ],
+     "links_verified": true
+    }
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 100256291,
+  "versionName": "4.39.0-56291-prod",
+  "package": "com.wire",
+  "minSdk": 26,
+  "targetSdk": 37
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014",
+  "lineage": [
+   "1626e3f85dfd8434f78666444861f4e5c8fb377a284c1c304cb9d585288fa352",
+   "c52e6765f2e59ca6a937263b41a6310b56199612eac4ad0bddf20222664c6014"
+  ]
+ }
+}

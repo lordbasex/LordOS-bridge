@@ -3,6 +3,7 @@
 #include "droid.h"
 #include <stdio.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,7 +82,10 @@ int droid_gralloc_ok(const char *g) {
 }
 
 /* /vendor/waydroid.prop, the file Waydroid's images read at boot (Waydroid writes the same keys from
- * tools/helpers/lxc.py). Software rendering unless the render node is handed in. */
+ * tools/helpers/lxc.py). Software rendering unless the render node is handed in.
+ * ro.lordos.microg (docs/proto/microg-eval.md, M1): the gate of our image's microG signature spoofing. It is written
+ * on every start, 0 or 1: a read-only property can be set once, and the container has no SELinux to stop an app from
+ * setting a key the file left out. */
 int droid_props(char *buf, size_t n, const DroidCfg *c) {
     int gpu = droid_render_name_ok(c->render);
     char gpuprops[160] = "debug.stagefright.ccodec=0\n";
@@ -111,10 +115,16 @@ int droid_props(char *buf, size_t n, const DroidCfg *c) {
         "persist.waydroid.multi_windows=%s\n"
         "ro.product.waydroid.brand=LordOS\n"
         "ro.product.waydroid.manufacturer=LordOS\n"
-        "ro.product.waydroid.model=LordOS Android\n",
+        "ro.product.waydroid.model=LordOS Android\n"
+        "ro.lordos.microg=%d\n",
         gpu ? (droid_gralloc_ok(c->gralloc) ? c->gralloc : "minigbm_gbm_mesa") : "default",
         gpu ? "mesa" : "swiftshader", gpuprops,
-        DROID_HOST_AID, DROID_HOST_AID, c->sensors ? 0 : 1, c->multiwin ? "true" : "false");
+        DROID_HOST_AID, DROID_HOST_AID, c->sensors ? 0 : 1, c->multiwin ? "true" : "false", c->microg ? 1 : 0);
+    if (w < 0 || (size_t)w >= n) return -1;
+    /* the person's language and time zone for Android's first boot (--locale/--tz, validated by main.c) */
+    if (c->locale[0]) w += snprintf(buf + w, n - (size_t)w, "persist.sys.locale=%s\n", c->locale);
+    if (w < 0 || (size_t)w >= n) return -1;
+    if (c->tz[0]) w += snprintf(buf + w, n - (size_t)w, "persist.sys.timezone=%s\n", c->tz);
     return w < 0 || (size_t)w >= n ? -1 : w;
 }
 
@@ -295,5 +305,190 @@ int droid_gid_private(gid_t gid, uid_t person, const char *person_name, const ch
 }
 
 int droid_shared_state_ok(const char *v) {
-    return v && (!strcmp(v, "on") || !strcmp(v, "off limit") || !strcmp(v, "off refused") || !strcmp(v, "off mapfail"));
+    return v && (!strcmp(v, "on") || !strcmp(v, "on readonly") || !strcmp(v, "off limit") || !strcmp(v, "off refused") || !strcmp(v, "off mapfail") ||
+                 !strcmp(v, "off firstboot") || !strcmp(v, "off lost"));
+}
+
+const char *droid_shared_nomap_why(int has_pkglist) { return has_pkglist ? "mapfail" : "firstboot"; }
+
+int droid_shared_lost(const char *state, int have_dir, unsigned long long parent_mnt, unsigned long long dir_mnt) {
+    if (!state || strncmp(state, "on", 2) || (state[2] && state[2] != ' ' && state[2] != '\n')) return 0;
+    return !have_dir || !parent_mnt || !dir_mnt || parent_mnt == dir_mnt;
+}
+
+/* ---- a loop device, with a bounded backoff (droid.h) ---- */
+int droid_loop_retryable(int err) {
+    return err == ENOENT || err == EBUSY || err == ENXIO || err == EAGAIN || err == EINTR;
+}
+
+int droid_loop_backoff_ms(int attempt) {
+    int ms = 10;
+    for (int i = 0; i < attempt && ms < 640; i++) ms *= 2;
+    return ms;
+}
+
+int droid_loop_acquire(const DroidLoopOps *ops, void *ud, char *dev, size_t devn, int *err) {
+    *err = 0;
+    for (int t = 0; t < DROID_LOOP_TRIES; t++) {
+        if (t) ops->sleep_ms(ud, droid_loop_backoff_ms(t - 1));
+        int n = ops->get_free(ud);
+        if (n < 0) { *err = errno; if (droid_loop_retryable(*err)) continue; return -1; }
+        snprintf(dev, devn, "/dev/loop%d", n);
+        int fd = ops->open_dev(ud, dev);
+        if (fd < 0) { *err = errno; if (droid_loop_retryable(*err)) continue; return -1; }
+        if (ops->configure(ud, fd) == 0) return fd;
+        *err = errno;
+        ops->close_fd(ud, fd);
+        if (!droid_loop_retryable(*err)) return -1;
+    }
+    return -1;
+}
+
+/* ---- a package's task in `dumpsys activity activities` (droid.h) ---- */
+static long num_at(const char *s, const char *e, const char **end) {
+    long v = 0;
+    int any = 0, neg = 0;
+    if (s < e && *s == '-') { neg = 1; s++; }
+    while (s < e && *s >= '0' && *s <= '9' && v < 100000000) { v = v * 10 + (*s - '0'); s++; any = 1; }
+    *end = s;
+    return any ? (neg ? -v : v) : LONG_MIN;
+}
+
+/* "mBounds=Rect(l, t - r, b)" on that line, or 0 */
+static int bounds_of(const char *s, const char *end, int *l, int *t, int *r, int *b) {
+    const char *m = memmem(s, (size_t)(end - s), "mBounds=Rect(", 13);
+    if (!m || (m > s && m[-1] != ' ')) return 0;            /* not "winConfig={ mBounds" deep in a config line */
+    for (const char *q = s; q < m; q++) if (*q != ' ') return 0;
+    const char *q = m + 13;
+    long L = num_at(q, end, &q);
+    if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else return 0;
+    long T = num_at(q, end, &q);
+    if (q + 3 <= end && !memcmp(q, " - ", 3)) q += 3; else return 0;
+    long R = num_at(q, end, &q);
+    if (q + 2 <= end && q[0] == ',' && q[1] == ' ') q += 2; else return 0;
+    long B = num_at(q, end, &q);
+    if (L == LONG_MIN || T == LONG_MIN || R == LONG_MIN || B == LONG_MIN || L < -100000 || T < -100000 || R > 100000 ||
+        B > 100000)
+        return 0;
+    *l = (int)L; *t = (int)T; *r = (int)R; *b = (int)B;
+    return 1;
+}
+
+/* a word of the line equal to "<key><pkg>" ending at a space, '}' or the line's end */
+static int has_key_pkg(const char *s, const char *end, const char *key, const char *pkg, size_t pl) {
+    size_t kl = strlen(key);
+    for (const char *q = s; q + kl + pl <= end; q++) {
+        if (memcmp(q, key, kl) || memcmp(q + kl, pkg, pl)) continue;
+        if (q > s && q[-1] != ' ' && q[-1] != ':') continue;
+        const char *e = q + kl + pl;
+        if (e == end || *e == ' ' || *e == '}') return 1;
+    }
+    return 0;
+}
+
+int droid_task_of(const char *d, size_t n, const char *pkg, int *task, int *l, int *t, int *r, int *b) {
+    size_t pl = strlen(pkg);
+    *task = -1; *l = *t = *r = *b = -1;
+    int cur = -1, match = 0, bl = -1, bt = -1, br = -1, bb = -1, have_b = 0;
+    for (size_t i = 0; i <= n;) {
+        size_t e = i;
+        while (e < n && d[e] != '\n') e++;
+        const char *s = d + i, *end = d + e;
+        const char *tk = i < n ? memmem(s, (size_t)(end - s), "* Task{", 7) : NULL;
+        if (tk || i >= n) {                                   /* a task's block ends */
+            if (cur >= 0 && match) {
+                *task = cur;
+                if (have_b) { *l = bl; *t = bt; *r = br; *b = bb; }
+                return 0;
+            }
+            cur = -1; match = 0; have_b = 0;
+            if (i >= n) break;
+            const char *h = memmem(tk, (size_t)(end - tk), " #", 2);
+            const char *q;
+            long id = h ? num_at(h + 2, end, &q) : -1;
+            if (id >= 0 && id < 1000000) cur = (int)id;
+            /* A=<uid>:<affinity>: the affinity is the package for most apps (not Settings': ".root") */
+            if (cur >= 0) {
+                const char *a = memmem(tk, (size_t)(end - tk), " A=", 3);
+                const char *colon = a ? memchr(a + 3, ':', (size_t)(end - a - 3)) : NULL;
+                if (colon && (size_t)(end - colon - 1) >= pl && !memcmp(colon + 1, pkg, pl) &&
+                    (colon + 1 + pl == end || colon[1 + pl] == ' ' || colon[1 + pl] == '}'))
+                    match = 1;
+            }
+        } else if (cur >= 0) {
+            if (!have_b && bounds_of(s, end, &bl, &bt, &br, &bb)) have_b = 1;
+            if (has_key_pkg(s, end, "packageName=", pkg, pl)) match = 1;   /* the task's activity's own package */
+        }
+        i = e + 1;
+    }
+    return -1;
+}
+/* 1 when /proc/devices lists the block driver "loop" (what systemd's DeviceAllow=block-loop resolves through) */
+int droid_devices_has_loop(const char *text, size_t n) {
+    int block = 0;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && text[e] != '\n') e++;
+        if (e - i >= 14 && !memcmp(text + i, "Block devices:", 14)) block = 1;
+        else if (e - i >= 19 && !memcmp(text + i, "Character devices:", 18)) block = 0;
+        else if (block) {
+            size_t j = i;
+            while (j < e && text[j] == ' ') j++;
+            while (j < e && text[j] >= '0' && text[j] <= '9') j++;
+            if (e - j == 5 && !memcmp(text + j, " loop", 5)) return 1;
+        }
+        i = e + 1;
+    }
+    return 0;
+}
+int droid_proc_has_loop(void) {
+    char b[8192];
+    int fd = open("/proc/devices", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, b, sizeof b);
+    close(fd);
+    return r > 0 && droid_devices_has_loop(b, (size_t)r);
+}
+
+int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid) {
+    if (ready) return ss_alive;
+    return ss_alive && launcher_pid > 0 && launcher_pid != stale_pid;
+}
+
+int droid_proc_role_ok(const char *status, size_t n, uid_t base, int role) {
+    if (!status) return 0;
+    size_t i = 0;
+    while (i < n) {                                  /* the line that starts with "Uid:" */
+        size_t e = i;
+        while (e < n && status[e] != '\n' && status[e]) e++;
+        if (e - i >= 4 && !memcmp(status + i, "Uid:", 4)) {
+            unsigned long long v[4];
+            size_t j = i + 4;
+            for (int k = 0; k < 4; k++) {
+                if (j >= e || (status[j] != '\t' && status[j] != ' ')) return 0;
+                while (j < e && (status[j] == '\t' || status[j] == ' ')) j++;
+                if (j >= e || status[j] < '0' || status[j] > '9') return 0;
+                unsigned long long x = 0;
+                while (j < e && status[j] >= '0' && status[j] <= '9') {
+                    x = x * 10 + (unsigned)(status[j] - '0');
+                    if (x > 0xffffffffull) return 0;
+                    j++;
+                }
+                v[k] = x;
+            }
+            while (j < e && (status[j] == '\t' || status[j] == ' ')) j++;
+            if (j != e || v[1] != v[0] || v[2] != v[0] || v[3] != v[0]) return 0;
+            if (v[0] < base || v[0] - base >= DROID_MAP_COUNT) return 0;
+            unsigned long long a = v[0] - base;
+            if (role == DROID_ROLE_SYSTEM_SERVER) return a == DROID_AID_SYSTEM;
+            if (role == DROID_ROLE_LAUNCHER) return a % 100000 >= 10000 && a % 100000 <= 19999;
+            return 0;
+        }
+        if (e >= n || !status[e]) return 0;
+        i = e + 1;
+    }
+    return 0;
+}
+int droid_stale_next(int stale, double dropped_at, double now) {
+    return stale > 0 && now - dropped_at < DROID_STALE_S ? stale : 0;
 }

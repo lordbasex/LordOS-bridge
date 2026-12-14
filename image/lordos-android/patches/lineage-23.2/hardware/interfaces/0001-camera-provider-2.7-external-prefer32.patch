@@ -1,0 +1,20 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] camera provider 2.7 external service: prefer32, so a 64-bit-only build has it
+
+The 2.7 external provider service is built for 32-bit only, so a product without a second (32-bit) arch
+(lordos-android since round 15) has no such module and the build stops. prefer32 keeps it 32-bit wherever a
+32-bit arch exists and builds it 64-bit otherwise, like the _64 variants 2.4 and 2.5 carry as separate modules.
+---
+diff --git a/camera/provider/2.7/default/Android.bp b/camera/provider/2.7/default/Android.bp
+index 8d7cd72..6c920b1 100644
+--- a/camera/provider/2.7/default/Android.bp
++++ b/camera/provider/2.7/default/Android.bp
+@@ -60,7 +60,7 @@ cc_defaults {
+     proprietary: true,
+     relative_install_path: "hw",
+     srcs: ["external-service.cpp"],
+-    compile_multilib: "32",
++    compile_multilib: "prefer32",
+     shared_libs: [
+         "android.hardware.camera.common@1.0",
+         "android.hardware.camera.device@1.0",

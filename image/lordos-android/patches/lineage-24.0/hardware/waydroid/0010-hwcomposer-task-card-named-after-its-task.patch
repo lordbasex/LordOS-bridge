@@ -1,0 +1,28 @@
+diff --git a/hwcomposer/modes/multi-window.cpp b/hwcomposer/modes/multi-window.cpp
+--- a/hwcomposer/modes/multi-window.cpp
++++ b/hwcomposer/modes/multi-window.cpp
+@@ -71,7 +71,23 @@
+             return it->second.get();
+         } else {
+             pdev->display->note_task_from_layer(layer_info.tid, layer_info.aid);
+-            return windows.add(pdev, layer_info.tid, layer_info.aid, layer_info.tid, color_transparent);
++            /* The card is the task's, so it carries the app the task belongs
++             * to (WMS's taskCreated: the task's own component), not whichever
++             * of its windows drew first. An app whose first screen is another
++             * package's activity in its task (the runtime-permission dialog,
++             * com.android.permissioncontroller, LordOS ws237 NewPipe) otherwise
++             * got a card named after that package, which the host matches to
++             * no app. Only a task the table learned from a layer keeps the
++             * layer's name. */
++            std::string aid = layer_info.aid;
++            {
++                std::scoped_lock lock(pdev->display->windowsMutex);
++                auto task = pdev->display->tasks.find(layer_info.tid);
++                if (task != pdev->display->tasks.end() && !task->second.from_layer
++                        && !task->second.appID.empty())
++                    aid = task->second.appID;
++            }
++            return windows.add(pdev, layer_info.tid, aid, layer_info.tid, color_transparent);
+         }
+     } else if (layer_info.type == LayerSplitType::RawName) {
+         if (layer_info.aid == "InputMethod") {

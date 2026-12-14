@@ -309,11 +309,20 @@ build_() {
     bsh "$JOBS" mesa-tools        # join prebuilts/mesa-tools' libLLVM before the read-only build (build.sh)
     # 1. everything, plus the host tools that unpack APEX payloads
     lunch_and build "m -j$JOBS systemimage vendorimage simg2img deapexer debugfs_static fsck.erofs"
-    # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree,
-    #    then the images are packed again (their outputs are removed so ninja repacks them with the new files)
+    # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree
+    #    and added to each image's file list, then the two images packed again with the build's own build_image
+    #    call and the image_info files step 1 wrote. Not with m: Kati regenerates on every m in LineageOS 24.0 and
+    #    rewrites file_list.txt, which would drop the payloads again (the image then had no flattened APEX).
     lunch_and flatten "python3 -I '$HERE/flatten-apex.py' \"\$OUT\" \"\$ANDROID_HOST_OUT\" &&
-        rm -f \"\$OUT/system.img\" \"\$OUT/vendor.img\" \"\$OUT/obj/PACKAGING/system_intermediates/system.img\" \"\$OUT/obj/PACKAGING/vendor_intermediates/vendor.img\" &&
-        m -j$JOBS systemimage vendorimage"
+        for img in system vendor; do
+            d=\"\$OUT/obj/PACKAGING/\${img}_intermediates\"
+            [ -f \"\$d/\${img}_image_info.txt\" ] && [ -f \"\$d/file_list.txt\" ] || { echo \"no \$img image info in \$d\" >&2; exit 1; }
+            dst=\"\$d/\$img.img\"; [ \$img = vendor ] && dst=\"\$OUT/vendor.img\"
+            rm -f \"\$dst\"
+            PATH=\"\$ANDROID_HOST_OUT/bin:\$PWD/system/extras/ext4_utils:\$PATH\" \"\$ANDROID_HOST_OUT/bin/build_image\" \\
+                --input-directory-filter-file \"\$d/file_list.txt\" \"\$OUT/\$img\" \"\$d/\${img}_image_info.txt\" \"\$dst\" \"\$OUT/system\" || exit 1
+        done &&
+        cp \"\$OUT/obj/PACKAGING/system_intermediates/system.img\" \"\$OUT/system.img\""
     collect
 }
 
@@ -519,6 +528,12 @@ test_boot() {
     tssh "$TEST_VM" 'cd ~/lbr-image && make build/lord-droid >/dev/null && sudo install -m 0755 build/lord-droid /usr/local/sbin/lord-droid-image && sudo install -D -m 0644 image/lordos-android/tests/lordos-ui.py /usr/local/lib/lordos-android-test/lordos-ui.py'
     trsync -a --sparse "$img/lordos-android-TEST-system.img" "$img/lordos-android-TEST-vendor.img" "$img/SHA256SUMS" \
         "$BUILD_ROOT/fdroid/F-Droid.apk" "$HERE/tests/boot-check.sh" "$TEST_VM:lordos-android-test/"
+    # Nivel (F-Droid, org.woheller69.level 3.5, fetched and checked against the signed index with
+    # lordos-bridge-store download): a SurfaceView app; it crashed the composer before hwcomposer 0011
+    # NewPipe 0.29.3 (same source and check) crashed it the same way (LordOS QA 2026-12-13)
+    for a in org.woheller69.level-35 org.schabi.newpipe-1017; do
+        [ -f "$BUILD_ROOT/fdroid/$a.apk" ] && trsync -a "$BUILD_ROOT/fdroid/$a.apk" "$TEST_VM:lordos-android-test/"
+    done
     # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure
     # does not hide the other results, the same image with the supervisor's route (second boot). TEST_ARGS
     # replaces both with one run.

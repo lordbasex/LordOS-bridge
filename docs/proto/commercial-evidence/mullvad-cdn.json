@@ -1,0 +1,62 @@
+{
+ "size": 39008494,
+ "sha256": "0ad70b89b2b48bb0b1ae29115eee57d75277ffeccf95a0d3db98945d740a6d9e",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb",
+     "subject": "CN=Mullvad VPN Android key,OU=Unknown,O=Amagicom AB,L=Goteborg,ST=Unknown,C=SE",
+     "key": "RSA-4096",
+     "notBefore": "2019-08-07"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb",
+     "subject": "CN=Mullvad VPN Android key,OU=Unknown,O=Amagicom AB,L=Goteborg,ST=Unknown,C=SE",
+     "key": "RSA-4096",
+     "notBefore": "2019-08-07"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 26129000,
+  "versionName": "2026.12",
+  "package": "net.mullvad.mullvadvpn",
+  "minSdk": 28,
+  "targetSdk": 37
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "7be21930c3b4d73906b08930450a1d3afbd22c98d9d8e987df8c1fbc2d0c90bb",
+  "lineage": []
+ }
+}

@@ -1,14 +1,14 @@
 # lordos-android: LordOS's own Android image
 
-Status 2026-12-07: **built and working as TEST images.** LineageOS 23.2 (Android 16), `userdebug`, test-keys,
-labelled "TEST — not for release", built on the build host (decided: the maintainer's PC, 20 threads; §5) in 13
-rounds. Boot to `sys.boot_completed` in 32–76 s, 10 of 10 warm boots, Android's own networking (netd clamps its
-uid-range rules to the user namespace's map, §3.3), LordOS branding (§7: crown boot animation, `LordOSHome`, the
-trimmed package list of §4, the accent), each app as its own freeform LordOS window with LordOS frames (hwcomposer
-patches 0001–0008 under `patches/lineage-23.2/hardware/waydroid/`), copy and paste both ways, drag-resize, icons
-from `LordOSIconExport`, no printing. Round 13 is in test (an unexplained resize to 1278x647 is being debugged).
-Not done yet: a release build signed with our own keys (§6) and the measurements table (§4). The Android 17 fork
-(§2, step 2) is on hold until the maintainer gives his OK.
+Status 2026-12-13: **built and working as TEST images.** LineageOS 23.2 (Android 16), `userdebug`, test-keys,
+labelled "TEST — not for release", built on the build host (the maintainer's PC, 20 threads; §5).
+- Round 14 boots faster and idles in less memory than Waydroid's VANILLA image (§4.1).
+- Round 15 is 64-bit only and smaller (§4.2).
+- Working: Android's own networking (§3.3), LordOS branding (§7), each app as its own freeform LordOS window
+  (hwcomposer patches 0001–0010 under `patches/lineage-23.2/hardware/waydroid/`), copy and paste both ways,
+  drag-resize, icons, file sharing.
+- Signed releases go through `sign.sh` (§6). It is not yet run with our real keys.
+- The Android 17 fork (§2, step 2) is on hold until the maintainer gives his OK.
 
 Status 2026-12-06 (kept for history): recipe written (build, pinned sources, fail-closed signing), not built yet.
 Decision (maintainer, 2026-12-06): instead of a root action that loads Android's BPF programs (docs/ANDROID.md §9.2,
@@ -162,6 +162,14 @@ Recommendation: (2), because it keeps the container unprivileged with no new exc
 1–2 days (port the flattened path into apexd 16, build-time unpacking, 3–5 incremental builds of 30–60 min).
 (1) is smaller in code but adds a root-side step.
 
+**Done: option (2)** (apexd patch `0001-apexd-flattened-payloads`, `ro.lordos.apex.flattened`). Payloads are
+unpacked in two places, with the same result:
+- TEST images: `build-host.sh build` runs `flatten-apex.py` on `$OUT`.
+- Signed releases: `sign.sh` runs `signing/flatten_target_files.py` on the signed target-files, after the
+  signature checks and before the images are made (§6). It unpacks the signed payloads, not the build's.
+
+A release whose image holds any `.apex` without its unpacked payload fails in `sign.sh` and is never written.
+
 ## 4. What is removed, and why
 
 Removed by `LordOSSlim` (`device/lordos/lordos_android_x86_64/Android.mk`, `LOCAL_OVERRIDES_PACKAGES`). To re-add one,
@@ -254,6 +262,27 @@ still checks the `.apex`, so dropping it is a verification-design change that ne
 32-bit library (144 MB), `/system/lib` (127 MB) is only for 32-bit code (a 64-bit-only build drops it: Waydroid's
 board sets `TARGET_2ND_ARCH`, so this is a full rebuild), ringtones and alarms take 35 MB.
 
+### 4.2 Round 15: smaller on disk (2026-12-13)
+
+| Change | Where | Saving (measured) |
+|---|---|---|
+| 64-bit only: Waydroid's `x86_64_only` product (`core_64_bit_only.mk`) and no second arch in our board. The x86_64 board's Mesa drivers stay (Waydroid's x86_64_only board drops radeonsi and i915) | product inherit, `BoardConfig.mk` | no `/system/lib` (128 MB), no `/vendor/lib` (287 MB, mostly 32-bit Mesa), no 32-bit binaries in the APEXes |
+| The camera provider 2.7 external service builds 64-bit when there is no 32-bit arch (`compile_multilib: "prefer32"`). Same service, rc and behaviour as round 14 | `hardware/interfaces` patch 0001 | (needed for the line above) |
+| WebView keeps only its 64-bit library (`strip_unused_jni_arch`). Re-signed with the build's default certificate, as before | `external/chromium-webview/patches` patch 0001 | `lib/x86` of the APK, 144 MB |
+| One ringtone and one alarm, the defaults (Ring_Synth_04, Hassium). Every notification and UI sound stays | `BoardConfig.mk` filters the copy list | about 170 files, 35 MB |
+
+Images: system 2562 → 2045 MB (−517 MB), vendor 634 → 342 MB (−292 MB), 809 MB less in all.
+
+Also in round 15:
+- the share apps and vold patches 0001 and 0002;
+- microG M1 (frameworks/base 0001, the `ro.lordos.microg` property label, init 0005);
+- hwcomposer 0009 (closing a window no longer crashes the composer) and 0010.
+
+32-bit-only x86 apps no longer install (since round 14 they could not start anyway).
+
+APEX payloads are still shipped twice (437 + 431 MB). The single-copy design waits for approval:
+`docs/proto/apex-single-copy.md`.
+
 ## 5. Build host
 
 **Decided 2026-12-07: the build host is the maintainer's PC** (20 threads), running the TEST builds under hard
@@ -344,7 +373,7 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   ideally on an encrypted volume mounted only while signing) runs `sign.sh`. A separate signing VM is stronger
   still and is the recommendation once the release process is set; the same scripts work there.
 - **Keys** (`keys/make-keys.sh`, openssl only, no code from the Android tree): RSA-4096 APK keys `releasekey`,
-  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, private parts encrypted PKCS#8
+  `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, `nfc` (the NFC APEX's APK), private parts encrypted PKCS#8
   (AES-256) under one passphrase typed at the prompt; and for **every APEX the build lists** in
   `META/apexkeys.txt`, a container key (same form) and an AVB payload key (`.pem`; avbtool needs it unencrypted, so
   it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the
@@ -375,16 +404,30 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
       `--hash_algorithm`, `--rollback_index`, `--os_version`, `--os_patch_level` and `--header_version`.
       `avb_enable` must be false (the signing side has no AVB keys yet), the tool keys are forced to the trusted
       otatools names, and `tool_extensions` is removed;
-    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names.
+    - `apexkeys.txt` loses `sign_tool`, and its key paths must be plain relative names;
+    - unpacked APEX payload trees (`<PART>/apex/<dir>/…`, left in `$OUT` by a TEST flatten) and their
+      `META/*filesystem_config.txt` lines are dropped. Only the signed APEXes are unpacked, in the next step.
 
     The first real build will name the `misc_info` keys still missing from the allowlist; each gets a reviewed
-    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (31 cases: a malicious `misc_info`, a
+    line. Tests: `python3 -I image/lordos-android/tests/test_signing.py` (79 cases, among them: a malicious `misc_info`, a
     planted `releasetools.py`, `sign_tool`, symlink write-through, traversal, image tampering, the sandboxes (a
     step that tries to write into `otatools/bin` or our digest list, a link planted at `signed.zip`, fresh scratch
     dirs, hidden keys, read-only paths, the public-key sandbox, no otatools call outside a sandbox) and the zip
-    extractor (link destinations and sources refused)).
+    extractor (link destinations and sources refused); and for the flattening: build-side payload trees and
+    their `fs_config` lines dropped, flatten then check passes, a payload tree planted in the input refused, a
+    changed entry, a file added outside a payload tree, an unflattened APEX, an `fs_config` line with capabilities,
+    setuid, another owner or an extra path, an original line changed, a tree named `.x`, `..`/`.`/empty parts, an
+    entry beneath an added or original symlink, fifo/device/socket entries, the image-tree check, link versus file
+    in the zip comparison, the system-as-root root against `ROOT/` (match, extra root entry, changed root file, no
+    `ROOT/`, `ROOT/` holding `system/` entries); and on a real ext4 image, owner, setuid, capability and
+    missing-line differences, root entries against the root `fs_config`, and a missing root `fs_config`; and on
+    hand-made debugfs output: a duplicate name, a second capability result, v3, wrong-magic, effective-flag and
+    inheritable capabilities, unsafe names, a fake empty slot, and extra, missing or reordered commands).
   - **Sandboxes (bubblewrap, no network, clean environment, `/tmp` and `/dev/shm` empty):**
-    `sign_target_files_apks` sees the keys and the password file read-only and nothing else of the signing home.
+    `sign_target_files_apks` sees a RAM copy of the keys (tmpfs, deleted right after) and the password file, and
+    nothing else of the signing home. The copy is read-write because the releasetools chmod every file they zip,
+    the OTA certificate included. Whatever the step does to it is thrown away, and the certificates `sign.sh`
+    accepts are read from the real key directory, which no sandbox ever mounts.
     `apksigner` checks, `add_img_to_target_files`, `img_from_target_files`, `avbtool info_image` and `debugfs` run
     with no keys, no trusted hashes and no passphrase; each gets its own fresh scratch dir as its only writable
     place. `avbtool extract_public_key` runs in its own sandbox with only that APEX payload key (read-only) and a
@@ -399,12 +442,50 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     signature checks, the reference tree for the image comparison and the signed target-files that is installed
     all come from that copy, which those steps see read-only at most (`add_img_to_target_files -a`, which rewrites
     its zip, gets a copy in its scratch dir). Our certificate digests live in a directory no sandbox sees.
+  - **Flattened APEXes, from the signed APEXes (§3.5).** lord-droid cannot loop-mount an APEX payload, so a
+    release image needs every pre-installed payload unpacked next to its `.apex`, exactly as the TEST build does in
+    `$OUT` (`flatten-apex.py`). After the signature checks, `signing/flatten_target_files.py` runs in a no-key
+    sandbox on a copy of the verified signed target-files. It uses the trusted otatools' `deapexer` to unpack
+    each `.apex`/`.capex` under `SYSTEM/apex`, `SYSTEM/system_ext/apex`, `SYSTEM/product/apex`, `VENDOR/apex` (and
+    the other partitions' `apex/`) into `<dir>/<manifest name>/`, adds `lordos-apex-file`, and appends each new
+    path's line to the partition's `META/*filesystem_config.txt`. The lines come from the otatools' `fs_config`
+    reading the image's own `etc/fs_config_{dirs,files}`, which is how the build writes those files, so modes
+    and owners match the TEST image. The shell then checks the result with `signing/check_flattened.py zip`:
+    - every entry of the verified zip is there with the same bytes and type;
+    - the only additions are payload trees next to an APEX whose `lordos-apex-file` names it, each with an
+      `apex_manifest.pb`;
+    - every APEX has exactly one such tree;
+    - the appended `fs_config` lines name exactly the added paths, as uid 0, gid root or shell, mode 0755 or
+      0644 and no capabilities;
+    - added entries get the same path checks the sanitizer gives the original ones: tree names are plain names
+      (`^[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*$`, never `.` or `..`), no `..`, `.` or empty parts, nothing beneath a
+      symlink entry (added or original), and only files, directories and symlinks.
+
+    Anything else stops the release.
+
+    The images are built from that checked zip.
   - **Images are verified, not trusted.** `IMAGES/` from the build is dropped. After the signature checks, the
     images are rebuilt from the verified signed copy. Each `system.img`/`vendor.img` must be ext4 (an erofs check
     is not written yet, so erofs fails closed) and must carry no AVB footer (no AVB is configured). It is then
-    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the verified
-    `SYSTEM/`/`VENDOR/` tree (`signing/compare_image_tree.py`). Only `lost+found` may exist in the image alone.
-    With system-as-root, any root entry outside `system/` fails until a reviewed root comparison exists.
+    extracted with `debugfs rdump` and compared file by file (bytes and symlink targets) with the
+    `SYSTEM/`/`VENDOR/` tree of the checked zip (`signing/compare_image_tree.py --zip`). The tree is read straight
+    from the zip, so a symlink is compared as a symlink. The extractor writes links as plain files, and the old
+    tree comparison would have failed on the 279 symlinks of `/system`. Only `lost+found` may exist in the image
+    alone. Our `system.img` is system-as-root. Its root entries beside `system/` (`adb_keys`, `apex`, `bin`,
+    `config`, `data`, `init`, …) are compared with the zip's `ROOT/` tree (`--root`), and their metadata with
+    `META/root_filesystem_config.txt`. Before this, every root entry failed the comparison, so no release
+    `system.img` could have passed. A root entry not in `ROOT/` fails, and so does a missing root
+    `fs_config`. A `ROOT/` that itself holds `system/` entries is refused.
+    `debugfs rdump` keeps neither owners nor xattrs, so `signing/check_image_meta.py` compares those
+    separately. A sandboxed debugfs lists every directory and reads every file's `security.capability`, and each
+    entry's uid, gid, permission bits (setuid included) and capability mask must equal its line in the checked
+    zip's `fs_config`. An entry without a line fails, and so does a directory or file debugfs did not report on.
+    debugfs's output is not trusted as free-form text. Its command echoes must be exactly the generated command
+    list, in order. Every listed name must be a plain name, appearing once, with one capability result per file.
+    An unused slot is skipped only with inode 0 and an empty name. A capability xattr must be exactly 20 bytes
+    of revision 2, with the effective flag set exactly when the mask is non-zero and no inheritable bits.
+    Then `check_flattened.py tree` checks the extracted image itself: **any `.apex` or `.capex` left without its
+    payload tree fails the release.** A `system.img` with no flattened APEX at all fails too.
   - **Fails closed:** it stops before writing any image if a base key or any APEX's container or payload key is
     missing; if the passphrase does not open them; or if, after `sign_target_files_apks -o -d <keys>
     --extra_apks/--extra_apex_payload_key <each APEX>`, any APK, APEX or CAPEX has a signer certificate that is not
@@ -538,3 +619,5 @@ Each step's full log is under `$BUILD_ROOT/logs/<time>-<step>.log`.
 | Tests: the hwcomposer's lines are missing from logcat a minute after boot | logd's 256 KiB buffer; logd ignores `ro.logd.size` on a debuggable build unless `ro.hardware.type` is automotive or desktop | TEST (userdebug) images run `logcat -G 8M` once logd is up (`lordos-test-logd.rc`, PRODUCT_PACKAGES_DEBUG); user builds keep the default |
 | LordOS's accent not used by Android's dialogs | SystemUI writes its own `theme_customization_overlay_packages` (colours from the wallpaper) before HOME runs | LordOSHome applies LordOS's look once, keyed on its own `lordos_look_applied` flag |
 | boot-check hangs right after "started" | `screencap` blocks until SurfaceFlinger is up | screenshots run under `timeout` |
+| Multi-window: closing an app's window sometimes crashes the composer (`hwcomposer.waydroid.so snapshot_inactive_app_window()+37`, null dereference), and surfaceflinger, zygote and system_server restart (ws235, ws237: 1 close in 2) | the card being frozen to a snapshot had no layers any more (its task had just closed) and the function read `window->layers[0]` first | hwcomposer 0009 (23.2 and 24.0): no snapshot for a window without layers. Built and tested in round 15: boot-check closes five app windows per run with the composer, surfaceflinger and system_server keeping their pids and no tombstone. Until then lord-droid sets `launcher_s` back to -1 while system_server is down, so LordOS sees Android as not ready during the restart |
+| Multi-window: an app opened from LordOS runs but never gets a window; NewPipe (ws237) showed its first-run permission dialog (`GrantPermissionsActivity`) on top, `waydroid.active_apps` followed it to `com.android.permissioncontroller`, and nothing mapped | most likely Android was asleep (to confirm on the VM): `am start`'s `LaunchState UNKNOWN`, the task's `isSleeping=true`; asleep, SurfaceFlinger composes nothing and the hwcomposer gets no layer to map (WayDroidService wakes the device before its own launches; `lord-droid app launch` did not). `active_apps` following the foreground task is normal: any package name means per-task windows, the windows are keyed by task, not by that value | `lord-droid app launch`, `info` and `share` run `cmd power wakeup` before starting the activity. And hwcomposer 0010 (23.2 and 24.0, **not built yet**): a card is named after its task's app (WMS's taskCreated), not after the first of its windows to draw: a layer is named `TID:<task>#<package>/<activity>` by its own window, so a dialog of another package drawing first named the card `waydroid.com.android.permissioncontroller`, which LordOS matches to no app. To confirm on the VM: NewPipe's first launch shows its permission dialog in a window with app id `waydroid.org.schabi.newpipe` (`dumpsys power \| grep mWakefulness` = Awake right after) |

@@ -1,0 +1,158 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: SHM copies converted by pixel size; a new window fit waits for the display and task HAL
+
+Nivel (F-Droid, a SurfaceView, RGB_565) crashed the composer on every launch: update_shm_buffer_default read
+every format as 4 bytes per pixel and ran past the locked buffer (SEGV_MAPERR at +582). Sources are now read by
+their own pixel size (RGBA/RGBX/BGRA_8888, RGBA_1010102, RGB_888, RGB_565) into the 32 bpp SHM copy; any other
+format is shown black. BGRA_8888 is no longer swizzled.
+
+After a composer crash the next window opened larger than the screen: fit_new_task gave up for good when the
+restarted composer did not know the display size yet, or the task HAL was not back. It now waits for both.
+---
+--- a/hwcomposer/gralloc_handler.cpp	2026-12-13 09:29:03.905870330 -0300
++++ b/hwcomposer/gralloc_handler.cpp	2026-12-13 09:30:00.718583526 -0300
+@@ -59,11 +59,19 @@
+                 break;
+             case HAL_PIXEL_FORMAT_BGRA_8888:
+             case HAL_PIXEL_FORMAT_RGBA_8888:
++            case HAL_PIXEL_FORMAT_RGBA_1010102:
+                 fmt = WL_SHM_FORMAT_ARGB8888;
+                 break;
++            /* lordos-android: the SHM copy is always 32 bpp; update_shm_buffer_default converts 16 and 24 bpp
++             * buffers into it (a SurfaceView is RGB_565 by default: Nivel crashed the composer here, its 2-byte
++             * pixels read as 4 ran past the mapping), and fills any other format with black. */
++            case HAL_PIXEL_FORMAT_RGB_565:
++            case HAL_PIXEL_FORMAT_RGB_888:
+             default:
+-                ALOGE("Cannot convert hal format to shm format %u", hal_format);
+-                return -EINVAL;
++                if (hal_format != HAL_PIXEL_FORMAT_RGB_565 && hal_format != HAL_PIXEL_FORMAT_RGB_888)
++                    ALOGW("hal format %u has no SHM conversion; its window is shown black", hal_format);
++                fmt = WL_SHM_FORMAT_XRGB8888;
++                break;
+         }
+         return fmt;
+     }
+@@ -404,26 +412,68 @@
+     sem_wait(&display->egl_done);
+ }
+ void update_shm_buffer_default(display *, buffer *buffer) {
++    /* lordos-android: convert by the source's own pixel size. The SHM copy is width * height * 4 bytes
++     * (create_shm_wl_buffer); the source is pixel_stride pixels per row of 2, 3 or 4 bytes, so reading every
++     * format as 4 bytes went past the locked buffer for RGB_565 (Nivel: update_shm_buffer_default+582). */
++    const buffer_metadata &m = buffer->metadata;
++    const uint32_t fmt = m.format;
++    size_t bpp;
++    switch (fmt) {
++        case HAL_PIXEL_FORMAT_RGBA_8888: case HAL_PIXEL_FORMAT_RGBX_8888:
++        case HAL_PIXEL_FORMAT_BGRA_8888: case HAL_PIXEL_FORMAT_RGBA_1010102: bpp = 4; break;
++        case HAL_PIXEL_FORMAT_RGB_888: bpp = 3; break;
++        case HAL_PIXEL_FORMAT_RGB_565: bpp = 2; break;
++        default: bpp = 0; break;
++    }
++    if (!buffer->shm_data || buffer->shm_data == MAP_FAILED || buffer->size <= 0
++            || (uint64_t)m.width * m.height * 4 > (uint64_t)buffer->size)
++        return;
++    if (bpp == 0 || m.pixel_stride < m.width) {
++        memset(buffer->shm_data, 0, (size_t)m.width * m.height * 4);
++        return;
++    }
+     void *data;
+-    uint32_t shm_stride, src_stride;
+-    android::Rect bounds(buffer->metadata.width, buffer->metadata.height);
+-    if (android::GraphicBufferMapper::get().lock(buffer->handle, GRALLOC_USAGE_SW_READ_OFTEN, bounds, &data) == 0) {
+-        src_stride = buffer->metadata.pixel_stride;
+-        shm_stride = buffer->metadata.width;
+-        for (int i = 0; i < buffer->metadata.height; i++) {
+-            uint32_t* source = (uint32_t*)data + (i * src_stride);
+-            uint32_t* dist = (uint32_t*)buffer->shm_data + (i * shm_stride);
+-            uint32_t* end = dist + shm_stride;
+-
+-            while (dist < end) {
+-                uint32_t c = *source;
+-                *dist = (c & 0xFF00FF00) | ((c & 0xFF0000) >> 16) | ((c & 0xFF) << 16);
+-                source++;
+-                dist++;
++    android::Rect bounds(m.width, m.height);
++    if (android::GraphicBufferMapper::get().lock(buffer->handle, GRALLOC_USAGE_SW_READ_OFTEN, bounds, &data) != 0 || !data)
++        return;
++    for (uint32_t y = 0; y < m.height; y++) {
++        const uint8_t *src = (const uint8_t *)data + (size_t)y * m.pixel_stride * bpp;
++        uint32_t *dst = (uint32_t *)buffer->shm_data + (size_t)y * m.width;
++        for (uint32_t x = 0; x < m.width; x++) {
++            uint32_t c;
++            switch (fmt) {
++                case HAL_PIXEL_FORMAT_BGRA_8888:    /* already B,G,R,A in memory, as WL_SHM ARGB8888 */
++                    memcpy(&c, src + x * 4, 4);
++                    break;
++                case HAL_PIXEL_FORMAT_RGBA_1010102: {
++                    uint32_t v;
++                    memcpy(&v, src + x * 4, 4);
++                    c = ((v >> 30) * 0x55u) << 24 | ((v >> 2) & 0xFF) << 16 | ((v >> 12) & 0xFF) << 8 | ((v >> 22) & 0xFF);
++                    break;
++                }
++                case HAL_PIXEL_FORMAT_RGB_888: {
++                    const uint8_t *p = src + x * 3;
++                    c = 0xFF000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
++                    break;
++                }
++                case HAL_PIXEL_FORMAT_RGB_565: {
++                    uint16_t v;
++                    memcpy(&v, src + x * 2, 2);
++                    uint32_t r = (v >> 11) & 0x1F, g = (v >> 5) & 0x3F, b = v & 0x1F;
++                    c = 0xFF000000u | ((r << 3) | (r >> 2)) << 16 | ((g << 2) | (g >> 4)) << 8 | ((b << 3) | (b >> 2));
++                    break;
++                }
++                default: {                          /* RGBA/RGBX_8888: R,G,B,A in memory, swap R and B */
++                    uint32_t v;
++                    memcpy(&v, src + x * 4, 4);
++                    c = (v & 0xFF00FF00) | ((v & 0xFF0000) >> 16) | ((v & 0xFF) << 16);
++                    break;
++                }
+             }
++            dst[x] = c;
+         }
+-        android::GraphicBufferMapper::get().unlock(buffer->handle);
+     }
++    android::GraphicBufferMapper::get().unlock(buffer->handle);
+ }
+ }
+ 
+--- a/hwcomposer/wayland-hwc.cpp	2026-12-13 09:29:03.905870330 -0300
++++ b/hwcomposer/wayland-hwc.cpp	2026-12-13 09:30:00.718583526 -0300
+@@ -1409,8 +1409,13 @@
+     const int64_t fx = window->frame_x, fy = window->frame_y;
+     const int64_t fw = window->frame_w, fh = window->frame_h;
+     if (dw < 320 || dh < 240 || dw > 16384 || dh > 16384) {
+-        window->fit_done = true;
+-        ALOGW("task %s: display %" PRId64 "x%" PRId64 " out of range, not fitted", window->taskID.c_str(), dw, dh);
++        /* lordos-android: not ready yet (a composer that just restarted has no output size before the
++         * compositor's first configure): try again on a later frame instead of giving up for good, which let
++         * the first window after a composer crash open larger than the screen. */
++        if (!window->fit_wait_logged) {
++            window->fit_wait_logged = true;
++            ALOGW("task %s: display %" PRId64 "x%" PRId64 " not known yet, fit waits", window->taskID.c_str(), dw, dh);
++        }
+         return;
+     }
+     const bool covers = fw * 10 > dw * 9 || fh * 10 > dh * 9;
+@@ -1427,6 +1432,9 @@
+     }
+     if (!covers && !past)
+         return;
++    /* the task HAL may not be back yet after a restart: keep watching (bounded by the 5 s above) */
++    if (display->task_resize == nullptr)
++        return;
+     window->fit_done = true;
+     const std::string &id = window->taskID;
+     if (id.empty() || id.size() > 10 || !std::all_of(id.begin(), id.end(), [](char c) { return c >= '0' && c <= '9'; }))
+--- a/hwcomposer/wayland-hwc.h	2026-12-13 09:30:01.098588298 -0300
++++ b/hwcomposer/wayland-hwc.h	2026-12-13 09:30:01.094588248 -0300
+@@ -393,6 +393,7 @@
+      * whether its watch is over (fitted, or 5 s passed). Compose thread. */
+     int64_t fit_first_ns = 0;
+     bool fit_done = false;
++    bool fit_wait_logged = false;
+ 
+     std::atomic<bool> configured;
+ 

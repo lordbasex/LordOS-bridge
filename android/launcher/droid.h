@@ -42,7 +42,12 @@ typedef struct {
     int sensors;                /* LordOS's sensors bridge serves ISensors (waydroid.stub_sensors_hal=0) */
     int location;               /* declare android.hardware.gnss@1.0::IGnss/default (LordOS's location bridge) */
     int mic;                    /* the microphone allowed at start (lord-droid mic-on/mic-off change it later) */
+    int microg;                 /* the person turned microG on (admin.c's saved choice, M7): ro.lordos.microg=1, the
+                                 * image's spoofing gate (M1); otherwise ro.lordos.microg=0, always written so that
+                                 * nothing inside Android can set the read-only key first */
     unsigned long mem_max_mb;   /* service MemoryMax */
+    char locale[24];            /* --locale: the person's language (BCP 47, ctl_locale_ok), persist.sys.locale at boot */
+    char tz[72];                /* --tz: the person's time zone (Area/City, ctl_tz_ok), persist.sys.timezone at boot */
 } DroidCfg;
 
 /* plan.c: pure logic, unit-tested */
@@ -92,9 +97,9 @@ int droid_path_beneath(const char *path, const char *dir);
 
 /* The shared folder (docs/ANDROID.md §7, X6): the person's ~/Android bound onto Android's /data/media/0/LordOS (the
  * lower path MediaProvider's FUSE serves as /sdcard/LordOS). An idmapped bind: only the person's uid and gid are
- * mapped: the uid to MediaProvider's own uid, the gid to media_rw (1023); every other owner shows as the overflow id. nosuid, nodev, noexec, private.
+ * mapped, to MediaProvider's own uid and gid (an app's gid is its uid); every other owner shows as the overflow id. nosuid, nodev, noexec, private.
  *   droid_shared_map_line: the helper user namespace's uid_map / gid_map line, "<host id> <base + android id> 1\n"
- *     (uid: MediaProvider's uid, droid_media_uid; gid: media_rw); on an idmapped mount the on-disk id is read as
+ *     (uid and gid: MediaProvider's, droid_media_uid); on an idmapped mount the on-disk id is read as
  *     the namespace id and shown as the host id beside it
  *   droid_shared_attr: the mount_setattr attributes
  *   droid_shared_dir_ok: the opened ~/Android may be bound: a folder (not a link: opened O_NOFOLLOW), owned by the
@@ -107,8 +112,8 @@ int droid_path_beneath(const char *path, const char *dir);
 #define DROID_SWEEP_DEPTH   16
 #define DROID_SWEEP_ENTRIES 200000
 int droid_shared_map_line(char *buf, size_t n, unsigned long host_id, uid_t base, unsigned long android_id);
-/* MediaProvider's own uid, the one the person's uid is mapped to (its FUSE daemon reads and writes the lower
- * filesystem as that uid with the media_rw group; owner-only files need the owner):
+/* MediaProvider's own uid, the one the person's uid and gid are mapped to (its FUSE daemon reads and writes the
+ * lower filesystem as that uid and gid; owner-only files need the owner, new files get its gid):
  *   droid_pkglist_uid: from packages.list text, the one line "<pkg> <uid> ..."; 0, or -1 when the line is missing,
  *     repeated or malformed (fields split by one space, the uid digits only), or the uid is not an app uid
  *     (10000..19999)
@@ -135,9 +140,20 @@ int droid_shared_dir_open(const char *home, uid_t person);
  * or -1. droid_sweep_max_entries is DROID_SWEEP_ENTRIES (tests lower it). */
 extern long droid_sweep_max_entries;
 int droid_shared_sweep(int dir);
-/* The state file's (and `lord-droid status`'s) shared= value: "on" (the bind is up), or "off limit" (the sweep hit
- * a limit), "off refused" (not the person's own folder, or a link), "off mapfail" (the idmapped bind failed). */
+/* The state file's (and `lord-droid status`'s) shared= value: "on" (the bind is up), "on readonly" (up, but the
+ * person's primary group is shared with others, so it stays unmapped and Android's writes fail), or "off limit" (the sweep hit
+ * a limit), "off refused" (not the person's own folder, or a link), "off mapfail" (the idmapped bind failed), "off firstboot"
+ * (Android's first boot: its /data has no packages.list yet to say MediaProvider's uid, so the bind waits for the next
+ * start; by design, nothing failed), "off lost" (the bind was up and is gone: Android restarted its system services and
+ * vold's reset unmounted it with its own copy; the supervisor's probe saw it, and the next start shares it again). */
 int droid_shared_state_ok(const char *v);
+/* why there is no bind when packages.list gives no MediaProvider uid: "firstboot" when the file isn't there yet,
+ * "mapfail" when it is and has no usable line */
+const char *droid_shared_nomap_why(int has_pkglist);
+/* The supervisor's probe of a bind that was up (state: run/shared's value, "on" or "on readonly"; anything else is never
+ * lost): gone when the folder in Android's /data isn't there or is on the same mount as its parent (the mount ids,
+ * statx STATX_MNT_ID; 0: not known, counted as gone only together with a folder that was opened). 1 lost, 0 not. */
+int droid_shared_lost(const char *state, int have_dir, unsigned long long parent_mnt, unsigned long long dir_mnt);
 /* droid_shared_dir_open + droid_shared_sweep (the whole folder, "From LordOS" included): the fd to bind, or -1 (the
  * folder is not shared; logged) */
 int droid_shared_prepare(const char *home, uid_t person);   /* -2 when the sweep hit a limit */
@@ -162,6 +178,119 @@ int droid_lease_name(char *buf, size_t n, dev_t rdev);
 int droid_lease_parse(const char *s, uid_t *uid);
 int droid_allow_names(const char *systemctl_value, const char *hostp);    /* the unit's baseline DeviceAllow= list, NULL-terminated */
 int droid_camera(const DroidCfg *c, pid_t pid, int on);
+
+/* appinst.c: `lord-droid app <uid> install <pkg> <versionCode> <size>` and `app <uid> remove <pkg>` (the Store's
+ * Android apps; LordOS admin.c android-app-install / android-app-remove; docs/proto/store-install-design.md §3.3).
+ * Exit codes, which admin.c turns into its answers: */
+enum {
+    DROID_APP_OK = 0,
+    DROID_APP_FAILED = 1,          /* android.installFailed / android.removeFailed */
+    DROID_APP_ARGS = 2,            /* android.badArgs (also: stdin isn't a regular file of exactly <size> bytes) */
+    DROID_APP_REFUSED = 3,         /* install: Android said Failure; remove: a system app or a fixed prefix */
+    DROID_APP_UNCONFIRMED = 4,     /* Android doesn't show the result (versionCode, or the package still there) */
+    DROID_APP_OFF = 5,             /* Android isn't running (or its launcher isn't up yet) */
+    DROID_APP_BUSY = 6,            /* another install or remove of this person's Android runs */
+    DROID_APP_MISMATCH = 7,        /* android.apkMismatch: the sealed copy's SHA-256 isn't <sha256> */
+};
+#define DROID_APP_PKG_MAX     200                  /* the same grammar as LordOS droidicon_pkg_ok */
+#define DROID_APP_SIZE_MAX    2147483648ull        /* 2 GiB */
+#define DROID_APP_INSTALLER   "org.lordos.store"   /* pm's -i. Android 16 accepts it but records it only once a package of
+                                                    * that name exists (VM 154, 2026-12-08: installerPackageName=null);
+                                                    * the Store's own record is what counts */
+#define DROID_APP_INSTALL_S   240                  /* admin.c gives the whole verb 300 s */
+#define DROID_APP_QUERY_S     20
+#define DROID_APP_BUSY_FILE   "busy"               /* <run>/busy: "install" while an app verb runs; write_state copies
+                                                    * it into the state file's busy= line (the only value LordOS takes) */
+int droid_app_pkg_ok(const char *p);
+/* decimal, no sign, no leading zero, 1..max → 0 with *v, or -1 */
+int droid_app_num(const char *s, unsigned long long max, unsigned long long *v);
+/* 0 for the image's own namespaces (com.android.*, org.lineageos.*, org.lordos.*) and the framework ("android"); one
+ * exception, com.android.vending (microG Companion; a system copy is still refused by `list packages -s`) */
+int droid_app_removable(const char *pkg);
+/* pm's answer to install / uninstall: 0 a "Success" line, 1 a "Failure [...]" (or "Error:") line, -1 neither */
+int droid_pm_status(const char *out);
+/* 64 lowercase hex digits → 1, else 0 */
+int droid_app_sha_ok(const char *s);
+/* F_GET_SEALS of an fd: 1 when it is a memfd sealed against every change (write, shrink, grow), else 0 */
+int droid_app_sealed(int fd);
+/* The APK as root hands it to Android (store-install-design §3.2–3.3, the TOCTOU fix of 2026-12-08): from in, a
+ * regular file of exactly size bytes. A memfd already sealed against write/shrink/grow (admin.c's, on which it ran
+ * lord-fdroid --apk) is used as it is; anything else is copied once into a private memfd, which is then sealed
+ * (F_SEAL_WRITE|SHRINK|GROW|SEAL). Either way the SHA-256 is taken of those immutable bytes and must equal sha256
+ * (64 lowercase hex). → the fd to give pm (lseek'd to 0; the caller closes it if it isn't in), or -1 with *why:
+ * DROID_APP_ARGS (not a regular file of size bytes, short, longer) or DROID_APP_MISMATCH (hash), DROID_APP_FAILED. */
+int droid_app_seal(int in, unsigned long long size, const char *sha256, int *why);
+/* `list packages --show-versioncode <pkg>`: 1 with *vc when exactly one line "package:<pkg> versionCode:<n>", 0 when
+ * no line names pkg, -1 malformed output or pkg twice */
+int droid_pkg_version(const char *out, const char *pkg, unsigned long long *vc);
+/* `list packages [-s] <pkg>`: 1 when a line is exactly "package:<pkg>", 0 when none is, -1 for a line that isn't
+ * "package:<name>" */
+int droid_pkg_listed(const char *out, const char *pkg);
+/* the state file's text with every busy= line dropped and, if busy, "busy=install\n" added → its length, or -1 */
+long droid_state_busy(const char *in, size_t n, int busy, char *out, size_t cap);
+/* the fixed argv (no shell) for one step: DROID_APP_STEP_* with the container's pid; a = size or package →
+ * argc, or -1 */
+enum { DROID_APP_STEP_INSTALL, DROID_APP_STEP_VERSION, DROID_APP_STEP_SYSTEM, DROID_APP_STEP_LISTED, DROID_APP_STEP_UNINSTALL };
+int droid_app_argv(int step, const char *pid, const char *a, const char **av, int max);
+/* <run>/state.lock, locked: taken around every rewrite of the state file; waits at most DROID_STATE_LOCK_MS. fd, or -1 */
+#define DROID_STATE_LOCK_MS 10000
+int droid_state_lock(const char *run);
+/* /proc/<pid>/cgroup's text names a cgroup inside the unit of the state file's cgroup= ("<unit>/android") → 1, else 0
+ * (the pid from the state file is checked before nsenter: a reused pid isn't entered) */
+int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
+
+/* Readiness (the state file's launcher_s) after one look at Android's processes, by the supervisor (container.c).
+ * ready: 1 while launcher_s is set. Set again only once Android's system_server runs (ss_alive) and its launcher
+ * process is found (launcher_pid > 0) that is not the one from before a drop (stale_pid: a process of the old zygote
+ * may outlive system_server for a moment). Dropped when system_server is gone: after a composer crash Android
+ * restarts surfaceflinger, zygote and system_server (ws237), and nothing can be opened until they are back. The
+ * launcher alone dying (Android's low-memory killer, home not shown) is not a drop: Android is still fine. */
+int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
+/* Which process is Android's, beyond its name (cmdline is writable by the process itself: a native process in the
+ * container's pid namespace could name itself system_server or org.lordos.home). status: /proc/<pid>/status text
+ * as the host sees it (n bytes, need not end in NUL); its Uid: line (real, effective, saved, fs) must be four equal
+ * ids and, for DROID_ROLE_SYSTEM_SERVER, base + AID_SYSTEM; for DROID_ROLE_LAUNCHER (an unshared app: Trebuchet,
+ * org.lordos.home), an app uid of some Android user (n*100000 + 10000..19999) inside the container's map. 1, else 0 */
+enum { DROID_ROLE_SYSTEM_SERVER, DROID_ROLE_LAUNCHER };
+int droid_proc_role_ok(const char *status, size_t n, uid_t base, int role);
+/* The launcher pid from before a drop is skipped only for DROID_STALE_S seconds after the drop (dropped_at): long
+ * enough for the old zygote's processes to go, short enough that a new launcher reusing that host pid cannot keep
+ * Android from being ready forever. stale, or 0 once expired */
+#define DROID_STALE_S 60.0
+int droid_stale_next(int stale, double dropped_at, double now);
+/* 1 when <run>/busy says "install" */
+int droid_busy_marker(const char *run);
+/* A loop device for an image (plan.c; container.c's loop_mount gives the real calls, tests/droid_test.c fakes).
+ * get_free: LOOP_CTL_GET_FREE (the number, or -1 with errno); open_dev: open /dev/loop<n> read-only (fd or -1/errno);
+ * configure: LOOP_CONFIGURE read-only + autoclear on that fd (0 or -1/errno); close_fd; sleep_ms. Right after boot the
+ * device node may not exist yet (udev not settled: ENOENT), loop-control may answer EBUSY/ENXIO/EAGAIN, and another
+ * process may take the device between GET_FREE and CONFIGURE (EBUSY): those are retried with a bounded backoff
+ * (DROID_LOOP_TRIES tries, 10 ms doubling to 640 ms, about 3 s in all). The fd, with dev set to its path; or -1 with
+ * *err the last errno (any other error is not retried). */
+#define DROID_LOOP_TRIES 12
+typedef struct {
+    int (*get_free)(void *ud);
+    int (*open_dev)(void *ud, const char *dev);
+    int (*configure)(void *ud, int fd);
+    void (*close_fd)(void *ud, int fd);
+    void (*sleep_ms)(void *ud, int ms);
+} DroidLoopOps;
+int droid_loop_retryable(int err);
+int droid_loop_backoff_ms(int attempt);
+int droid_loop_acquire(const DroidLoopOps *ops, void *ud, char *dev, size_t devn, int *err);
+/* /proc/devices' text lists the block driver "loop" (systemd resolves DeviceAllow=block-loop through it) */
+int droid_devices_has_loop(const char *text, size_t n);
+int droid_proc_has_loop(void);
+
+/* Android's freeform task of a package in `dumpsys activity activities`: the first "* Task{… #<id> … A=<uid>:<pkg> …}"
+ * line, and its bounds from the next "mBounds=Rect(l, t - r, b)" before another Task line (left -1 when none). 0 and the
+ * id, or -1. Pure: tests/droid_test.c. */
+int droid_task_of(const char *dump, size_t n, const char *pkg, int *task, int *l, int *t, int *r, int *b);
+
+/* ctl.c: the person's control socket (ctlproto.h). listen: the socket fd or -1. accept: one connection served by a
+ * forked worker (its pid, or -1); *workers counts those running. */
+int droid_ctl_listen(const DroidCfg *c);
+int droid_ctl_accept(const DroidCfg *c, int lfd, int *workers);
 
 /* container.c */
 int droid_run(DroidCfg *c);         /* the supervisor: builds the container, waits, cleans up */

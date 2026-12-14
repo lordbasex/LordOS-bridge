@@ -98,9 +98,13 @@ Dock entry).
   `# lordos-icon-export 1`, with `activity:`, `iconShape:`, `versionCode:` and `iconCrc:` per app). Package changes and
   locale changes rewrite them (debounced 1 s; unchanged files are left alone). The person's session cannot open
   `/var/lib/lordos/android/<uid>` (0700): on test VMs `waydroid-shim` copies the list and icons with `sudo cat`; in the
-  product the hand-over (lord-droidd or lord-server) is not decided yet. `lord-droid-wm sync|watch --list FILE` reads
-  a copy; icons from that list must pass `dw_png_check_export` (exact size, 8-bit
-  RGBA, not interlaced) on top of `dw_png_check`. **Still open:** the re-encode in a sandbox (item N4 in
+  product (decision B, approved 2026-12-08) the root supervisor hands them over: `lord-droid-wm sync|watch` asks the
+  person's control socket (`/run/lordos-android/<uid>/ctl.sock`, `android/launcher/ctlproto.h`) for `list` and `icon`,
+  which root reads from Android's `/data/lordos/icons` as Android's system uid, no link followed, only the exporter's
+  format; `--list FILE` reads a copy. Icons must pass `dw_png_check_export` (exact size, 8-bit
+  RGBA, not interlaced) on top of `dw_png_check`. Entries run `lord-droid-wm launch <pkg>`, and `info`, `share`,
+  `share-targets`, `apply-settings` and `resize` (hook N2) go through the same socket, every argument checked again on
+  the root side. **Still open:** the re-encode in a sandbox (item N4 in
   docs/proto/wm-lordos-needs.md): `lord-media` is driven only by lord-server, so it lands with lord-server writing the
   entries; the bridge has no approved way to call it.
   **Needs the maintainer's approval** if the icon must instead come from the APK on the host (a new parsing capability:
@@ -138,6 +142,37 @@ LordOS and LordBridge never ship, host or mirror Google's apps (docs/SECURITY.md
 
 A short legal check is recommended before the card is published. The VANILLA image with F-Droid raises no such
 question.
+
+### 4.2 Installing and removing from the Store (maintainer's decision, 2026-12-08)
+
+Option A of docs/proto/store-install-design.md, **with both hardenings**:
+
+- Two new closed admin.c actions, `android-app-install <package> <versionCode> <size> <sha256>` and
+  `android-app-remove <package>` (uid from the session, one at a time per person), run
+  `lord-droid app <uid> install <package> <versionCode> <size> <sha256>` (stdin: admin.c's sealed memfd copy of the
+  APK, the one `lord-fdroid --apk` checked; lord-droid hashes it again and gives pm only that immutable fd) and
+  `lord-droid app <uid> remove <package>`. Exit codes: 0 done, 1 failed, 2 arguments refused, 3 Android refused it
+  (install) or a system app (remove), 4 not confirmed, 5 Android not running, 6 another install/remove running,
+  7 the APK's SHA-256 isn't the one asked for.
+  `lord-droid` runs `cmd package install -S <size> -i org.lordos.store` / `cmd package uninstall` inside the
+  container with a fixed argv and no shell, and an install counts only when Android then lists exactly the
+  requested versionCode. While either runs, the state file carries `busy=install`, so the lifecycle never freezes or
+  stops Android mid-install.
+- **`lord-fdroid --apk` is mandatory** in lord-server before anything goes to root: the APK's package, versionCode
+  and signer certificate SHA-256 must equal the verified index's V line. The signer is the one Android 16 verifies
+  (v3.1 for SDK 36, else v3, else v2, else v1); the index's signer may also equal one of the older certificates of
+  its proof-of-rotation whose links verified (a rotated app). The reader is `store/fdroid/apk.c` (see store/README.md).
+- **`lord-fdroid --apk-verify`** (exception C7, approved 2026-12-08) replaces that check for the commercial origin
+  (official vendor APKs, no index hash): the same identity plus the signer's own signature and content digest verified
+  (RSA PKCS#1 v1.5 SHA-256/512 only), stripping refused, ABIs listed; lord-server then applies the pinned signer of the
+  signed list (docs/proto/store-commercial-design.md §4, store/README.md).
+- **(i)** root re-reads the staged APK and verifies it in a sandbox before the install: size and SHA-256, then
+  `lord-fdroid --apk` run sandboxed as the person; its package and versionCode must equal the action's arguments.
+- **(ii)** install, update and remove need a real person's click in the Store: person-only, Hands `'never'` (JS and
+  C), and refused unless the call happens while a real person's input event is dispatched (no synthetic, agent or
+  remote input).
+- The image's own apps are never removable (Android's system packages, and the fixed namespaces `com.android.*`,
+  `org.lineageos.*`, `org.lordos.*`).
 
 ## 5. ARM translation
 

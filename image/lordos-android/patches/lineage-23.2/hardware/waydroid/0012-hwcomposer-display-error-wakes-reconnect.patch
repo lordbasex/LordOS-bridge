@@ -1,0 +1,32 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: a wayland display error the dispatch thread missed triggers the reconnect
+
+A fatal error raised while sending left wl_conn_thread asleep in its read, so it never reconnected and no window
+was served any more (LordOS QA B9, mode B). hwc_set now shuts the socket down when the display is in error but
+still marked alive, so the dispatch returns and the usual reconnect runs. external/wayland 0001 makes the error
+itself rare (a full socket is waited on).
+---
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -787,6 +787,21 @@
+     if (pdev->display->ctl->wl_alive.load())
+         parked_logged = false;
+ 
++    /* lordos-android: a fatal error raised while sending (by any thread) leaves wl_conn_thread asleep in its read:
++     * it never sees the display fail, never reconnects, and no window was served any more (LordOS QA B9, "mode B").
++     * Shut the socket so its dispatch returns, and the reconnect below runs. libwayland's client now waits for a
++     * full socket (external/wayland 0001), so this is only the last resort. */
++    if (pdev->display->ctl->wl_alive.load() && pdev->display->ctl->display
++            && wl_display_get_error(pdev->display->ctl->display) != 0) {
++        static bool shut_logged = false;
++        if (!shut_logged) {
++            shut_logged = true;
++            ALOGE("wayland display in error (%d) but the dispatch thread has not seen it; closing the socket to reconnect",
++                  wl_display_get_error(pdev->display->ctl->display));
++        }
++        shutdown(wl_display_get_fd(pdev->display->ctl->display), SHUT_RDWR);
++    }
++
+     if (!pdev->display->ctl->wl_alive.load()) {
+         std::scoped_lock lock(pdev->display->windowsMutex);
+         if (!pdev->display->ctl->wl_alive.load()) {

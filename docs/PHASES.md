@@ -44,7 +44,7 @@ Agent-h and wall-clock are for **what is left**, at our pace (several agents in 
 | **A4 · Raspberry Pi 5** | arm64 images, v3d GPU, 16 KB page question | kernel decision | not started | an arm64 build of our image, the page-size decision | 25+ | 8 h + kernel |
 | **A5 · Own Android image** | `lordos-android`: LineageOS 23.2 (Android 16) now; Android 17 (LineageOS 24.x) later | none new | **built (TEST)**: rounds 1–13 on the build host, boots in 32–76 s, see above | round 13's resize bug, the measurements table, a release build signed with our own keys (sign.sh) and its package; the 24.x fork waits for the maintainer's OK | 15 (+ 24.x port) | 4–6 h, then ~1 h a month for security merges |
 | **A6 · VM-grade isolation** | Android in a Machines-style microVM with per-app windows | QEMU display path | not needed (A0 part 2 said yes) | — | ~300 | ~2 weeks |
-| **A7 · microG** | FOSS Google-services replacement | none new | not started; easier now that we build the image (signature spoofing) | everything | 20 | 5 h |
+| **A7 · microG** | FOSS Google-services replacement, opt-in and off by default, from microG's own repository | X10+, X11+, X3+/X6+, M1–M7 and the three follow-ups: **approved 2026-12-08** (docs/proto/microg-eval.md) | **built**: image (M1, 0005, sepolicy) in round 15b; LordOS store source/job, M2, vending removal, account cleanup on `feat/microg-store`; **checked 2026-12-13** on the round-15b TEST image (gate, other key refused, check-in + push login) | a message delivered by push (needs an FCM sender), the card clicked on a desktop VM, M6 row (needs the container as a firewall app), §6 measurements | 20 | 5–7 h |
 | **W1 · Wine** | `app add/run/stop`, a prefix per app, Manager app, "Open with LordBridge" | `lord.bridge.*` | not started (feasibility high) | everything | 50 | 12–15 h |
 | **W2 · Versions** | `runtime install/use/remove`, per-app pins, recipes, winetricks verbs | signed catalog + downloader | runtime layout only (feasibility high) | everything else | 35 | 8–10 h |
 | **W3 · Proton / games** | umu-run + GE-Proton outside Steam, DXVK/VKD3D, gamepads | none beyond W1/W2 | not started (feasibility medium-high) | everything | 45 | 10–12 h |
@@ -125,7 +125,7 @@ From `lordos-bridge android hooks` (proto/manager) and `docs/proto/store-lordos-
 
 | # | Hook | Kind | Source |
 |---|---|---|---|
-| — | `pkg-install` of `lordos-bridge-android` through the Store's existing admin.c job | none new | manager |
+| — | `pkg-install` of `lordos-bridge-android` through the Store's existing admin.c job (the package: `packaging/lordos-bridge-android/`, 2026-12-08; no maintainer scripts) | none new | manager |
 | X2 slots | `system-vanilla`, `system-gapps`, `vendor`, `translator-general`, `translator-games`, `translator-none` | (X2) | manager |
 | X5 | `android-remove data\|all`: data to the Trash first, then delete; images too for `all` | (X5) | manager |
 | X8+ | `lord-droidd gsf-id`: a closed query for the Google Services Framework id (the Play flow) | (X8) | manager |
@@ -196,9 +196,23 @@ From `a1/audio-clipboard` (sound proxy, microphone switch, clipboard, input FIFO
 | — | `lord-droid` relays Android's PulseAudio connections through a filtering proxy running as the person (allowlist, own identity, default source only, no shared memory); part of X6 | root program (X6) |
 | S1–S7 | files between LordOS and Android apps: drops on Android windows, "Share with an Android app", Share → LordOS (approved 2026-12-07; docs/proto/android-share-dnd.md, wire contract in its §9). Bridge side built: `lord-droid app <uid> share` / `share-targets`, `lord-droid-wm share` / `share-targets`, the supervisor's move into `~/Android/Received`, the image's LordOSShare + LordOSShareTarget | compositor, verb, image apps |
 
-Still open in the store: checking that the APK's own package name and signer match the index
-(`manifest.signer.sha256`) before handing it to Android (an APK signing-block reader in the same sandbox). Today the
-SHA-256 from the signed index pins the exact file and Android refuses an update signed by another key.
+Store install and remove, **decided by the maintainer on 2026-12-08** (docs/proto/store-install-design.md, option A
+with hardenings (i) and (ii); docs/ANDROID.md §4.2):
+
+| # | Hook | Kind |
+|---|---|---|
+| X31 | admin.c `android-app-install <package> <versionCode> <size> <sha256>` and `android-app-remove <package>`: uid from the session, one at a time per person, the APK opened as the person from the protected store folder and copied once into a sealed memfd while hashed (the `--apk` check and pm use that same immutable copy); run `lord-droid app <uid> install <pkg> <versionCode> <size> <sha256>\|remove <pkg>` with argv built in C | root action (2 verbs) |
+| X31 (i) | root re-verifies the staged APK in a sandbox before installing: size, SHA-256, then `lord-fdroid --apk` dropped to the person's uid (package and versionCode must equal the arguments) | root action |
+| X31 (ii) | install / update / remove only from a real person's click: person-only, Hands `'never'` (JS and C), refused outside the dispatch of a real person's input event | JS→program |
+| X10+ | `lord-fdroid --apk` (bridge `lordos-bridge-fdroid --apk`, `store/fdroid/apk.c`): the APK's package, versionCode and signer certificate SHA-256, mandatory in lord-server before any install; must equal the index's V line | parser |
+| C7 (X10+) | `lord-fdroid --apk-verify` (bridge `lordos-bridge-fdroid --apk-verify`, `apk_verify`/`apk_vparse` in `store/fdroid/apk.c`; approved 2026-12-08, docs/proto/store-commercial-design.md): for the Store's commercial origin, where no index hash pins the APK: the SDK-36 signer's RSA PKCS#1 v1.5 SHA-256/512 signature and chunked content digest verified, stripping refused, proof-of-rotation, ABIs; same helper and sandbox | parser |
+| X6+ | `lord-droid app <uid> install <package> <versionCode> <size>` (APK on stdin) and `app <uid> remove <package>`: `cmd package install -S <size> -i org.lordos.store` / `cmd package uninstall` in the container, fixed argv, no shell, the result confirmed from Android's package list; `busy=install` in the state file while they run; system apps and `com.android.*`, `org.lineageos.*`, `org.lordos.*` never removed | root program (X6) |
+
+The signer and package check that was still open here is now built: `--apk` reads the APK Signing Block (v3.1 for SDK
+36, then v3, then v2, with the proof-of-rotation's verified older certificates) or the v1 PKCS#7 and the binary AndroidManifest.xml in the same sandbox, and the trusted side compares all three
+with the index. The image's own apps are never removable. Bridge side built on branch `feat/store-install`; to confirm
+on the real image: `cmd package install -S` reading the APK from the stdin passed through `nsenter -a`, and Android
+accepting `-i org.lordos.store` while no such package is installed.
 
 The Waydroid MVP (docs/PROTOTYPE.md) uses stock Waydroid's privileged container on **test VMs only**; it needs none
 of these hooks because it runs from a terminal with sudo.
@@ -269,7 +283,22 @@ cross-domain (not in Debian 13's QEMU). The fallback if A0 part 2 said no; it sa
 
 ## A7 · microG
 
-Apache-2.0 replacement for Google services, for people who want no Google; needs signature spoofing in the image.
+Apache-2.0 replacement for Google services (push, maps, location API; not banking, Wallet, DRM or anti-cheat), offered
+as an opt-in, off by default (approved by the maintainer 2026-12-08: extensions X10+, X11+, X3+/X6+ and exceptions
+M1–M7 of docs/proto/microg-eval.md §5; the earlier "none new" in the table was wrong). It needs one image patch (M1):
+LineageOS's built-in spoofing for microG works only on debuggable builds, ours gates it on `ro.lordos.microg`, which
+lord-droid writes on every start (1 only with the person's saved choice, else 0).
+
+1. M1 on a TEST image first: the property as lord-droid wrote it, its label, that no app uid can change it, then the
+   patched framework: spoofing for microG's two packages with the gate on, refused with it off, never for GsfProxy
+   (microG's key, not on the allowlist). `boot-check.sh --microg --microg-check yes|no` with microG's APKs and
+   `tests/microg/SigProbe.java` built with d8 next to the images.
+2. The store: microG's repository as a source (pinned `9BD06727…D14165`, only gms and vending), its hosts, the source
+   binding (M2) and the signer special case (index-v2's `signer` lists Google's certificate for those two).
+3. LordOS: admin.c `android-microg on|off` (M7), the card (M4), the background reason (M5), the network row (M6, needs
+   Android's container as a firewall app), Google Play exclusion (M3, with X14).
+4. e2e: push arriving with Android in the background, a Maps app, microG's Self-Check, removal leaving nothing; §6
+   measurements; Claude Security on the patch and the verb.
 
 ## W1 · Wine (the first Windows stage)
 

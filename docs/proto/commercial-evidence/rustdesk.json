@@ -1,0 +1,59 @@
+{
+ "size": 28856494,
+ "sha256": "420c758a29844ea2449b0eaa630c77ace53cc6903a9e26e7d37b1e88588384a6",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86",
+     "subject": "CN=zhou huabing,OU=IT,O=carriez,L=singapore,ST=singapore,C=sg",
+     "key": "RSA-2048",
+     "notBefore": "2020-11-30"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86",
+     "subject": "CN=zhou huabing,OU=IT,O=carriez,L=singapore,ST=singapore,C=sg",
+     "key": "RSA-2048",
+     "notBefore": "2020-11-30"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 4072,
+  "versionName": "1.5.4",
+  "package": "com.carriez.flutter_hbb",
+  "minSdk": 22,
+  "targetSdk": 36
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "e92d44ba9b65003c7340683b0a9234f617c1b23a1dd90e89f7d04170b72bfc86",
+  "lineage": []
+ }
+}

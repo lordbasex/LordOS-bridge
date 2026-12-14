@@ -1,0 +1,47 @@
+{
+ "size": 63971891,
+ "sha256": "34deb2d0bce0f1b0b52de46d228f5509b61cba3f08adf1878fdcca71ade8d45b",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "f2a0ecf70686447d1d6c6cbbf58c42890500ccf41af372ae2099303980824edd",
+     "subject": "CN=Niels Andriesse,O=Loki Project,L=Melbourne,ST=Victoria,C=AU",
+     "key": "RSA-2048",
+     "notBefore": "2019-07-31"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1
+   }
+  ],
+  "other_ids": [
+   "0x504b4453",
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "x86_64"
+ ],
+ "v1": false,
+ "manifest": {
+  "versionCode": 4574,
+  "versionName": "1.33.9",
+  "package": "network.loki.messenger",
+  "minSdk": 26,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v2",
+  "sha256": "f2a0ecf70686447d1d6c6cbbf58c42890500ccf41af372ae2099303980824edd",
+  "lineage": []
+ }
+}

@@ -1,0 +1,112 @@
+{
+ "size": 48241627,
+ "sha256": "0d667fe5d929563e1c8b26a9c5082f2e8921817a818337c20268c11d16016d67",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "74dc8452007ccdfefc366b65ad5361a255745d1f962a3565e6cf0f78762db316",
+     "subject": "CN=philandro Software GmbH,O=philandro Software GmbH,L=Stuttgart,ST=BW,C=DE",
+     "key": "RSA-4096",
+     "notBefore": "2016-10-17"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3.1": [
+   {
+    "cert": {
+     "sha256": "c4f5781df5c7f28e8167d7e69bede8aea687da8e8d0ba4bc5fb7b238cc0f8ff5",
+     "subject": "CN=AnyDesk Software GmbH,O=AnyDesk Software GmbH,L=Stuttgart,ST=BW,C=DE",
+     "key": "RSA-4096",
+     "notBefore": "2024-06-21"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     33,
+     2147483647
+    ],
+    "attrs": [
+     "0x3ba06f8c"
+    ],
+    "lineage": {
+     "version": 1,
+     "nodes": [
+      {
+       "sha256": "74dc8452007ccdfefc366b65ad5361a255745d1f962a3565e6cf0f78762db316",
+       "subject": "CN=philandro Software GmbH,O=philandro Software GmbH,L=Stuttgart,ST=BW,C=DE",
+       "key": "RSA-4096",
+       "notBefore": "2016-10-17",
+       "flags": 23,
+       "link_sigalg": null,
+       "next_sigalg": "0x104"
+      },
+      {
+       "sha256": "c4f5781df5c7f28e8167d7e69bede8aea687da8e8d0ba4bc5fb7b238cc0f8ff5",
+       "subject": "CN=AnyDesk Software GmbH,O=AnyDesk Software GmbH,L=Stuttgart,ST=BW,C=DE",
+       "key": "RSA-4096",
+       "notBefore": "2024-06-21",
+       "flags": 23,
+       "link_sigalg": "0x104",
+       "next_sigalg": "0x0"
+      }
+     ],
+     "links_verified": true
+    }
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "74dc8452007ccdfefc366b65ad5361a255745d1f962a3565e6cf0f78762db316",
+     "subject": "CN=philandro Software GmbH,O=philandro Software GmbH,L=Stuttgart,ST=BW,C=DE",
+     "key": "RSA-4096",
+     "notBefore": "2016-10-17"
+    },
+    "sigalg": "0x104",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     32
+    ],
+    "attrs": [
+     "0x559f8b02"
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 90100,
+  "versionName": "9.1.0",
+  "package": "com.anydesk.anydeskandroid",
+  "minSdk": 21,
+  "targetSdk": 37
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v3.1",
+  "sha256": "c4f5781df5c7f28e8167d7e69bede8aea687da8e8d0ba4bc5fb7b238cc0f8ff5",
+  "lineage": [
+   "74dc8452007ccdfefc366b65ad5361a255745d1f962a3565e6cf0f78762db316",
+   "c4f5781df5c7f28e8167d7e69bede8aea687da8e8d0ba4bc5fb7b238cc0f8ff5"
+  ]
+ }
+}

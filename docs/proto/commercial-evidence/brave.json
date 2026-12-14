@@ -1,0 +1,67 @@
+{
+ "size": 406839521,
+ "sha256": "297742e1e69d3ae8c49bbe0e943eb2a179d014108fb59ab64fd24d9b434933d5",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac",
+     "subject": "CN=Chris Lacy,OU=Digital Ashes,O=Digital Ashes,L=Brisbane,ST=Qld,C=AU",
+     "key": "RSA-2048",
+     "notBefore": "2014-02-24"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac",
+     "subject": "CN=Chris Lacy,OU=Digital Ashes,O=Digital Ashes,L=Brisbane,ST=Qld,C=AU",
+     "key": "RSA-2048",
+     "notBefore": "2014-02-24"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 430006208,
+  "versionName": "1.100.62",
+  "package": "com.brave.browser",
+  "minSdk": 29,
+  "targetSdk": 36
+ },
+ "gms_strings": [
+  "com.google.android.c2dm.intent.RECEIVE",
+  "com.google.android.c2dm.permission.RECEIVE",
+  "com.google.android.c2dm.permission.SEND",
+  "com.google.android.gms.permission.INTERNAL_BROADCAST",
+  "com.google.android.gms.version",
+  "com.google.android.play.core.common.PlayCoreDialogWrapperActivity",
+  "com.google.firebase.MESSAGING_EVENT"
+ ],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "9c2db70513515fdbfbbc585b3edf3d7123d4dc67c94ffd306361c1d79bbf18ac",
+  "lineage": []
+ }
+}

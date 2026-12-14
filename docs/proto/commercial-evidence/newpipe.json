@@ -1,0 +1,62 @@
+{
+ "size": 16980865,
+ "sha256": "0ab2b9b5103bd3173cb4540f9a2fe660d93a44ac17254e7d13b26d1d8f012192",
+ "signing": {
+  "v2": [
+   {
+    "cert": {
+     "sha256": "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+     "subject": "CN=Christian Schabesberger,C=DE",
+     "key": "RSA-2048",
+     "notBefore": "2017-04-13"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "attrs": [
+     "0xbeeff00d"
+    ]
+   }
+  ],
+  "v3": [
+   {
+    "cert": {
+     "sha256": "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+     "subject": "CN=Christian Schabesberger,C=DE",
+     "key": "RSA-2048",
+     "notBefore": "2017-04-13"
+    },
+    "sigalg": "0x103",
+    "digest_verified": true,
+    "ncerts": 1,
+    "sdk": [
+     24,
+     2147483647
+    ]
+   }
+  ],
+  "other_ids": [
+   "0x42726577"
+  ]
+ },
+ "abis": [
+  "arm64-v8a",
+  "armeabi-v7a",
+  "x86",
+  "x86_64"
+ ],
+ "v1": true,
+ "manifest": {
+  "versionCode": 1017,
+  "versionName": "0.29.3",
+  "package": "org.schabi.newpipe",
+  "minSdk": 23,
+  "targetSdk": 35
+ },
+ "gms_strings": [],
+ "sdk36_signer": {
+  "scheme": "v3",
+  "sha256": "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+  "lineage": []
+ }
+}
