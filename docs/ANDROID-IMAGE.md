@@ -849,3 +849,24 @@ LordOS windows; Level did. The cause was Android 17's client surfaces (vendor/li
 missed it because it checked only Android's freeform task; it now also requires the hwcomposer's toplevel for
 F-Droid's task ("F-Droid toplevel"). Build 14 passes it fresh and warm, and VLC, installed through the Store chain,
 opens as a LordOS window.
+
+### 11.6 arm64 (plan; not in this release)
+
+Android ships on PCs (amd64) only in this release; arm64 comes in a later one. Neither the 23.2 nor the 24.0 image has
+been built for arm64: our product is `lordos_android_x86_64` only. What arm64 needs:
+
+- **Product.** A `lordos_android_arm64` product: ours, on Waydroid's `waydroid_arm64_only` board (64-bit only, as on
+  x86_64). Its Mesa list already has the Raspberry Pi 5's drivers (gallium `v3d` and `vc4`, Vulkan `broadcom`).
+- **Scripts.** `build.sh` and `build-host.sh` name the product (`lordos_android_x86_64`, also in `LINEAGE_BUILD` and in
+  the boot animation's device folder); they take it as a parameter.
+- **Tree and patches.** The same `src-lineage-24.0` tree and the same patches: every one in §11.3 is
+  architecture-neutral, and alsa-lib 0001 already covers `lib64` on every 64-bit ABI. A second product has its own
+  out folder in the same tree.
+- **Build.** Cross-compiled on the same x86-64 build host, no arm64 machine needed. Estimate: 3–5 h for the first
+  build at `-j10` (a first 24.0 x86_64 build took 136 min at the old, higher limits), about 40 min for an incremental
+  one; about 120 GB more disk.
+- **Host.** The LordOS Raspberry Pi kernel (6.18, `rpi-2712`) has binder and binderfs built in. It uses **16 KB
+  pages** (`CONFIG_ARM64_16K_PAGES`). Android 17's own arm64 userspace is 16 KB-ready, but apps whose native
+  libraries are aligned to 4 KB need Android's page-size compatibility mode, and the reports of Waydroid on a Pi 5 are
+  with 4 KB kernels. This is tested on a real Pi 5 before any claim; there is no arm64 test VM.
+- **lord-droid** is built and tested on arm64 too.
