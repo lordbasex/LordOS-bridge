@@ -276,9 +276,11 @@ package. The monthly security merge is a standing cost (about 1 h a month at our
 **Android 17 (LineageOS 24.0): port in progress** (branch `image/lineage-24`, docs/ANDROID-IMAGE.md §11). Waydroid has no
 lineage-24 line, so its 23.2 patches are rebased onto LineageOS 24.0 in our fork `lordbasex/android_vendor_waydroid`
 (`lordos/lineage-24.0`, crediting WayDroid-ATV's Android 17 work); our own patches are in `patches/lineage-24.0/`. The
-host-kernel check found no blocker for Debian's 6.12. The TEST build is being completed (Soong and Kati pass; compile
-errors fixed as they come), then boot-check on its own test VM. 23.2 stays the main image until 24.0 passes the same
-tests.
+host-kernel check found no blocker for Debian's 6.12. The TEST image (build 14, 2026-12-13) passes every boot-check on
+its own test VM, fresh and warm, with the same cases as 23.2: network, LordOS windows for F-Droid, Level, NewPipe and
+VLC, the Store install chain, the busy-compositor, freezer and SystemUI cases, and the locale. Five Android 17 changes
+needed new patches (legacy gralloc, the Connectivity ring buffers and Tethering kernel stats without BPF, the task HAL's
+transaction codes, client surfaces). QA on LordOS continues; 23.2 stays the main image until that pass ends.
 
 ## A6 · VM-grade isolation
 
