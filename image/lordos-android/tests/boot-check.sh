@@ -59,6 +59,9 @@ lshot() { [ -f "$UI" ] && [ -S "$LSOCK" ] && timeout -k 5 30 python3 -I "$UI" "$
           && log "LordOS screenshot lordos-$1.png" || true; }
 coord() { echo "$(date) image-build: $*" | as_person sh -c 'cat >> "$1"' _ "$COORD"; }
 sh_() { "$LD" shell "$U" "$@" 2>/dev/null; }
+# A marker in Android's log, and the log since the last one with that name (case-local log, whatever the clocks say)
+mark() { sh_ log -t LordOSCheck "mark $1" > /dev/null 2>&1 || true; }
+since() { sh_ logcat -d | awk -v m="LordOSCheck: mark $1" 'index($0, m) { n = NR; delete L } { L[NR] = $0 } END { for (i = n; i <= NR; i++) if (i in L) print L[i] }'; }
 [ ! -e "$HOMEDIR/COORD-droid-busy" ] || { echo "another agent holds $HOMEDIR/COORD-droid-busy; not touching Android" >&2; exit 3; }
 [ -x "$LD" ] || { echo "$LD missing (build-host.sh test-boot installs it)" >&2; exit 2; }
 
@@ -413,40 +416,52 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                     sh_ dumpsys activity activities > "$RES/activities-windowprobe.txt" 2>/dev/null || true
                     awk -v a="$1" '/^ *\* Task\{/ { t = ($0 ~ ("A=[0-9]+:" a "[ }]")); if (t) { id = $0; sub(/.*Task\{[0-9a-f]* #/, "", id); sub(/ .*/, "", id)
                             m = ($0 ~ /mode=freeform/) ? "freeform" : "other" } }
-                        t && /mBounds=Rect\(/ { b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/[^0-9-]+/, " ", b); print id, m, b; exit }' \
+                        t && /mBounds=Rect\(/ { b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/ - /, " ", b); gsub(/[^0-9-]+/, " ", b); print id, m, b; exit }' \
                         "$RES/activities-windowprobe.txt"
                 }
-                WT=$(sh_ date +'%m-%d %H:%M:%S.000' | tr -d '\r')
+                mark windowprobe
                 "$LD" app "$U" launch $PKGW > "$RES/windowprobe.txt" 2>&1 || true
                 sleep 10
                 set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
                 WID=$1 WM=$2 WW=$(( $5 - $3 )) WH=$(( $6 - $4 ))
-                if [ "$WM" = freeform ]; then
+                since windowprobe > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
+                # the policy decides at every launch; whether the task then stays freeform depends on the desk's
+                # state, so the decision itself is checked too
+                INC=$(grep -cE "handleIncompatibleTaskLaunch taskId=$WID |windowprobe.*exempt from desktop" "$RES/logcat-windowprobe.txt" || true)
+                if [ "$WM" = freeform ] && [ "${INC:-0}" = 0 ]; then
                     log "PASS transparent start: WindowProbe (transparent first activity) in a freeform task, ${WW}x${WH}"
-                    NW=$(( WW - 160 )) NH=$(( WH - 100 ))
+                    NW=$(( WW - 160 )) NH=$(( WH - 100 )); [ $NW -lt 400 ] && NW=400; [ $NH -lt 300 ] && NH=300
                     "$LD" app "$U" resize $PKGW $NW $NH >> "$RES/windowprobe.txt" 2>&1 || true
                     sleep 5
                     set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
                     RW=$(( $5 - $3 )) RH=$(( $6 - $4 ))
-                    sh_ logcat -d -T "'$WT'" > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
+                    since windowprobe > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
                     REF=$(grep -c "resizeTask not allowed on task=Task{[0-9a-f]* #$WID " "$RES/logcat-windowprobe.txt" || true)
                     APP=$(grep -o 'WindowProbe: size main [0-9]*x[0-9]*' "$RES/logcat-windowprobe.txt" | tail -1 | sed 's/.* //')
                     HW=$(grep -o "hwcomposer: task $WID: window [0-9]*x[0-9]*" "$RES/logcat-windowprobe.txt" | tail -1 | sed 's/.* //')
                     if [ "${REF:-0}" = 0 ] && [ "$RW" = "$NW" ] && [ "$RH" = "$NH" ] && [ -n "$HW" ] && [ "$HW" = "${NW}x${NH}" ]; then
                         log "PASS transparent start resize: ${WW}x${WH} -> ${RW}x${RH} accepted; the app lays out at ${APP:-?}, the LordOS window is $HW"
                     else log "FAIL transparent start resize: asked ${NW}x${NH}, task ${RW}x${RH}, refusals ${REF:-?}, app ${APP:-?}, LordOS window ${HW:-none}"; fi
-                else log "FAIL transparent start: WindowProbe's task is not freeform (${WM}, ${WW}x${WH}; task ${WID})"; fi
+                else log "FAIL transparent start: WindowProbe's task ${WID}: ${WM}, ${WW}x${WH}; Android took it for a desktop-incompatible task ${INC:-?} time(s)"; fi
                 sh_ am force-stop $PKGW > /dev/null 2>&1 || true
                 # portrait only and resizeableActivity=false: Android's desktop still gives it a freeform window, sized
                 # for its orientation, and letterboxes the app when the window is resized
                 sh_ am start -n $PKGW/.FixedActivity > /dev/null 2>&1 || true
                 sleep 8
                 set -- $(wtask 'org\.lordos\.test\.windowprobe\.fixed') x x 0 0 0 0
-                FM=$2 FL=$3 FTp=$4 FR=$5 FB_=$6 FW=$(( $5 - $3 )) FH=$(( $6 - $4 ))
+                FID=$1 FM=$2 FL=$3 FTp=$4 FR=$5 FB_=$6 FW=$(( $5 - $3 )) FH=$(( $6 - $4 ))
                 DSZ=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
                 set -- $DSZ 0 0
+                # and a resize: Android accepts it for a freeform task and letterboxes the app inside
+                mark windowfixed
+                sh_ am task resize "$FID" "$FL" "$FTp" $(( FL + 480 )) $(( FTp + 520 )) >> "$RES/windowprobe.txt" 2>&1 || true
+                sleep 4
+                since windowfixed > "$RES/logcat-windowfixed.txt" 2>/dev/null || true
+                FREF=$(grep -c 'resizeTask not allowed' "$RES/logcat-windowfixed.txt" || true)
                 if [ "$FM" = freeform ] && [ "$FL" -ge 0 ] && [ "$FTp" -ge 0 ] && [ "$FR" -le "$1" ] && [ "$FB_" -le "$2" ] && [ "$FW" -ge 220 ] && [ "$FH" -ge 220 ]; then
-                    log "PASS fixed window: portrait-only, not resizable app in a freeform task ${FW}x${FH} inside the $1x$2 display ($( [ "$FH" -gt "$FW" ] && echo portrait || echo landscape))"
+                    log "PASS fixed window: portrait-only, not resizable app in a freeform task ${FW}x${FH} inside the $1x$2 display ($( [ "$FH" -gt "$FW" ] && echo portrait || echo landscape)); resize refusals ${FREF:-?}"
+                    set -- $(wtask 'org\.lordos\.test\.windowprobe\.fixed') x x 0 0 0 0
+                    echo "  fixed after a resize to 480x520: task $(( $5 - $3 ))x$(( $6 - $4 )), app $(grep -o 'WindowProbe: size fixed [0-9]*x[0-9]*' "$RES/logcat-windowfixed.txt" | tail -1 | sed 's/.* //')" | tee -a "$RES/summary.txt"
                 else log "FAIL fixed window: mode ${FM}, bounds ${FL},${FTp} ${FW}x${FH} on a $1x$2 display"; fi
                 sh_ logcat -d | grep -o 'WindowProbe: size fixed [0-9]*x[0-9]*' | tail -1 | sed 's/^/  fixed: /' | tee -a "$RES/summary.txt" || true
                 sh_ am force-stop $PKGW > /dev/null 2>&1 || true
@@ -546,7 +561,7 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                     | tr -d '\r' | sed -n 's|/.*||p' | grep -vE '^(org\.lordos\.|com\.android\.settings$)' | sort -u | head -7)
                 TL0=$(sh_ logcat -d | grep -c 'creating toplevel' || true)
                 # earlier cases (Level 300 s) may have reconnected already: count only what this case adds
-                BT=$(sh_ date +'%m-%d %H:%M:%S.000' | tr -d '\r')
+                mark busy
                 ( for n in 1 2 3 4; do kill -STOP "$LS"; sleep 2; kill -CONT "$LS"; sleep 1; done ) &
                 for pkg in $APPS; do "$LD" app "$U" launch "$pkg" >> "$RES/busy.txt" 2>&1 & sleep 1; done
                 wait
@@ -555,7 +570,7 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 "$LD" app "$U" launch com.android.settings >> "$RES/busy.txt" 2>&1 || true
                 sleep 8
                 sh_ logcat -d > "$RES/logcat-busy.txt" 2>/dev/null || true
-                sh_ logcat -d -T "'$BT'" > "$RES/logcat-busy-case.txt" 2>/dev/null || true
+                since busy > "$RES/logcat-busy-case.txt" 2>/dev/null || true
                 ERR=$(grep -cE 'Error sending request|Wayland client was disconnected|rebound wayland globals|display in error' "$RES/logcat-busy-case.txt" || true)
                 TL1=$(grep -c 'creating toplevel' "$RES/logcat-busy.txt" || true)
                 if [ "${ERR:-0}" = 0 ] && [ "${TL1:-0}" -gt "${TL0:-0}" ]; then
