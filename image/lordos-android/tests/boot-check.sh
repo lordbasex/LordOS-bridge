@@ -399,6 +399,60 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                       else print "PASS windows: " n " freeform windows inside the " d[1] "x" d[2] " display" (host != "" ? "; sized by the LordOS session:" host : "") }
             ' "$RES/activities-2.txt" | while read -r line; do log "$line"; done
             sh_ logcat -d | grep -E 'first frame|opened at .* display: asking for|the host asked for|resizeTask .* not done' | sed 's/^/  fit: /' | tee -a "$RES/summary.txt" || true
+            # A transparent start activity (LordOS QA 2026-12-13, r15e: VLC's StartActivity, an app asking for
+            # SYSTEM_ALERT_WINDOW): Android's desktop took it for a system modal, the task stayed fullscreen and every
+            # resizeTask was refused (frameworks/base 0006). WindowProbe opens the same way: its task must be freeform,
+            # a resize through LordOS's hook (lord-droid app resize, N2) must be accepted and reach the app and the
+            # LordOS window (hwcomposer 0016 logs "task <id>: window WxH"). Then its portrait-only, not resizable
+            # window must still be a freeform window inside the display. Needs WindowProbe.apk next to this script.
+            windowprobe_case() {   # a function: its set -- leaves the script's arguments alone
+                PKGW=org.lordos.test.windowprobe
+                "$LD" shell "$U" 'cat > /data/local/tmp/wp.apk' < "$HERE/WindowProbe.apk" 2>/dev/null
+                sh_ pm install -r /data/local/tmp/wp.apk > "$RES/windowprobe-install.txt" 2>&1 || true
+                wtask() {   # <affinity regex> -> "id mode left top right bottom" of that app's task
+                    sh_ dumpsys activity activities > "$RES/activities-windowprobe.txt" 2>/dev/null || true
+                    awk -v a="$1" '/^ *\* Task\{/ { t = ($0 ~ ("A=[0-9]+:" a "[ }]")); if (t) { id = $0; sub(/.*Task\{[0-9a-f]* #/, "", id); sub(/ .*/, "", id)
+                            m = ($0 ~ /mode=freeform/) ? "freeform" : "other" } }
+                        t && /mBounds=Rect\(/ { b = $0; sub(/.*mBounds=Rect\(/, "", b); sub(/\).*/, "", b); gsub(/[^0-9-]+/, " ", b); print id, m, b; exit }' \
+                        "$RES/activities-windowprobe.txt"
+                }
+                WT=$(sh_ date +'%m-%d %H:%M:%S.000' | tr -d '\r')
+                "$LD" app "$U" launch $PKGW > "$RES/windowprobe.txt" 2>&1 || true
+                sleep 10
+                set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
+                WID=$1 WM=$2 WW=$(( $5 - $3 )) WH=$(( $6 - $4 ))
+                if [ "$WM" = freeform ]; then
+                    log "PASS transparent start: WindowProbe (transparent first activity) in a freeform task, ${WW}x${WH}"
+                    NW=$(( WW - 160 )) NH=$(( WH - 100 ))
+                    "$LD" app "$U" resize $PKGW $NW $NH >> "$RES/windowprobe.txt" 2>&1 || true
+                    sleep 5
+                    set -- $(wtask 'org\.lordos\.test\.windowprobe') x x 0 0 0 0
+                    RW=$(( $5 - $3 )) RH=$(( $6 - $4 ))
+                    sh_ logcat -d -T "'$WT'" > "$RES/logcat-windowprobe.txt" 2>/dev/null || true
+                    REF=$(grep -c "resizeTask not allowed on task=Task{[0-9a-f]* #$WID " "$RES/logcat-windowprobe.txt" || true)
+                    APP=$(grep -o 'WindowProbe: size main [0-9]*x[0-9]*' "$RES/logcat-windowprobe.txt" | tail -1 | sed 's/.* //')
+                    HW=$(grep -o "hwcomposer: task $WID: window [0-9]*x[0-9]*" "$RES/logcat-windowprobe.txt" | tail -1 | sed 's/.* //')
+                    if [ "${REF:-0}" = 0 ] && [ "$RW" = "$NW" ] && [ "$RH" = "$NH" ] && [ -n "$HW" ] && [ "$HW" = "${NW}x${NH}" ]; then
+                        log "PASS transparent start resize: ${WW}x${WH} -> ${RW}x${RH} accepted; the app lays out at ${APP:-?}, the LordOS window is $HW"
+                    else log "FAIL transparent start resize: asked ${NW}x${NH}, task ${RW}x${RH}, refusals ${REF:-?}, app ${APP:-?}, LordOS window ${HW:-none}"; fi
+                else log "FAIL transparent start: WindowProbe's task is not freeform (${WM}, ${WW}x${WH}; task ${WID})"; fi
+                sh_ am force-stop $PKGW > /dev/null 2>&1 || true
+                # portrait only and resizeableActivity=false: Android's desktop still gives it a freeform window, sized
+                # for its orientation, and letterboxes the app when the window is resized
+                sh_ am start -n $PKGW/.FixedActivity > /dev/null 2>&1 || true
+                sleep 8
+                set -- $(wtask 'org\.lordos\.test\.windowprobe\.fixed') x x 0 0 0 0
+                FM=$2 FL=$3 FTp=$4 FR=$5 FB_=$6 FW=$(( $5 - $3 )) FH=$(( $6 - $4 ))
+                DSZ=$(sh_ wm size | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+                set -- $DSZ 0 0
+                if [ "$FM" = freeform ] && [ "$FL" -ge 0 ] && [ "$FTp" -ge 0 ] && [ "$FR" -le "$1" ] && [ "$FB_" -le "$2" ] && [ "$FW" -ge 220 ] && [ "$FH" -ge 220 ]; then
+                    log "PASS fixed window: portrait-only, not resizable app in a freeform task ${FW}x${FH} inside the $1x$2 display ($( [ "$FH" -gt "$FW" ] && echo portrait || echo landscape))"
+                else log "FAIL fixed window: mode ${FM}, bounds ${FL},${FTp} ${FW}x${FH} on a $1x$2 display"; fi
+                sh_ logcat -d | grep -o 'WindowProbe: size fixed [0-9]*x[0-9]*' | tail -1 | sed 's/^/  fixed: /' | tee -a "$RES/summary.txt" || true
+                sh_ am force-stop $PKGW > /dev/null 2>&1 || true
+            }
+            if [ -f "$HERE/WindowProbe.apk" ]; then windowprobe_case
+            else log "SKIP transparent start: needs WindowProbe.apk here"; fi
             # SystemUI restarting with freeform windows open (as after a crash, or when it starts late on a first
             # boot): WM Shell gets the existing freeform tasks before its desk exists, and must not crash
             # ("Expected desk in display: 0", wmshell.main, QA 2026-12-13)

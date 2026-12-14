@@ -1,0 +1,20 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: log the LordOS window size when a task's size changes
+
+apply_task_frame gives the task's size to the LordOS window (viewport and xdg window geometry) without a word,
+so a test could not see a resize reach the host toplevel. It now logs "task <id>: window <w>x<h>" on each size
+change (not on moves). boot-check's transparent-start case uses it.
+---
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1508,6 +1508,10 @@
+     const int32_t h = (int32_t)ceil(window->frame_h / scale);
+     if (w <= 0 || h <= 0)
+         return;
++    /* The LordOS window's size follows the task's: logged on each size change
++     * (not on moves), so a test can see a resize reach the host toplevel. */
++    if (window->frame_w != window->applied_w || window->frame_h != window->applied_h)
++        ALOGI("task %s: window %dx%d", window->taskID.c_str(), w, h);
+     if (window->viewport)
+         wp_viewport_set_destination(window->viewport, w, h);
+     if (window->xdg_surface)
