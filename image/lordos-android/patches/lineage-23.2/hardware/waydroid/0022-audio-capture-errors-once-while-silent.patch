@@ -1,0 +1,90 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] audio: capture errors logged once, not every second while the microphone is not lent
+
+With capture unopenable (the person has not lent the microphone) hardware/waydroid 0018 retries the open
+once a second, and each try logged "audio_hw_primary: Error setting HW params." (LordOS QA, 24.0 build
+16). The errors of start_input_stream are logged when capture first fails and at verbose level while it
+stays silent.
+---
+diff --git a/audio/audio_hw.c b/audio/audio_hw.c
+index 9578122..2709e4b 100644
+--- a/audio/audio_hw.c
++++ b/audio/audio_hw.c
+@@ -532,6 +532,10 @@ static int out_get_next_write_timestamp(const struct audio_stream_out *stream,
+ /** audio_stream_in implementation **/
+ 
+ /* must be called with hw device and input stream mutexes locked */
++/* capture errors: once, not once a second while the capture stays unopenable (silent, retried every second:
++ * the person has not lent the microphone) */
++#define CAPTURE_ERR(in, ...) do { if ((in)->silent) ALOGV(__VA_ARGS__); else ALOGE(__VA_ARGS__); } while (0)
++
+ static int start_input_stream(struct alsa_stream_in *in)
+ {
+     struct alsa_audio_device *adev = in->dev;
+@@ -548,7 +552,7 @@ static int start_input_stream(struct alsa_stream_in *in)
+                 in->pcm = NULL;
+             }
+             if (--pcm_retry_count == 0) {
+-                ALOGE("Failed to open pcm_in after %d tries", PCM_OPEN_RETRIES);
++                CAPTURE_ERR(in, "Failed to open pcm_in after %d tries", PCM_OPEN_RETRIES);
+                 adev->active_input = NULL;
+                 return -ENODEV;
+             }
+@@ -560,49 +564,49 @@ static int start_input_stream(struct alsa_stream_in *in)
+ 
+     snd_pcm_hw_params_alloca(&hwparams);
+     if (snd_pcm_hw_params_any(in->pcm, hwparams) < 0) {
+-        ALOGE("Can not configure this PCM device.");
++        CAPTURE_ERR(in, "Can not configure this PCM device.");
+         adev->active_input = NULL;
+         return -ENODEV;
+     }
+ 
+     if (snd_pcm_hw_params_set_access(in->pcm, hwparams, SND_PCM_ACCESS_RW_INTERLEAVED) < 0) {
+-        ALOGE("Error setting access.\n");
++        CAPTURE_ERR(in, "Error setting access.\n");
+         adev->active_input = NULL;
+   	    return -ENODEV;
+     }
+ 
+     if (snd_pcm_hw_params_set_format(in->pcm, hwparams, in->config.format) < 0) {
+-        ALOGE("Error setting format.\n");
++        CAPTURE_ERR(in, "Error setting format.\n");
+         adev->active_input = NULL;
+   	    return -ENODEV;
+     }
+ 
+     if (snd_pcm_hw_params_set_rate_near(in->pcm, hwparams, &in->config.rate, 0) < 0) {
+-        ALOGE("Error setting rate.\n");
++        CAPTURE_ERR(in, "Error setting rate.\n");
+         adev->active_input = NULL;
+   	    return -ENODEV;
+     }
+ 
+     if (snd_pcm_hw_params_set_channels(in->pcm, hwparams, in->config.channels) < 0) {
+-        ALOGE("Error setting channels.\n");
++        CAPTURE_ERR(in, "Error setting channels.\n");
+         adev->active_input = NULL;
+   	    return -ENODEV;
+     }
+ 
+     if (snd_pcm_hw_params(in->pcm, hwparams) < 0) {
+-        ALOGE("Error setting HW params.");
++        CAPTURE_ERR(in, "Error setting HW params.");
+         adev->active_input = NULL;
+         return -ENODEV;
+     }
+ 
+     if (snd_pcm_prepare(in->pcm) < 0) {
+-       ALOGE("Can not prepare this PCM device.");
++       CAPTURE_ERR(in, "Can not prepare this PCM device.");
+         adev->active_input = NULL;
+         return -ENODEV;
+     }
+ 
+     if (snd_pcm_state(in->pcm) != SND_PCM_STATE_PREPARED) {
+-        ALOGE("cannot open pcm_in driver");
++        CAPTURE_ERR(in, "cannot open pcm_in driver");
+         snd_pcm_close(in->pcm);
+         in->pcm = NULL;
+         adev->active_input = NULL;
