@@ -160,6 +160,9 @@ collect_diag() {
 finish() {
     set +e
     collect_diag
+    # the probes leave the test /data with the run: kept (--keep, or the /data a --warm run reuses) they showed in
+    # LordOS's launcher, and LordOS can't remove them (org.lordos.* is refused as part of the system image)
+    for p in crashprobe mediaprobe shareprobe windowprobe; do timeout -k 2 10 "$LD" shell "$U" pm uninstall org.lordos.test.$p > /dev/null 2>&1; done
     restore
     rm -f "$RES/F-Droid.apk"
     echo "results in $HERE/results-$STAMP" | tee -a "$RES/summary.txt"
@@ -400,6 +403,79 @@ if [ -f "$HERE/MediaProbe.apk" ]; then
         *) log "FAIL media record, microphone not lent: ${MR:-no result in 40 s}" ;;
     esac
     sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+    # Microphone lent, taken back, recorded again (LordOS QA 2026-12-14, "stop failed"): once in a while the first
+    # capture open after the take-back blocked ~9.7 s, MediaRecorder's stop waited on it and failed. Each round: lend,
+    # record 3 s, take the microphone back mid-recording, wait for that result (even rounds: then SoundPool and the
+    # H.264 codec, as in the failed runs), then after 0-2.5 s (the proxy reads
+    # the microphone flag once a second) record again without it: that record must give ~3 s of silence and return
+    # in time, and no binder call may wait on the HAL for seconds. A round that hangs gets the audio HAL's stacks
+    # (debuggerd -b) while it hangs. MIC_LOOPS sets the rounds (default 30, 0 skips); MIC_LOOP_ONLY=1 ends the run
+    # after this case (the exit trap restores the VM as always).
+    ml_wait() {   # ml_wait MARK MAXS -> the result line (empty when none); at 4 s still waiting: the audio processes'
+                  # stacks (debuggerd -b) and the host's I/O pressure, at most 3 times a run
+        mw=0
+        while [ $mw -lt $(($2 * 2)) ]; do
+            ML=$(since "$1" | grep -o "MediaProbe: record .*" | tail -1)
+            [ -n "$ML" ] && { echo "$ML"; return; }
+            if [ $mw -eq 8 ] && [ "${MLSTK:-0}" -lt 3 ]; then
+                MLSTK=$((${MLSTK:-0} + 1))
+                { date '+%T'; cat /proc/pressure/io 2>/dev/null; } >> "$RES/mic-loop-stacks-$1.txt"
+                for hp in $(sh_ ps -A -o PID,NAME | awk '/audio/ { print $1 }'); do
+                    sh_ debuggerd -b "$hp" >> "$RES/mic-loop-stacks-$1.txt" 2>&1 || true
+                done
+            fi
+            sleep 0.5; mw=$((mw + 1))
+        done
+    }
+    ml=0 mlbad=0 mlmax=0
+    while [ $ml -lt "${MIC_LOOPS:-30}" ]; do
+        ml=$((ml + 1))
+        "$LD" mic-on "$U" > /dev/null 2>&1 || true
+        sleep 2
+        mark "ml-a-$ml"
+        sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE record > /dev/null 2>&1 || true
+        sleep "$(awk -v i=$ml 'BEGIN { print 0.5 + (i % 5) * 0.5 }')"
+        "$LD" mic-off "$U" > /dev/null 2>&1 || true
+        RA=$(ml_wait "ml-a-$ml" 40)
+        sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+        # even rounds: SoundPool and the H.264 codec in between, as in the three runs that failed (playback and
+        # codec clients come and go just before the muted record)
+        if [ $((ml % 2)) = 0 ]; then
+            for bc in soundpool avc; do
+                mark "ml-$bc-$ml"
+                sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE $bc > /dev/null 2>&1 || true
+                bw=0; while [ $bw -lt 30 ] && ! since "ml-$bc-$ml" | grep -q "MediaProbe: $bc "; do sleep 0.5; bw=$((bw + 1)); done
+                sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+            done
+        fi
+        sleep "$(awk -v i=$ml 'BEGIN { print (i % 6) * 0.5 }')"
+        mark "ml-b-$ml"
+        t0=$(date +%s.%N)
+        sh_ am start -n $PKGM/.ProbeActivity --es org.lordos.test.mediaprobe.CASE record > /dev/null 2>&1 || true
+        RB=$(ml_wait "ml-b-$ml" 40)
+        el=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')
+        since "ml-a-$ml" > "$RES/logcat-mic-loop-$ml.txt" 2>/dev/null || true
+        sh_ am force-stop $PKGM > /dev/null 2>&1 || true
+        msb=$(printf '%s\n' "$RB" | sed -n 's/.* ms=\([0-9]*\).*/\1/p')
+        slow=$(sed -n '/LordOSCheck: mark ml-b-/,$p' "$RES/logcat-mic-loop-$ml.txt" | grep -oE 'Binder transaction to [^ ]+ code [0-9]+ took [0-9]+ms' \
+               | awk '{ v = $NF; sub(/ms/, "", v); if (v + 0 > 2000) print }' | head -1)
+        mlmax=$(awk -v a="$mlmax" -v b="$el" 'BEGIN { print (b > a) ? b : a }')
+        echo "round $ml: first ${RA#MediaProbe: record } | again ${RB#MediaProbe: record } in ${el} s${slow:+ | $slow}" >> "$RES/mic-loop.txt"
+        case $RB in
+            *"record ok"*) if [ "${msb:-0}" -lt 2500 ] || [ "${el%%.*}" -ge "${MIC_LOOP_MAX_S:-10}" ] || [ -n "$slow" ]; then
+                               mlbad=$((mlbad + 1)); log "  mic loop round $ml: ${msb:-?} ms recorded, returned in ${el} s${slow:+, $slow}"; fi ;;
+            *) mlbad=$((mlbad + 1)); log "  mic loop round $ml: ${RB:-no result in 40 s} (${el} s)${slow:+, $slow}" ;;
+        esac
+    done
+    if [ "${MIC_LOOPS:-30}" -gt 0 ]; then
+        if [ $mlbad -eq 0 ]; then log "PASS microphone taken back x$ml: every record after it returned ~3 s of silence in time (slowest ${mlmax} s), no binder call over 2 s"
+        else log "FAIL microphone taken back x$ml: $mlbad round(s) failed or slow (slowest ${mlmax} s; mic-loop.txt)"; fi
+    fi
+    if [ "${MIC_LOOP_ONLY:-0}" = 1 ]; then
+        NFAIL=$(grep -c ' FAIL ' "$RES/summary.txt" || true)
+        if [ "${NFAIL:-0}" -gt 0 ]; then log "RESULT (MIC_LOOP_ONLY): $NFAIL check(s) failed"; exit 1; fi
+        log "RESULT (MIC_LOOP_ONLY): all checks passed"; exit 0
+    fi
 else log "SKIP media: needs MediaProbe.apk here"; fi
 
 # Network, natively: netd's own rules and tables, no supervisor route (lord-droid runs with --native-route)
@@ -561,6 +637,60 @@ if as_person test -f "$HERE/F-Droid.apk" && as_person cat "$HERE/F-Droid.apk" > 
                 LF2=$(sed -n 's/^launch_failed=//p' "/run/lordos-android/$U/state" 2>/dev/null || true)
                 if [ "$ARC" = 0 ] && [ -z "$LF2" ]; then log "PASS next launch: exit 0, launch_failed cleared"
                 else log "FAIL next launch: exit $ARC, launch_failed='${LF2}'"; fi
+                # Android's own crash and ANR dialogs are off (LordOSHome sets hide_error_dialogs at every start): on a
+                # repeated crash "X keeps stopping" was drawn inside ANOTHER app's LordOS window and raised that app over
+                # LordOS's notice (Store e2e of C-1, 2026-12-14). DocumentsUI stays open; CrashProbe crashes three times
+                # (AppErrors: the 2nd quick crash marks it bad, the 3rd is "repeating" and gets "keeps stopping");
+                # then HangActivity stops responding to a key: no error dialog window, no "Showing crash dialog", the
+                # composer never asks the host to raise DocumentsUI's window, and Android closes the hung app itself.
+                sleep 2
+                HED=$(sh_ settings get global hide_error_dialogs | tr -d '\r')
+                DTASK=$(sh_ logcat -d | sed -n 's/.*creating toplevel task=\([0-9]*\) app=com\.android\.documentsui.*/\1/p' | tail -1)
+                crash3() {   # crash3 TAG: three crashes 2 s apart, then the dialog windows and "Showing crash dialog" lines
+                    mark "$1"
+                    for cn in 1 2 3; do "$LD" app "$U" launch $PKGC >> "$RES/crashprobe-$1.txt" 2>&1 || true; sleep 2; done
+                    sleep 3
+                    sh_ dumpsys window windows > "$RES/windows-$1.txt" 2>/dev/null || true
+                    since "$1" > "$RES/logcat-$1.txt" 2>/dev/null || true
+                    DLG=$(grep -cE 'Application Error|AppErrorDialog|Application Not Responding' "$RES/windows-$1.txt" || true)
+                    SHOWN=$(grep -c 'Showing crash dialog' "$RES/logcat-$1.txt" || true)
+                }
+                # DIALOG_AB=1 (an image without LordOSHome's setting): first the bug as it is, then the setting put by
+                # hand, to show that the setting alone removes the dialog. min_crash_interval 20 s (the launches are
+                # ~5 s apart, so the 2nd is still "quick" and the 3rd "repeating") and a 21 s gap, so the second series
+                # is judged afresh, as the first.
+                if [ "${DIALOG_AB:-0}" = 1 ] && [ "$HED" != 1 ]; then
+                    sh_ settings put global activity_manager_constants min_crash_interval=20000 > /dev/null 2>&1 || true
+                    crash3 crash-dialogs-before
+                    RB0=0
+                    [ -n "$DTASK" ] && RB0=$(grep -cE "asking the host to raise $DTASK( |\$)" "$RES/logcat-crash-dialogs-before.txt" || true)
+                    # the dialog lives ~1.5 s (the dump after the series may miss it): its log line and the raise count
+                    log "  DIALOG_AB without the setting: 'Showing crash dialog' ${SHOWN:-?}, dialog windows at the end ${DLG:-?}, raises of DocumentsUI ${RB0:-?}"
+                    sh_ settings put global hide_error_dialogs 1 > /dev/null 2>&1 || true
+                    HED=$(sh_ settings get global hide_error_dialogs | tr -d '\r')
+                    sleep 21
+                fi
+                crash3 crash-dialogs
+                RAISED=0
+                [ -n "$DTASK" ] && RAISED=$(grep -cE "asking the host to raise $DTASK( |\$)" "$RES/logcat-crash-dialogs.txt" || true)
+                [ "${DIALOG_AB:-0}" = 1 ] && sh_ settings delete global activity_manager_constants > /dev/null 2>&1 || true
+                if [ "$HED" = 1 ] && [ "${DLG:-0}" = 0 ] && [ "${SHOWN:-0}" = 0 ] && [ "${RAISED:-0}" = 0 ]; then
+                    log "PASS crash three times with another app open: no Android error dialog, DocumentsUI (task ${DTASK:-?}) not raised"
+                else log "FAIL crash three times with another app open: hide_error_dialogs=${HED:-?}, dialog windows ${DLG:-?}, 'Showing crash dialog' ${SHOWN:-?}, raises of DocumentsUI ${RAISED:-?}"; fi
+                mark anr
+                sh_ am start -n $PKGC/.HangActivity > /dev/null 2>&1 || true
+                sleep 3
+                for k in 1 2 3; do sh_ input keyevent KEYCODE_A > /dev/null 2>&1 || true; sleep 1; done
+                an=0; while [ $an -lt 30 ] && [ -n "$(sh_ pidof $PKGC)" ]; do sleep 1; an=$((an + 1)); done
+                sh_ dumpsys window windows > "$RES/windows-after-anr.txt" 2>/dev/null || true
+                since anr > "$RES/logcat-anr.txt" 2>/dev/null || true
+                ANR=$(grep -c "ANR in $PKGC" "$RES/logcat-anr.txt" || true)
+                ADLG=$(grep -cE 'Application Not Responding|AppNotRespondingDialog' "$RES/windows-after-anr.txt" || true)
+                ALIVE=$(sh_ pidof $PKGC | tr -d '\r')
+                if [ "${ANR:-0}" -ge 1 ] && [ "${ADLG:-0}" = 0 ] && [ -z "$ALIVE" ]; then
+                    log "PASS app not responding: Android declared the ANR, showed no dialog and closed the app (gone ${an} s after the last key)"
+                else log "FAIL app not responding: ANR lines ${ANR:-?}, dialog windows ${ADLG:-?}, still running '${ALIVE}'"; fi
+                sh_ am force-stop $PKGC > /dev/null 2>&1 || true
                 sh_ am force-stop com.android.documentsui > /dev/null 2>&1 || true
                 sh_ pm uninstall $PKGC > /dev/null 2>&1 || true
             else log "SKIP app closes as it opens: needs CrashProbe.apk here"; fi

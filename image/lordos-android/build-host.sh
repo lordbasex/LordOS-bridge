@@ -354,6 +354,10 @@ collect() {
             && file -b "$out/lordos-android-TEST-$f.img" | grep -q extents || die "$f.img is not ext4 (lord-droid needs ext4)"
     done
     check_flattened "$OUT" "$out"
+    # boot-check's probes go into the test /data at test time, never into an image (build.sh checks the release
+    # target-files the same way)
+    python3 -I "$HERE/tests/check-no-test-apps.py" "$OUT/system" "$OUT/vendor" "$OUT/product" "$OUT/system_ext" \
+        || die "a test probe is in the TEST image"
     echo "$LABEL: $PRODUCT-$VARIANT, test-keys, built on a shared host by build-host.sh" > "$out/README-TEST.txt"
     record "$out" "$OUT"
     ln -sfn "$out" "$DIST/latest-$BASE-TEST"
