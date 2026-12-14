@@ -30,7 +30,8 @@
 # Environment (defaults in brackets):
 #   BUILD_ROOT [/srv/lordos-android-build]   BASE [lineage-23.2]   VARIANT [userdebug]
 #   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
-#   JOBS [16] SYNC_JOBS [8]                       parallel build / network jobs
+#   JOBS [10] SYNC_JOBS [8]                       parallel build / network jobs (m -jJOBS, also siso/ninja)
+#   HIGHMEM_JOBS [2]                              high-memory jobs at once (r8 and other JVM jobs)
 #   CPUSET [0-7,10-17]                            CPUs the heavy steps are pinned to (taskset)
 #   CPU_QUOTA [1600%] MEM_HIGH [92G] MEM_MAX [100G] IO_WEIGHT [20]   the systemd user scope every heavy step runs in
 #   GUARD_METRIC [psi-others] PSI_MAX [20] PSI_RESUME [10] MIN_AVAIL_GB [24]   guard: freeze the scope while the
@@ -44,7 +45,7 @@
 #   VM_SRC [PROXMOX_HOST] VM_SRC_ID [148]             where vm-import copies the reference VM from
 #   VM_SRC_SSH [lbr-droid]                        the reference VM itself: vm-import pins its ssh host keys (the
 #                                                    copy has the same) for 127.0.0.1:$VM_SSH_PORT
-#   While the local test VM runs, a build gets CPUSET_VM [0-5,10-15], CPU_QUOTA_VM [1200%], JOBS_VM [12],
+#   While the local test VM runs, a build gets CPUSET_VM [0-5,10-15], CPU_QUOTA_VM [1200%], JOBS_VM [8],
 #   MEM_HIGH_VM [70G], MEM_MAX_VM [78G] instead (also applied live to a build that is already running).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -63,9 +64,12 @@ VARIANT=${VARIANT:-userdebug}
 PRODUCT=lordos_android_x86_64
 # Limits set explicitly in the environment are kept as they are, also while the local test VM runs
 USER_LIMITS="${JOBS:+JOBS }${CPUSET:+CPUSET }${CPU_QUOTA:+CPU_QUOTA }${MEM_HIGH:+MEM_HIGH }${MEM_MAX:+MEM_MAX }"
-# -j18 on the 16 pinned CPUs keeps them busy while some jobs wait on the disk (coordinator, 2026-12-07);
-# -j12 while the local test VM runs.
-JOBS=${JOBS:-18}
+# -j10, under nice 19 and idle I/O (scoped): a 24.0 build at -j18 put this desktop at load 110 on 20 cores with
+# r8/d8 JVMs while LordOS suites with timing checks ran (coordinator, 2026-12-14); a slower build is fine.
+# lunch_and also caps soong's Go threads (GOMAXPROCS) and the high-memory pool (r8 and other JVM jobs at once).
+# -j8 while the local test VM runs.
+JOBS=${JOBS:-10}
+HIGHMEM_JOBS=${HIGHMEM_JOBS:-2}
 SYNC_JOBS=${SYNC_JOBS:-8}
 CPU_QUOTA=${CPU_QUOTA:-1600%}
 MEM_HIGH=${MEM_HIGH:-92G}
@@ -93,7 +97,7 @@ VM_SRC_ID=${VM_SRC_ID:-148}
 VM_SRC_SSH=${VM_SRC_SSH:-lbr-droid}
 VM_UNIT=lordos-android-testvm
 VM_KEY=${VM_KEY:-$HOME/.ssh/id_ed25519}
-CPUSET_VM=${CPUSET_VM:-0-5,10-15} CPU_QUOTA_VM=${CPU_QUOTA_VM:-1200%} JOBS_VM=${JOBS_VM:-12}
+CPUSET_VM=${CPUSET_VM:-0-5,10-15} CPU_QUOTA_VM=${CPU_QUOTA_VM:-1200%} JOBS_VM=${JOBS_VM:-8}
 MEM_HIGH_VM=${MEM_HIGH_VM:-70G} MEM_MAX_VM=${MEM_MAX_VM:-78G}
 # The guest's host keys are pinned by vm-import (StrictHostKeyChecking=yes): a process that takes the port
 # before the VM does is refused, and vm_port_ours checks that the port belongs to the VM's qemu anyway.
@@ -296,6 +300,9 @@ lunch_and() {
         # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
         # lineage_*; ours is not, so say it is a Lineage build of this device.
         export LINEAGE_BUILD=lordos_android_x86_64
+        # the machine stays usable (see JOBS): soong's Go threads and the high-memory pool (r8 and the other
+        # JVM jobs that run many threads each); no _JAVA_OPTIONS (every java would print it, some steps parse that)
+        export GOMAXPROCS=$JOBS NINJA_HIGHMEM_NUM_JOBS=$HIGHMEM_JOBS
         echo \"OUT=\$OUT\" > '$STATE/out.env'
         $2
     "
