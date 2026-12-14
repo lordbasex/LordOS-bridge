@@ -269,11 +269,11 @@ if live_logcat > "$RES/logcat-boot.txt" 2>/dev/null && [ -s "$RES/logcat-boot.tx
 fi
 # A warm boot reopens nothing by itself: the last run's tasks (F-Droid, DocumentsUI, ... from the fresh run) are not
 # restored as windows (frameworks/base 0003; 5-6 windows came back at every start, LordOS QA B10). With --early,
-# DocumentsUI was opened in this boot on purpose.
+# DocumentsUI (and the desktop wallpaper task its freeform window brings) was opened in this boot on purpose.
 if [ "$WARM" = 1 ]; then
     sleep 5
     sh_ dumpsys activity recents > "$RES/recents-at-boot.txt" 2>/dev/null || true
-    EXCL='org\.lordos\.home|com\.android\.settings'; [ "$EARLY" = 1 ] && EXCL="$EXCL|com\.android\.documentsui"
+    EXCL='org\.lordos\.home|com\.android\.settings'; [ "$EARLY" = 1 ] && EXCL="$EXCL|com\.android\.documentsui|com\.android\.wm\.shell\.desktop_wallpaper"
     RT=$(grep -oE 'A=[0-9]+:[a-z][a-zA-Z0-9_.]+' "$RES/recents-at-boot.txt" | sed 's/^A=[0-9]*://' | grep -vE "^($EXCL)([.:]|\$)" | sort -u | tr '\n' ' ')
     if [ -z "$RT" ]; then log "PASS no task restore: no app task came back from the last run"
     else log "FAIL no task restore: restored at boot: $RT"; fi
