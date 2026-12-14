@@ -135,6 +135,16 @@ static long cgroup_read(const char *sub, const char *file) {
     return r > 0 ? atol(v) : -1;
 }
 
+/* LordOS pauses Android by freezing android/ alone (its admin action android-freeze writes android/cgroup.freeze), so
+ * this supervisor stays awake: a stop, ours or the one systemd sends at shutdown, thaws Android first (a frozen init
+ * never sees SIGTERM; systemd refuses to stop a unit frozen whole, ~90 s at reboot, LordOS ws244 e2e) */
+static int android_paused(void) { return cgroup_read("android", "cgroup.freeze") == 1; }
+static void android_thaw(void) {
+    char p[700];
+    snprintf(p, sizeof p, "%s/android/cgroup.freeze", cg_svc);
+    if (write_file(p, "0")) logf_("could not thaw Android: %s", strerror(errno));
+}
+
 static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg, int *code);
 static int open_shared_as_person(const DroidCfg *c, const char *unused);
 static int shared_ro;                      /* H: ~/Android up, but Android can't write (the person's group is shared) */
@@ -1342,7 +1352,9 @@ int droid_run(DroidCfg *c) {
         /* ~/Android's bind, looked at every 3 s while Android is ready and at once when its system services are back
          * (next_shared is reset then): gone means "off lost" in the state file, so LordOS tells the person instead
          * of showing a folder that no longer reaches Android (QA 2026-12-13, B3) */
-        if (launcher >= 0 && !stop_req && t >= next_shared) {
+        /* paused: nothing asks the frozen Android anything (the bind, its route, its outbox) until LordOS thaws it */
+        int paused = android_paused();
+        if (launcher >= 0 && !stop_req && !paused && t >= next_shared) {
             next_shared = t + 3;
             if (shared_probe(c, C) == 1) {
                 logf_("~/Android: the bind is gone (Android restarted its system services and unmounted it); not "
@@ -1350,7 +1362,7 @@ int droid_run(DroidCfg *c) {
                 write_state(c, C, t0, launcher);
             }
         }
-        if (c->net && !c->native_route && t >= next_net) {                /* Android re-provisions eth0: keep the route */
+        if (c->net && !c->native_route && !paused && t >= next_net) {                /* Android re-provisions eth0: keep the route */
             next_net = t + 10;
             int ok = net_fixup(C);
             if (ok != net_ok) logf_(ok ? "network: default route for Android set (table 999)" : "network: eth0 not ready");
@@ -1358,7 +1370,7 @@ int droid_run(DroidCfg *c) {
         }
         /* "Share → LordOS": a worker moves LordOSShareTarget's outbox into ~/Android/Received (received.c); one at a
          * time, so a large copy never holds this loop */
-        if (recv < 0 && launcher >= 0 && !stop_req && t >= next_recv) {
+        if (recv < 0 && launcher >= 0 && !stop_req && !paused && t >= next_recv) {
             next_recv = t + 2;
             recv = fork();
             if (recv == 0) {
@@ -1370,6 +1382,7 @@ int droid_run(DroidCfg *c) {
             }
         }
         if (stop_req && !term_at) {
+            if (paused) { logf_("Android is paused: thawing it to stop it"); android_thaw(); }
             logf_("stopping Android (SIGTERM to init)");
             kill(C, SIGTERM);
             term_at = t;

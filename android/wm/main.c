@@ -122,17 +122,23 @@ static void unit_cgroup(char *p, size_t n) {
     else snprintf(p, n, "/sys/fs/cgroup/system.slice/lordos-android-%u.service", (unsigned)getuid());
 }
 
-/* 1 while LordOS has the person's Android paused (systemctl freeze of lordos-android-<uid>.service: the supervisor is
- * frozen too, so a request would wait for nothing) */
-static int android_frozen(void) {
-    char d[280], p[300], c = 0;
-    unit_cgroup(d, sizeof d);
-    snprintf(p, sizeof p, "%s/cgroup.freeze", d);
+/* 1 when <d><sub>/cgroup.freeze says 1 */
+static int freeze_says(const char *d, const char *sub) {
+    char p[320], c = 0;
+    snprintf(p, sizeof p, "%s%s/cgroup.freeze", d, sub);
     int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return 0;
     int r = read(fd, &c, 1) == 1 && c == '1';
     close(fd);
     return r;
+}
+/* 1 while LordOS has the person's Android paused, so a request would wait for nothing: Android's own cgroup frozen
+ * (lordos-android-<uid>.service/android, LordOS's android-freeze) or, from an earlier LordOS, the whole unit
+ * (systemctl freeze) */
+static int android_frozen(void) {
+    char d[280];
+    unit_cgroup(d, sizeof d);
+    return freeze_says(d, "") || freeze_says(d, "/android");
 }
 
 /* 1 while the unit runs (started or still starting): its cgroup exists */
