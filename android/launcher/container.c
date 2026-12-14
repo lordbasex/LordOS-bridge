@@ -88,25 +88,44 @@ static int cgroup_setup(uid_t base) {
     if (mkdir(p, 0755) && errno != EEXIST) return -1;
     snprintf(p, sizeof p, "%s/supervisor/cgroup.procs", cg_svc);
     if (write_file(p, "0")) return -1;
-    /* Every other process of the service too (the sound proxy is started before this): cgroup v2 refuses to
-     * enable controllers for the children of a cgroup that still holds processes itself (EBUSY, LordOS QA B7).
-     * A process the service starts meanwhile (the sound proxy's own children) lands there again after the
-     * sweep, so a refusal sweeps and tries again, a few times (EBUSY on a 24.0 boot-check, 2026-12-14). */
+    /* cgroup v2 refuses to enable controllers for the children of a cgroup that still holds processes itself
+     * (EBUSY, LordOS QA B7). droid_run calls this before it starts any child, so normally nothing else is there;
+     * one 24.0 boot-check still got EBUSY (2026-12-14, sound proxy then started before this, cause not found).
+     * Whatever is there is moved into supervisor/ too, and a refusal moves it again and retries a few times;
+     * each pass after the first logs the pids it moved and their comm. */
     snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
     for (int tries = 0;; tries++) {
-        char procs[700], sup[700], pid[24];
+        char procs[700], sup[700], pid[24], moved[512] = "";
+        size_t ml = 0;
         snprintf(procs, sizeof procs, "%s/cgroup.procs", cg_svc);
         snprintf(sup, sizeof sup, "%s/supervisor/cgroup.procs", cg_svc);
         FILE *pf = fopen(procs, "re");
         if (pf) {
             while (fgets(pid, sizeof pid, pf)) {
                 pid[strcspn(pid, "\n")] = 0;
-                if (pid[0] && strspn(pid, "0123456789") == strlen(pid) && write_file(sup, pid) && errno != ESRCH)
+                if (!pid[0] || strspn(pid, "0123456789") != strlen(pid)) continue;
+                if (tries > 0 && ml < sizeof moved - 1) {
+                    char cp[64], comm[32] = "?";
+                    snprintf(cp, sizeof cp, "/proc/%s/comm", pid);
+                    FILE *cf = fopen(cp, "re");
+                    if (cf) {
+                        if (fgets(comm, sizeof comm, cf)) comm[strcspn(comm, "\n")] = 0;
+                        fclose(cf);
+                    }
+                    int n = snprintf(moved + ml, sizeof moved - ml, " %s(%s)", pid, comm);
+                    if (n > 0) ml = ml + (size_t)n < sizeof moved ? ml + (size_t)n : sizeof moved - 1;
+                }
+                if (write_file(sup, pid) && errno != ESRCH)
                     logf_("could not move pid %s into supervisor/: %s", pid, strerror(errno));
             }
             fclose(pf);
         }
-        if (!write_file(p, "+memory +pids")) break;
+        if (tries > 0)
+            logf_("memory/pids controllers: attempt %d, moved again:%s", tries + 1, moved[0] ? moved : " nothing");
+        if (!write_file(p, "+memory +pids")) {
+            if (tries > 0) logf_("memory/pids controllers on after %d attempts", tries + 1);
+            break;
+        }
         if (errno != EBUSY || tries >= 9) { logf_("could not enable memory/pids controllers: %s", strerror(errno)); break; }
         struct timespec ts = { 0, 20 * 1000 * 1000 };
         nanosleep(&ts, NULL);
@@ -1162,6 +1181,9 @@ int droid_run(DroidCfg *c) {
     struct sigaction sa = { .sa_handler = on_term };
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
+    /* The cgroups first, before any child (the render node check, the Wayland helper, the sound proxy and theirs):
+     * every one is born in supervisor/, so the service's own cgroup is empty when its controllers are enabled */
+    if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
 
     if (mkdir(DROID_RUNDIR, 0755) && errno != EEXIST) FAIL("%s: %s", DROID_RUNDIR, strerror(errno));
     if ((mkdir(c->run, 0711) && errno != EEXIST) || chmod(c->run, 0711)) FAIL("%s: %s", c->run, strerror(errno));
@@ -1183,7 +1205,6 @@ int droid_run(DroidCfg *c) {
 
     start_wayland(c, &close_wr);
     snd = start_pulse(c);
-    if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
     if (pipe2(go, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) FAIL("pipe");
 
     double t0 = now_s();
