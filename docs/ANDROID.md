@@ -105,8 +105,10 @@ Dock entry).
   RGBA, not interlaced) on top of `dw_png_check`. Entries run `lord-droid-wm launch <pkg>`, and `info`, `share`,
   `share-targets`, `apply-settings`, `resize` (hook N2) and `stop` go through the same socket, every argument checked
   again on the root side. `stop <pkg>` (approved 2026-12-14) is `am force-stop --user 0 <pkg>`: LordOS asks it when the
-  person closed an app's last window and the app is not on Settings → Android's "Run in the background" list (that list
-  is LordOS's and enforced in lord-server; the socket trusts any process of the person's, as for `launch`), because
+  person closed an app's last window and chose that app in Settings → Android's "Stop when its window closes" (opt-in:
+  a force-stopped app gets no push until it is opened again, so a messenger is never silenced by default; "Run in the
+  background" wins; both lists are LordOS's and enforced in lord-server; the socket trusts any process of the
+  person's, as for `launch`), because
   removing the task leaves its services running (VLC's audio). The root side refuses a package not in Android's app
   list, `android`, `org.lordos.*`, Android's core (`com.android.systemui`, `launcher3`, `phone`, `shell`) and microG's
   own (`com.google.android.gms`, `com.android.vending`), and a
