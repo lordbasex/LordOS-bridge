@@ -295,13 +295,21 @@ else
     sh_ pm install -r /data/local/tmp/sp.apk > "$RES/sound-install.txt" 2>&1 || true
     sh_ pm grant $PKGP android.permission.RECORD_AUDIO > /dev/null 2>&1 || true
     sh_ appops set $PKGP RECORD_AUDIO allow > /dev/null 2>&1 || true
-    sh_ logcat -c > /dev/null 2>&1 || true
-    O0=$(pwstreams Stream/Output/Audio)
-    sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.TONE 6 > /dev/null 2>&1 || true
-    sleep 4
-    O1=$(pwstreams Stream/Output/Audio)
-    sleep 5
-    sh_ logcat -d > "$RES/logcat-sound.txt" 2>/dev/null || true
+    # Right after the install audioserver may not know the app's uid yet ("NPC::validateUidPackagePair: uid not
+    # found", AudioTrack -22; seen on a slow first boot): try again then, up to three times
+    for try in 1 2 3; do
+        sh_ logcat -c > /dev/null 2>&1 || true
+        O0=$(pwstreams Stream/Output/Audio)
+        sh_ am start -n $PKGP/.ProbeActivity --ei org.lordos.test.shareprobe.TONE 6 > /dev/null 2>&1 || true
+        sleep 4
+        O1=$(pwstreams Stream/Output/Audio)
+        sleep 5
+        sh_ logcat -d > "$RES/logcat-sound.txt" 2>/dev/null || true
+        grep -q 'validateUidPackagePair: uid not found' "$RES/logcat-sound.txt" || break
+        echo "sound try $try: audioserver did not know the probe's uid yet" >> "$RES/sound-install.txt"
+        sh_ am force-stop $PKGP > /dev/null 2>&1 || true
+        sleep 5
+    done
     PF=$(grep -c 'Failed to open pcm_out' "$RES/logcat-sound.txt" || true)
     PLAYED=$(sed -n 's/.*ShareProbe: tone done frames=[0-9]* played=\([0-9]*\).*/\1/p' "$RES/logcat-sound.txt" | tail -1)
     if [ "$PF" = 0 ] && [ "${PLAYED:-0}" -gt 0 ] && [ "$O1" -gt "$O0" ]; then
