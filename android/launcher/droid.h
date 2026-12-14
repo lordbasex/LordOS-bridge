@@ -252,6 +252,14 @@ int droid_state_lock(const char *run);
 /* /proc/<pid>/cgroup's text names a cgroup inside the unit of the state file's cgroup= ("<unit>/android") → 1, else 0
  * (the pid from the state file is checked before nsenter: a reused pid isn't entered) */
 int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
+/* What `lord-droid stop` must undo before systemctl stop, read from the unit's cgroup directory (every file O_NOFOLLOW):
+ * DROID_PAUSED_UNIT the unit frozen whole (systemctl freeze, an earlier LordOS: systemd refuses to stop a frozen unit,
+ * "Cannot perform operation on frozen unit"), DROID_PAUSED_CHILD Android's own child frozen (LordOS's android-freeze;
+ * the supervisor thaws it on a stop too, this is the safety net). A missing directory or file reads as not paused. */
+enum { DROID_PAUSED_UNIT = 1, DROID_PAUSED_CHILD = 2 };
+int droid_paused_bits(const char *unit_cg);
+/* "0" written to <unit_cg>/android/cgroup.freeze (the directory lstat'ed a real one, the file opened O_NOFOLLOW) → 0, or -1 */
+int droid_child_thaw(const char *unit_cg);
 
 /* Readiness (the state file's launcher_s) after one look at Android's processes, by the supervisor (container.c).
  * ready: 1 while launcher_s is set. Set again only once Android's system_server runs (ss_alive) and its launcher
