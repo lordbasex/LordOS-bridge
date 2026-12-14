@@ -90,23 +90,42 @@ static int cgroup_setup(uid_t base) {
     if (write_file(p, "0")) return -1;
     /* Every other process of the service too (the sound proxy is started before this): cgroup v2 refuses to
      * enable controllers for the children of a cgroup that still holds processes itself (EBUSY, LordOS QA B7).
-     * A process the service starts meanwhile (the sound proxy's own children) lands there again after the
-     * sweep, so a refusal sweeps and tries again, a few times (EBUSY on a 24.0 boot-check, 2026-12-14). */
+     * One 24.0 boot-check still got EBUSY after this move (2026-12-14), cause not yet known: a refusal moves
+     * whatever is there again and retries a few times, and each pass after the first logs the pids it moved
+     * and their comm, so the process can be found. */
     snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
     for (int tries = 0;; tries++) {
-        char procs[700], sup[700], pid[24];
+        char procs[700], sup[700], pid[24], moved[512] = "";
+        size_t ml = 0;
         snprintf(procs, sizeof procs, "%s/cgroup.procs", cg_svc);
         snprintf(sup, sizeof sup, "%s/supervisor/cgroup.procs", cg_svc);
         FILE *pf = fopen(procs, "re");
         if (pf) {
             while (fgets(pid, sizeof pid, pf)) {
                 pid[strcspn(pid, "\n")] = 0;
-                if (pid[0] && strspn(pid, "0123456789") == strlen(pid) && write_file(sup, pid) && errno != ESRCH)
+                if (!pid[0] || strspn(pid, "0123456789") != strlen(pid)) continue;
+                if (tries > 0 && ml < sizeof moved - 1) {
+                    char cp[64], comm[32] = "?";
+                    snprintf(cp, sizeof cp, "/proc/%s/comm", pid);
+                    FILE *cf = fopen(cp, "re");
+                    if (cf) {
+                        if (fgets(comm, sizeof comm, cf)) comm[strcspn(comm, "\n")] = 0;
+                        fclose(cf);
+                    }
+                    int n = snprintf(moved + ml, sizeof moved - ml, " %s(%s)", pid, comm);
+                    if (n > 0) ml = ml + (size_t)n < sizeof moved ? ml + (size_t)n : sizeof moved - 1;
+                }
+                if (write_file(sup, pid) && errno != ESRCH)
                     logf_("could not move pid %s into supervisor/: %s", pid, strerror(errno));
             }
             fclose(pf);
         }
-        if (!write_file(p, "+memory +pids")) break;
+        if (tries > 0)
+            logf_("memory/pids controllers: attempt %d, moved again:%s", tries + 1, moved[0] ? moved : " nothing");
+        if (!write_file(p, "+memory +pids")) {
+            if (tries > 0) logf_("memory/pids controllers on after %d attempts", tries + 1);
+            break;
+        }
         if (errno != EBUSY || tries >= 9) { logf_("could not enable memory/pids controllers: %s", strerror(errno)); break; }
         struct timespec ts = { 0, 20 * 1000 * 1000 };
         nanosleep(&ts, NULL);
