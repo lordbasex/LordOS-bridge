@@ -88,11 +88,11 @@ static int cgroup_setup(uid_t base) {
     if (mkdir(p, 0755) && errno != EEXIST) return -1;
     snprintf(p, sizeof p, "%s/supervisor/cgroup.procs", cg_svc);
     if (write_file(p, "0")) return -1;
-    /* Every other process of the service too (the sound proxy is started before this): cgroup v2 refuses to
-     * enable controllers for the children of a cgroup that still holds processes itself (EBUSY, LordOS QA B7).
-     * One 24.0 boot-check still got EBUSY after this move (2026-12-14), cause not yet known: a refusal moves
-     * whatever is there again and retries a few times, and each pass after the first logs the pids it moved
-     * and their comm, so the process can be found. */
+    /* cgroup v2 refuses to enable controllers for the children of a cgroup that still holds processes itself
+     * (EBUSY, LordOS QA B7). droid_run calls this before it starts any child, so normally nothing else is there;
+     * one 24.0 boot-check still got EBUSY (2026-12-14, sound proxy then started before this, cause not found).
+     * Whatever is there is moved into supervisor/ too, and a refusal moves it again and retries a few times;
+     * each pass after the first logs the pids it moved and their comm. */
     snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
     for (int tries = 0;; tries++) {
         char procs[700], sup[700], pid[24], moved[512] = "";
@@ -1181,6 +1181,9 @@ int droid_run(DroidCfg *c) {
     struct sigaction sa = { .sa_handler = on_term };
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
+    /* The cgroups first, before any child (the render node check, the Wayland helper, the sound proxy and theirs):
+     * every one is born in supervisor/, so the service's own cgroup is empty when its controllers are enabled */
+    if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
 
     if (mkdir(DROID_RUNDIR, 0755) && errno != EEXIST) FAIL("%s: %s", DROID_RUNDIR, strerror(errno));
     if ((mkdir(c->run, 0711) && errno != EEXIST) || chmod(c->run, 0711)) FAIL("%s: %s", c->run, strerror(errno));
@@ -1202,7 +1205,6 @@ int droid_run(DroidCfg *c) {
 
     start_wayland(c, &close_wr);
     snd = start_pulse(c);
-    if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
     if (pipe2(go, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) FAIL("pipe");
 
     double t0 = now_s();
