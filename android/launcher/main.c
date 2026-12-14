@@ -154,6 +154,9 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
     if (pipe2(pfd, O_CLOEXEC)) return -1;
     pid_t p = fork();
     if (p == 0) {
+        /* a group of its own: nsenter forks the command into Android's pid namespace, and a timeout must end that child
+         * too (an `am` blocked on a frozen Android would otherwise run whenever it is thawed; review 2026-12-14) */
+        setpgid(0, 0);
         int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
         if (nul < 0 || dup2(nul, 0) < 0 || dup2(pfd[1], 1) < 0 || dup2(nul, 2) < 0) _exit(127);
         execv(argv[0], argv);
@@ -161,6 +164,7 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
     }
     close(pfd[1]);
     if (p < 0) { close(pfd[0]); return -1; }
+    setpgid(p, p);                                   /* either side may run first */
     size_t n = 0;
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -169,7 +173,7 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
         clock_gettime(CLOCK_MONOTONIC, &t);
         long left = (long)secs * 1000 - ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
         struct pollfd pf = { .fd = pfd[0], .events = POLLIN };
-        if (left <= 0 || poll(&pf, 1, (int)left) <= 0) { kill(p, SIGKILL); break; }
+        if (left <= 0 || poll(&pf, 1, (int)left) <= 0) { kill(-p, SIGKILL); kill(p, SIGKILL); break; }
         char tmp[4096];
         ssize_t r = read(pfd[0], tmp, sizeof tmp);
         if (r <= 0) break;

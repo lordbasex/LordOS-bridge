@@ -62,7 +62,8 @@ int ctl_tz_ok(const char *s);
 int ctl_setting_ok(const char *kv);
 
 /* stop's package beyond the grammar: 0 for "android" (the framework), the image's own namespace org.lordos.* and
- * Android's core processes (com.android.systemui, com.android.launcher3, com.android.phone, com.android.shell) */
+ * Android's core processes (com.android.systemui, com.android.launcher3, com.android.phone, com.android.shell) and
+ * microG's own (com.google.android.gms, com.android.vending: stopped, every app's push would end) */
 int ctl_stop_pkg_ok(const char *pkg);
 
 /* 1 when the apps.list text names that package on a "packageName: <pkg>" line */

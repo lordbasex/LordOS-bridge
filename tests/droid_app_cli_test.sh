@@ -174,6 +174,7 @@ check "stop org.lordos.*" "$(stp org.lordos.share)" 2
 check "stop the framework" "$(stp android)" 2
 check "stop systemui" "$(stp com.android.systemui)" 2
 check "stop the launcher" "$(stp com.android.launcher3)" 2
+check "stop microG" "$(stp com.google.android.gms)" 2
 check "stop a package with a shell character" "$(stp 'org.a;reboot')" 2
 check "stop a package with a space" "$(stp 'org.a b')" 2
 check "stop ../" "$(stp ../x)" 2

@@ -56,6 +56,7 @@ static void t_grammar(void) {
     CHECK(!ok("stop org.a b") && !ok("stop  org.a.b") && !ok("stop org.a.b ") && !ok("STOP org.a.b") && !ok("stop org.\xc3\xa9t"));
     CHECK(!ok("stop android") && !ok("stop org.lordos.share") && !ok("stop org.lordos.home") && !ok("stop com.android.systemui"));
     CHECK(!ok("stop com.android.launcher3") && !ok("stop com.android.phone") && !ok("stop com.android.shell"));
+    CHECK(!ok("stop com.google.android.gms") && !ok("stop com.android.vending"));    /* microG: every app's push */
     CHECK(ok("stop org.lordosx.app") && ok("stop com.android.systemuix"));    /* the exact names and the prefix only */
     CHECK(ctl_stop_pkg_ok("org.a.b") && !ctl_stop_pkg_ok("") && !ctl_stop_pkg_ok(NULL) && !ctl_stop_pkg_ok("org.lordos."));
     { CtlReq r; CHECK(ctl_parse("stop org.a.b", 12, &r) == 0 && r.verb == CTL_STOP && r.argc == 1 && !strcmp(r.argv[0], "org.a.b")); }

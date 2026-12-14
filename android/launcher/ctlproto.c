@@ -16,7 +16,7 @@ int ctl_verb_has_pkg(int verb) {
 
 int ctl_stop_pkg_ok(const char *pkg) {
     static const char *const core[] = { "android", "com.android.systemui", "com.android.launcher3", "com.android.phone",
-                                        "com.android.shell", NULL };
+                                        "com.android.shell", "com.google.android.gms", "com.android.vending", NULL };
     if (!pkg || !pkg[0] || !strncmp(pkg, "org.lordos.", 11)) return 0;
     for (int i = 0; core[i]; i++) if (!strcmp(pkg, core[i])) return 0;
     return 1;

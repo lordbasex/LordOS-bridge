@@ -108,7 +108,8 @@ Dock entry).
   person closed an app's last window and the app is not on Settings → Android's "Run in the background" list (that list
   is LordOS's and enforced in lord-server; the socket trusts any process of the person's, as for `launch`), because
   removing the task leaves its services running (VLC's audio). The root side refuses a package not in Android's app
-  list, `android`, `org.lordos.*` and Android's core (`com.android.systemui`, `launcher3`, `phone`, `shell`), and a
+  list, `android`, `org.lordos.*`, Android's core (`com.android.systemui`, `launcher3`, `phone`, `shell`) and microG's
+  own (`com.google.android.gms`, `com.android.vending`), and a
   paused or not-ready Android (nothing is asked of a frozen init); caps word `app-stop`. **Still open:** the re-encode in a sandbox (item N4 in
   docs/proto/wm-lordos-needs.md): `lord-media` is driven only by lord-server, so it lands with lord-server writing the
   entries; the bridge has no approved way to call it.
