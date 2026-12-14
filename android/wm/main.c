@@ -38,6 +38,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -291,13 +292,16 @@ static void sweep_gone(const char *appdir, const char *icondir, const DwApp *app
         if (nl - 17 > DW_PKG_MAX) continue;
         memcpy(pkg, de->d_name + 9, nl - 17);
         pkg[nl - 17] = 0;
+        if (!dw_pkg_ok(pkg)) continue;
         int found = 0;
         for (int i = 0; i < n && !found; i++) found = !strcmp(apps[i].pkg, pkg);
         if (found) continue;
         size_t fl;
         int dfd = dirfd(d);
         char *b = read_file_at(dfd, de->d_name, 1 << 16, &fl);
-        if (b && strstr(b, "\nX-LordOS-Android=") && !unlinkat(dfd, de->d_name, 0)) {
+        char mark[DW_PKG_MAX + 24];
+        snprintf(mark, sizeof mark, "\nX-LordOS-Android=%s\n", pkg);   /* ours, and for this package */
+        if (b && strstr(b, mark) && !unlinkat(dfd, de->d_name, 0)) {
             st->removed++;
             char ic[DW_PKG_MAX + 8];
             snprintf(ic, sizeof ic, "%s.png", pkg);
@@ -309,7 +313,23 @@ static void sweep_gone(const char *appdir, const char *icondir, const DwApp *app
     if (d) closedir(d);
 }
 
+static int do_sync_locked(const char *list_file, int verbose, Stats *st);
+/* one sync at a time per person (LordOS asks every 2 s after a removal, plus its 20 s pass): a sweep of an unchanged
+ * list must not run beside a sync that writes a newer one (review 2026-12-14); the lock is lordos/android/sync.lock */
 static int do_sync(const char *list_file, int verbose, Stats *st) {
+    char dh[3000], adir[3100], lk[3200];
+    data_home(dh, sizeof dh);
+    snprintf(adir, sizeof adir, "%s/lordos/android", dh);
+    snprintf(lk, sizeof lk, "%s/sync.lock", adir);
+    mkdirs(adir);
+    int fd = open(lk, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) flock(fd, LOCK_EX);
+    int r = do_sync_locked(list_file, verbose, st);
+    if (fd >= 0) close(fd);
+    return r;
+}
+
+static int do_sync_locked(const char *list_file, int verbose, Stats *st) {
     memset(st, 0, sizeof *st);
     size_t len = 0;
     int srcfd = -1;
@@ -338,7 +358,7 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
         int bad = 0, n = dw_applist_parse(text, len, apps, DW_APPS_MAX, &bad);
         free(text);
         if (srcfd >= 0) close(srcfd);
-        if (n > 0) sweep_gone(appdir, icondir, apps, n, st);
+        if (n > 0 && n < DW_APPS_MAX) sweep_gone(appdir, icondir, apps, n, st);
         st->same = -1;
         return 0;
     }
@@ -390,7 +410,8 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
         free(b);
     }
 
-    sweep_gone(appdir, icondir, apps, n, st);
+    /* never on an empty list (nothing parsed) or one cut at DW_APPS_MAX: the apps past it would lose their entries */
+    if (n > 0 && n < DW_APPS_MAX) sweep_gone(appdir, icondir, apps, n, st);
     if (!list_file && !icon_failed) {                      /* a missing icon: the next sync tries again */
         char adir[4096];
         snprintf(adir, sizeof adir, "%s/lordos/android", dh);

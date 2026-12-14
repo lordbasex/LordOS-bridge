@@ -121,10 +121,13 @@ expect '[ "$out" = unchanged ]' "an unchanged list skips the sync"
 printf '[Desktop Entry]\nName=Gone\nExec=true\nX-LordOS-Android=org.example.gone\n' > "$x/applications/waydroid.org.example.gone.desktop"
 printf 'png' > "$x/lordos/android/icons/org.example.gone.png"
 printf '[Desktop Entry]\nName=Theirs\nExec=true\n' > "$x/applications/waydroid.org.example.theirs.desktop"
+printf '[Desktop Entry]\nName=Odd\nExec=true\nX-LordOS-Android=org.example.other\n' > "$x/applications/waydroid.org.example.odd.desktop"
 out=$(LORD_DROID_CTL="$S" XDG_DATA_HOME="$x" ./build/lord-droid-wm sync 2>/dev/null)
 expect '[ "$out" = "unchanged, removed 1" ]' "an unchanged list still sweeps a gone app's entry ($out)"
 expect '[ ! -e "$x/applications/waydroid.org.example.gone.desktop" ] && [ ! -e "$x/lordos/android/icons/org.example.gone.png" ]' "the gone app's entry and icon removed"
 expect '[ -e "$x/applications/waydroid.org.example.theirs.desktop" ]' "an entry that isn't ours is left alone"
+expect '[ -e "$x/applications/waydroid.org.example.odd.desktop" ]' "an entry marked for another package is left alone"
+expect '[ -f "$x/lordos/android/sync.lock" ]' "syncs take the per-person lock"
 expect '[ -e "$f" ] && [ -e "$x/applications/waydroid.com.android.settings.desktop" ]' "the listed apps' entries stay"
 out=$(LORD_DROID_CTL="$S" XDG_DATA_HOME="$x" ./build/lord-droid-wm sync 2>/dev/null)
 expect '[ "$out" = unchanged ]' "then unchanged again"
