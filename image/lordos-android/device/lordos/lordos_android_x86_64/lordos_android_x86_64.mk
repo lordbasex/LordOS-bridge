@@ -54,6 +54,18 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # (64-bit only is now the whole build: see the inherit above and BoardConfig.mk.)
 PRODUCT_PRODUCT_PROPERTIES += \
     service.sf.prime_shader_cache=0
+
+# The image's own build number and day (LordOS's Settings > Android shows "Android 17 · LordOS (build 26)"; lord-droid
+# reads them from product/etc/build.prop: droid.h, droid_image_info). build-host.sh (TEST) and build.sh build (release)
+# export them, checked there: LORDOS_IMAGE_BUILD digits with at most one lowercase letter after them (26, 25b), at most
+# 8 characters, the same number as the dist directory's -b<N>; LORDOS_IMAGE_DATE YYYYMMDD. A build started without
+# them (a quick `make` of one module) has neither property, and LordOS then shows "Android 17 · LordOS".
+ifneq ($(LORDOS_IMAGE_BUILD),)
+PRODUCT_PRODUCT_PROPERTIES += ro.lordos.image.build=$(LORDOS_IMAGE_BUILD)
+endif
+ifneq ($(LORDOS_IMAGE_DATE),)
+PRODUCT_PRODUCT_PROPERTIES += ro.lordos.image.date=$(LORDOS_IMAGE_DATE)
+endif
 PRODUCT_PACKAGES_DEBUG += lordos-test-logd.rc
 
 # LOCAL_PATH is not set while product makefiles are read; the path is spelled out.

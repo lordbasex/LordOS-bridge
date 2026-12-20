@@ -252,12 +252,16 @@ sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | te
 REC=$(cat "$IMG/.image-info" 2>/dev/null)
 WANT_A=$(sh_ getprop ro.build.version.release | tr -d '\r')
 WANT_L=$(sh_ getprop ro.lineage.build.version | tr -d '\r')
+# LordOS's own build number (ro.lordos.image.build; none in images built before it, such as b24 and b25b: both empty)
+WANT_I=$(sh_ getprop ro.lordos.image.build | tr -d '\r')
 GOT_A=$(echo "$REC" | sed -n 's/^android=//p'); GOT_L=$(echo "$REC" | sed -n 's/^lineage=//p')
+GOT_I=$(echo "$REC" | sed -n 's/^image=//p')
 GOT_S=$(echo "$REC" | sed -n 's/^system=\([0-9]*\) \([0-9]*\) .*/\1 \2/p')
-if [ -n "$GOT_A" ] && [ "$GOT_A" = "$WANT_A" ] && [ "$GOT_L" = "$WANT_L" ] && [ "$GOT_S" = "$(stat -c '%i %s' "$IMG/system.img")" ]; then
-    log "PASS image version: Android $GOT_A, LineageOS ${GOT_L:-none}, build $(echo "$REC" | sed -n 's/^build=//p')"
+if [ -n "$GOT_A" ] && [ "$GOT_A" = "$WANT_A" ] && [ "$GOT_L" = "$WANT_L" ] && [ "$GOT_I" = "$WANT_I" ] \
+    && [ "$GOT_S" = "$(stat -c '%i %s' "$IMG/system.img")" ]; then
+    log "PASS image version: Android $GOT_A · LordOS build ${GOT_I:-none} (base ${GOT_L:-none}, day $(echo "$REC" | sed -n 's/^build=//p'))"
 else
-    log "FAIL image version: recorded '$GOT_A'/'$GOT_L' (stamp '$GOT_S'), Android says '$WANT_A'/'$WANT_L'"
+    log "FAIL image version: recorded '$GOT_A'/'$GOT_I'/'$GOT_L' (stamp '$GOT_S'), Android says '$WANT_A'/'$WANT_I'/'$WANT_L'"
 fi
 
 # HOME: our empty LordOSHome activity resumed (polled for 20 s: a warm boot can reach boot_completed before

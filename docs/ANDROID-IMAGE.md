@@ -320,11 +320,26 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
 ./build-host.sh sync          # exactly the committed pin
 ./build-host.sh patch         # Waydroid's patches + patches/$BASE/
 ./build-host.sh build         # bootanimation, lunch lordos_android_x86_64-userdebug, system + vendor images,
-                              # raw ext4 copies + BUILD-RECORD.txt + SHA256SUMS in $DIST/<base>-userdebug-<date>-TEST
+                              # raw ext4 copies + BUILD-RECORD.txt + SHA256SUMS in
+                              # $DIST/<base>-userdebug-<date>-b<N>-TEST (N: the image build number, below)
 ./build-host.sh test-boot     # VM 148 lbr-droid: tests/boot-check.sh under /tmp/lbr-droid.lock
 ./build-host.sh status        # steps, durations, disk, running scopes, load
 ```
 
+- **Image build number** (2026-12-20). Every image carries LordOS's own build number and day in its product
+  partition: `ro.lordos.image.build` and `ro.lordos.image.date` (`lordos_android_x86_64.mk`, from the
+  `LORDOS_IMAGE_BUILD`/`LORDOS_IMAGE_DATE` that `build-host.sh build` exports into the build). lord-droid records it
+  as `image=` and LordOS's Settings → Android shows "Android 17 · LordOS (build 26)": the image is ours, so it says
+  our name and never LineageOS's (LineageOS's trademark policy asks unofficial builds not to use its name as the
+  product name; About credits LineageOS and AOSP). The number is `IMAGE_BUILD` (digits, at most one lowercase letter
+  after them, 8 characters at most); by default one more than the highest `-b<N>` in the dist names and
+  `$BUILD_ROOT/image-build-last`. A second build of the same sources takes the letter (`IMAGE_BUILD=25b`); a number
+  already in `$DIST` is refused. `collect` names the dist directory from the number the image itself carries, so
+  the `-b<N>` is no longer added by hand (b24, b25 and b25b were renamed by hand and have no property: LordOS shows
+  "Android 17 · LordOS" for them). The first image with the property is the next 24.0 build, **b26**. A release build
+  (`build.sh build`) requires `IMAGE_BUILD`. A `build-host.sh make <targets>` exports neither, so a hot-swapped
+  `build.prop` from such a make has no number. The dist and image file names keep their `lineage-24.0-…`/
+  `lordos-android-TEST-…` names: they are build-host paths, never shown to people.
 - **Limits.** The maintainer's budget (2026-12-07) is up to 80 % of the machine for the build and 20 % for the
   OS. Every heavy step runs in a transient systemd user scope (`CPUQuota=1600%`, `MemoryHigh=92G`,
   `MemoryMax=100G` of 125 GB, `IOWeight=20`, nice 19, ionice idle) with `-j10` (was `-j16`/`-j18` until
