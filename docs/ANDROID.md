@@ -172,6 +172,14 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
   state file carries `launch_failed=<package> <unix seconds>` until the next launch, so LordOS can show "the app
   didn't open" instead of waiting for a window. No new root verb: the same file LordOS reads for
   `lord.android.state`.
+- **The installed image's version**: at every start, lord-droid reads `system/build.prop` and
+  `system/product/etc/build.prop` from the system image it just mounted (as root, before Android runs; never through a
+  link, 64 KiB at most) and writes `/var/lib/lordos/android/images/.image-info` (root's, 0644, by rename):
+  `system=<inode> <size> <mtime>` of that `system.img`, `android=` (`ro.build.version.release`), `lineage=`
+  (`ro.lineage.build.version`) and `build=` (the date in `ro.lineage.version`), each value checked
+  (`droid_image_info`, digits and dots only). LordOS's Settings → Android shows it while Android is stopped too, and
+  shows nothing when the stamp no longer matches the image (replaced since). No new root verb; the file goes with
+  the images on "Remove Android" for everyone. An image never started since the update has no record yet.
 - **No crash or ANR dialogs of Android's own**: LordOSHome sets `hide_error_dialogs` at every start. Android's
   dialogs are system windows with no task, so on a repeated crash "X keeps stopping" was drawn inside another app's
   LordOS window and raised that app over LordOS's notice (Store e2e, 2026-12-14). Now a crash closes the app as

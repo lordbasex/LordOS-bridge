@@ -155,6 +155,45 @@ int main(void) {
     CHECK(droid_locales_unset("nullx\n", 6) == 0);
     CHECK(droid_locales_unset("Null\n", 5) == 0);
     CHECK(droid_locales_unset("nul", 3) == 0);
+    {   /* the installed image's version record (droid_image_info): what LordOS's Settings → Android shows */
+        char v[64], rec[512];
+        const char *sys16 = "# begin build properties\nro.build.version.sdk=36\nro.build.version.release=16\r\n"
+                            "ro.lineage.device=lordos_android_x86_64\n";
+        const char *prod16 = "ro.build.version.release=16\nro.lineage.version=23.2-20261208-UNOFFICIAL-lordos_android_x86_64\n"
+                             "ro.lineage.build.version=23.2\n";
+        CHECK(droid_prop_value(sys16, strlen(sys16), "ro.build.version.release", v, sizeof v) && !strcmp(v, "16"));
+        CHECK(!droid_prop_value(sys16, strlen(sys16), "ro.build.version", v, sizeof v) && !v[0]);     /* exact key */
+        CHECK(!droid_prop_value("#ro.x=1\n", 8, "ro.x", v, sizeof v));
+        CHECK(!droid_prop_value("ro.x=123456\n", 12, "ro.x", v, 4));                                  /* no room */
+        CHECK(!droid_prop_value("ro.x=1\0002\n", 9, "ro.x", v, sizeof v));                            /* a NUL */
+        CHECK(droid_prop_value("ro.x=1", 6, "ro.x", v, sizeof v) && !strcmp(v, "1"));                /* no newline */
+        CHECK(droid_image_version_ok("16") && droid_image_version_ok("24.0") && droid_image_version_ok("23.2.1"));
+        const char *badv[] = { "", ".1", "1.", "1..2", "16a", "1 6", "-1", "1234567890123", "16\n", NULL };
+        for (int i = 0; badv[i]; i++) CHECK(!droid_image_version_ok(badv[i]));
+        int n = droid_image_info(rec, sizeof rec, sys16, strlen(sys16), prod16, strlen(prod16), 77, 2577756160ULL, 1796695211LL, 5);
+        CHECK(n > 0 && (size_t)n == strlen(rec));
+        CHECK(strstr(rec, "\nsystem=77 2577756160 1796695211.000000005\nandroid=16\nlineage=23.2\nbuild=20261208\n") != NULL);
+        /* 17 / 24.0: the release only in the product partition */
+        const char *prod17 = "ro.build.version.release=17\nro.lineage.build.version=24.0\nro.lineage.version=24.0-20261214-UNOFFICIAL-x\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prod17, strlen(prod17), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nlineage=24.0\nbuild=20261214\n"));
+        /* not LineageOS: only android= */
+        n = droid_image_info(rec, sizeof rec, sys16, strlen(sys16), NULL, 0, 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=16\n") && !strstr(rec, "lineage=") && !strstr(rec, "build="));
+        /* a date that isn't 8 digits, a version with junk: left out, never copied */
+        const char *odd = "ro.build.version.release=16\nro.lineage.build.version=23.2;rm\nro.lineage.version=23.2-2026120-X\n";
+        n = droid_image_info(rec, sizeof rec, odd, strlen(odd), NULL, 0, 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "lineage=") && !strstr(rec, "build="));
+        const char *odd2 = "ro.lineage.version=23.2-202612080-X\n";
+        n = droid_image_info(rec, sizeof rec, sys16, strlen(sys16), odd2, strlen(odd2), 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "build="));
+        /* no Android version, a bad one, no room, a bad stamp: no record */
+        CHECK(droid_image_info(rec, sizeof rec, "ro.x=1\n", 7, NULL, 0, 1, 2, 3, 0) == -1);
+        CHECK(droid_image_info(rec, sizeof rec, "ro.build.version.release=Baklava\n", 33, NULL, 0, 1, 2, 3, 0) == -1);
+        CHECK(droid_image_info(rec, 40, sys16, strlen(sys16), prod16, strlen(prod16), 1, 2, 3, 0) == -1);
+        CHECK(droid_image_info(rec, sizeof rec, sys16, strlen(sys16), NULL, 0, 1, 2, 3, 1000000000L) == -1);
+        CHECK(droid_image_info(rec, sizeof rec, sys16, strlen(sys16), NULL, 0, 1, 2, -1, 0) == -1);
+    }
     {   /* the locale seed's child ends at a stop instead of sitting out its retries */
         struct sigaction sa = { .sa_handler = test_on_term }, old_term, old_int;
         sigaction(SIGTERM, &sa, &old_term);

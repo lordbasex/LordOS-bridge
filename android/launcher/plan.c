@@ -501,6 +501,63 @@ int droid_locales_unset(const char *out, size_t n) {
     return b == a || (b - a == 4 && !memcmp(out + a, "null", 4));
 }
 
+int droid_prop_value(const char *buf, size_t n, const char *key, char *out, size_t on) {
+    size_t kl = strlen(key);
+    if (out && on) out[0] = 0;
+    for (size_t i = 0; buf && i < n;) {
+        size_t e = i;
+        while (e < n && buf[e] != '\n') e++;
+        size_t le = e;
+        while (le > i && (buf[le - 1] == '\r' || buf[le - 1] == ' ' || buf[le - 1] == '\t')) le--;
+        if (le - i > kl && buf[i] != '#' && !memcmp(buf + i, key, kl) && buf[i + kl] == '=') {
+            size_t vl = le - i - kl - 1;
+            if (!out || vl >= on || memchr(buf + i + kl + 1, 0, vl)) return 0;
+            memcpy(out, buf + i + kl + 1, vl);
+            out[vl] = 0;
+            return 1;
+        }
+        i = e + 1;
+    }
+    return 0;
+}
+
+int droid_image_version_ok(const char *v) {
+    size_t l = v ? strlen(v) : 0;
+    if (!l || l > DROID_IMAGE_VER_MAX || v[0] == '.' || v[l - 1] == '.') return 0;
+    for (size_t i = 0; i < l; i++) {
+        if (v[i] == '.') { if (v[i + 1] == '.') return 0; }
+        else if (v[i] < '0' || v[i] > '9') return 0;
+    }
+    return 1;
+}
+
+int droid_image_info(char *out, size_t n, const char *sysp, size_t sn, const char *prodp, size_t pn,
+                     unsigned long long ino, unsigned long long size, long long mtime, long nsec) {
+    char android[64], lineage[64], lv[128], build[16] = "";
+    if (!out || !n || nsec < 0 || nsec > 999999999L || mtime < 0) return -1;
+    /* the system partition's own release; the product partition says the same on a whole build */
+    if (!(droid_prop_value(sysp, sn, "ro.build.version.release", android, sizeof android) && droid_image_version_ok(android)) &&
+        !(droid_prop_value(prodp, pn, "ro.build.version.release", android, sizeof android) && droid_image_version_ok(android)))
+        return -1;
+    /* LineageOS writes its version into the product partition (system/product/etc/build.prop) */
+    if (!(droid_prop_value(prodp, pn, "ro.lineage.build.version", lineage, sizeof lineage) && droid_image_version_ok(lineage)) &&
+        !(droid_prop_value(sysp, sn, "ro.lineage.build.version", lineage, sizeof lineage) && droid_image_version_ok(lineage)))
+        lineage[0] = 0;
+    if (droid_prop_value(prodp, pn, "ro.lineage.version", lv, sizeof lv) ||
+        droid_prop_value(sysp, sn, "ro.lineage.version", lv, sizeof lv)) {
+        const char *d = strchr(lv, '-');
+        size_t k = 0;
+        if (d) for (d++; k < 9 && d[k] >= '0' && d[k] <= '9'; k++) {}
+        if (d && k == 8 && (d[8] == 0 || d[8] == '-')) { memcpy(build, d, 8); build[8] = 0; }
+    }
+    int w = snprintf(out, n, "# lord-droid: the installed images' version (LordOS Settings > Android)\n"
+                     "system=%llu %llu %lld.%09ld\nandroid=%s\n%s%s%s%s%s%s",
+                     ino, size, mtime, nsec, android,
+                     lineage[0] ? "lineage=" : "", lineage, lineage[0] ? "\n" : "",
+                     build[0] ? "build=" : "", build, build[0] ? "\n" : "");
+    return w < 0 || (size_t)w >= n ? -1 : w;
+}
+
 pid_t droid_fork_stoppable(void) {
     pid_t p = fork();
     if (p == 0) {
