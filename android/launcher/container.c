@@ -185,9 +185,11 @@ static int lr_configure(void *ud, int fd) {
 static void lr_close(void *ud, int fd) { (void)ud; close(fd); }
 static void lr_sleep(void *ud, int ms) { (void)ud; struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L }; nanosleep(&ts, NULL); }
 
-static int loop_mount(const char *img, int userns) {
+/* imgst (may be NULL): the stat of the file the loop device was given, for the image-info record's stamp */
+static int loop_mount(const char *img, int userns, struct stat *imgst) {
     int imgfd = open(img, O_RDONLY | O_CLOEXEC), ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC), lfd = -1;
     char dev[32];
+    if (imgst && imgfd >= 0 && fstat(imgfd, imgst)) memset(imgst, 0, sizeof *imgst);
     if (imgfd < 0 || ctl < 0) {
         logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno));
         if (imgfd >= 0) close(imgfd);
@@ -584,13 +586,53 @@ static const char *edit_manifest(const char *l, size_t n) {
     return NULL;
 }
 
+/* A build.prop of the mounted system image (sys), never through a link, at most 64 KiB; its length or -1 */
+static ssize_t read_prop(int sys, const char *rel, char *buf, size_t cap) {
+    int fd = openat(sys, rel, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    struct stat st;
+    ssize_t n = -1;
+    if (fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 0 && (size_t)st.st_size < cap) {
+        n = 0;
+        for (ssize_t k; (size_t)n < cap - 1 && (k = read(fd, buf + n, cap - 1 - (size_t)n)) != 0; n += k)
+            if (k < 0) { if (errno == EINTR) { k = 0; continue; } n = -1; break; }
+    }
+    if (fd >= 0) close(fd);
+    return n;
+}
+
+/* The installed image's version for LordOS (droid.h, droid_image_info): read from the image just mounted, written next
+ * to it by rename (root's, 0644). Only logged when it fails: Android starts all the same. */
+static void record_image_info(const DroidCfg *c, int sys, const struct stat *imgst) {
+    enum { CAP = 65536 };
+    char *sp = malloc(CAP), *pp = malloc(CAP), rec[512], tmp[300], dst[300];
+    ssize_t sn = sp ? read_prop(sys, "system/build.prop", sp, CAP) : -1;
+    ssize_t pn = pp ? read_prop(sys, "system/product/etc/build.prop", pp, CAP) : -1;
+    int n = !imgst->st_ino ? -1 : droid_image_info(rec, sizeof rec, sp, sn > 0 ? (size_t)sn : 0, pp, pn > 0 ? (size_t)pn : 0,
+                                                    (unsigned long long)imgst->st_ino, (unsigned long long)imgst->st_size,
+                                                    (long long)imgst->st_mtim.tv_sec, imgst->st_mtim.tv_nsec);
+    free(sp);
+    free(pp);
+    if (n < 0) { logf_("image version: not found in the system image's build.prop"); return; }
+    snprintf(tmp, sizeof tmp, "%s/.%s.%d", c->images, DROID_IMAGE_INFO, (int)getpid());
+    snprintf(dst, sizeof dst, "%s/%s", c->images, DROID_IMAGE_INFO);
+    unlink(tmp);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    int bad = fd < 0 || write(fd, rec, (size_t)n) != n || fchmod(fd, 0644) || fsync(fd);
+    if (fd >= 0 && close(fd)) bad = 1;
+    if (!bad && rename(tmp, dst)) bad = 1;
+    if (bad) { logf_("image version: %s: %s", dst, strerror(errno)); unlink(tmp); }
+}
+
 static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     char img[300], p[300];
+    struct stat sysst;
+    memset(&sysst, 0, sizeof sysst);
     snprintf(img, sizeof img, "%s/system.img", c->images);
-    int sys = loop_mount(img, userns);
+    int sys = loop_mount(img, userns, &sysst);
     snprintf(img, sizeof img, "%s/vendor.img", c->images);
-    int ven = loop_mount(img, userns);
+    int ven = loop_mount(img, userns, NULL);
     if (sys < 0 || ven < 0) return -1;
+    record_image_info(c, sys, &sysst);
 
     /* /dev: only what Android needs. The binder nodes are new inodes with the host's device numbers, owned by
      * the container; the host's own /dev/binder* stay root 0600. The cgroup device filter allows only these. */

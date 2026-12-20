@@ -247,6 +247,18 @@ else
 fi
 sh_ getprop ro.build.fingerprint | sed 's/^/  fingerprint: /' | tee -a "$RES/summary.txt"
 sh_ getprop ro.build.version.security_patch | sed 's/^/  security patch: /' | tee -a "$RES/summary.txt"
+# the image version lord-droid recorded at this start for LordOS's Settings > Android (droid.h, droid_image_info): the same
+# as Android's own properties, and stamped with this system.img
+REC=$(cat "$IMG/.image-info" 2>/dev/null)
+WANT_A=$(sh_ getprop ro.build.version.release | tr -d '\r')
+WANT_L=$(sh_ getprop ro.lineage.build.version | tr -d '\r')
+GOT_A=$(echo "$REC" | sed -n 's/^android=//p'); GOT_L=$(echo "$REC" | sed -n 's/^lineage=//p')
+GOT_S=$(echo "$REC" | sed -n 's/^system=\([0-9]*\) \([0-9]*\) .*/\1 \2/p')
+if [ -n "$GOT_A" ] && [ "$GOT_A" = "$WANT_A" ] && [ "$GOT_L" = "$WANT_L" ] && [ "$GOT_S" = "$(stat -c '%i %s' "$IMG/system.img")" ]; then
+    log "PASS image version: Android $GOT_A, LineageOS ${GOT_L:-none}, build $(echo "$REC" | sed -n 's/^build=//p')"
+else
+    log "FAIL image version: recorded '$GOT_A'/'$GOT_L' (stamp '$GOT_S'), Android says '$WANT_A'/'$WANT_L'"
+fi
 
 # HOME: our empty LordOSHome activity resumed (polled for 20 s: a warm boot can reach boot_completed before
 # HOME's process is started)

@@ -273,6 +273,27 @@ int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
  * several). lord-droid start --locale writes it then: Android takes persist.sys.locale as its configuration, but
  * writes system_locales only on a user switch or a locale change by the person (QA 2026-12-13: null on 16 and 17). */
 int droid_locales_unset(const char *out, size_t n);
+
+/* ---- the installed image's version, for LordOS (Settings → Android shows it, Android running or not) ----
+ * lord-droid start reads the system image's build.prop files from its mount (as root, before Android runs) and writes
+ * DROID_IMAGES/DROID_IMAGE_INFO (root's, 0644, replaced by rename): a stamp of system.img (inode, size, mtime: LordOS
+ * shows nothing when the image was replaced since) and the version, each value checked here:
+ *   # comment
+ *   system=<ino> <size> <mtime seconds>.<nanoseconds, 9 digits>
+ *   android=16            ro.build.version.release
+ *   lineage=23.2          ro.lineage.build.version
+ *   build=20261208        the date in ro.lineage.version (23.2-20261208-UNOFFICIAL-...): the image build's own day
+ * android= is always there (no record without it); lineage= and build= only when the image says them.
+ * droid_prop_value: the value of the first "<key>=" line of a build.prop text (exact key; comments skipped), copied when
+ * it fits; 1 found, 0 not. droid_image_version_ok: [0-9]+(.[0-9]+)*, at most DROID_IMAGE_VER_MAX characters.
+ * droid_image_info: the record from system/build.prop (sysp) and system/product/etc/build.prop (prodp); its length,
+ * or -1 (no valid Android version, or no room). */
+#define DROID_IMAGE_INFO     ".image-info"
+#define DROID_IMAGE_VER_MAX  12
+int droid_prop_value(const char *buf, size_t n, const char *key, char *out, size_t on);
+int droid_image_version_ok(const char *v);
+int droid_image_info(char *out, size_t n, const char *sysp, size_t sn, const char *prodp, size_t pn,
+                     unsigned long long ino, unsigned long long size, long long mtime, long nsec);
 /* fork() for a supervisor helper child: in the child SIGTERM and SIGINT are back at their defaults (the supervisor's
  * on_term only sets a flag, so a child that kept it would sit out its retries through `lord-droid stop`). */
 pid_t droid_fork_stoppable(void);
