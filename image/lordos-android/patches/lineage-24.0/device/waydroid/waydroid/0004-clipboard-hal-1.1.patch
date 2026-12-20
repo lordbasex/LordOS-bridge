@@ -1,0 +1,19 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] manifest: clipboard HAL 1.1 (the host's selections pushed to ClipboardService)
+
+hardware/waydroid 0030 serves vendor.waydroid.clipboard@1.1 (setCallback); the framework matrix keeps 1.0,
+which a 1.1 service satisfies.
+---
+diff --git a/manifest_waydroid.xml b/manifest_waydroid.xml
+index 9f785d2..fd9d63a 100644
+--- a/manifest_waydroid.xml
++++ b/manifest_waydroid.xml
+@@ -56,7 +56,7 @@ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+     <hal format="hidl">
+         <name>vendor.waydroid.clipboard</name>
+         <transport>hwbinder</transport>
+-        <version>1.0</version>
++        <version>1.1</version>
+         <interface>
+             <name>IWaydroidClipboard</name>
+             <instance>default</instance>

@@ -57,6 +57,7 @@ test: all build/detect-test build/android-test build/lordos-bridge-test build/lo
 	sh store/tests/store_cli_test.sh
 	node store/tests/androidstoremodel_test.mjs
 	sh image/lordos-android/tests/clipio-test.sh
+	sh image/lordos-android/tests/clipnotify-test.sh
 	@# the commercial list tool (tools/commercial): its offline self-test and the two-sandbox build with sign.sh's guard
 	@if ! command -v python3 >/dev/null; then echo "commercial selftest: skipped: needs python3"; \
 	elif ! python3 -I -c 'import PIL' 2>/dev/null; then echo "commercial selftest: skipped: needs python3-pil"; \
