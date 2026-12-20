@@ -1,0 +1,199 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] clipboard: the host's text is adopted as a new clip, pushed by the composer before the paste key
+
+LordOS QA 2026-12-16, Round 13, E-2: Lyricistant (WebView) pasted an old text after every copy in LordOS,
+while Markor got the new one. adoptHostClipLocked only assigned primaryClip when an app happened to read the
+clipboard: no timestamp, no onPrimaryClipChanged for the listeners, URI grants and access notifications left
+as they were. WebView caches the clip until it is told it changed, so it never read the new one.
+
+- The host's text now goes through setPrimaryClipInternalNoClassifyLocked like any new clip (timestamp,
+  revoked URIs, notified uids reset, listeners told), with fromHost so it is not sent back to the host.
+- ClipboardService sets a clipboard@1.1 callback on the composer (hardware/waydroid 0030) each time its
+  service registers; the composer calls it with every new host selection and holds the connection's next
+  events (the paste key) until it returned, so the clip and the listeners are updated before the key.
+- The lazy read on access stays as the fallback (an older composer, or the composer's 500 ms bound). Both
+  compare with the last text synced either way (mLastHostClip), as before.
+---
+diff --git a/services/core/Android.bp b/services/core/Android.bp
+index 821ad02..7e9b610 100644
+--- a/services/core/Android.bp
++++ b/services/core/Android.bp
+@@ -253,6 +253,7 @@ java_library_static {
+         "com.android.server.utils_aconfig-java",
+         "service-jobscheduler-deviceidle.flags-aconfig-java",
+         "vendor.waydroid.window-V1.2-java",
++        "vendor.waydroid.clipboard-V1.1-java",
+         "framework-waydroid.static",
+         "policy_flags_lib",
+         "net_flags_lib",
+diff --git a/services/core/java/com/android/server/clipboard/ClipboardService.java b/services/core/java/com/android/server/clipboard/ClipboardService.java
+index c102d8c..d53e235 100644
+--- a/services/core/java/com/android/server/clipboard/ClipboardService.java
++++ b/services/core/java/com/android/server/clipboard/ClipboardService.java
+@@ -124,10 +124,14 @@ import com.android.server.wm.WindowManagerInternal;
+ 
+ import java.util.HashSet;
+ import java.util.List;
++import java.util.NoSuchElementException;
+ import java.util.concurrent.TimeUnit;
+ import java.util.function.Consumer;
+ 
++import android.hidl.manager.V1_0.IServiceManager;
++import android.hidl.manager.V1_0.IServiceNotification;
+ import id.waydro.waydroid.WaydroidClipboard;
++import vendor.waydroid.clipboard.V1_1.IWaydroidClipboardCallback;
+ 
+ /**
+  * Implementation of the clipboard for copy and paste.
+@@ -189,6 +193,32 @@ public class ClipboardService extends SystemService {
+     @GuardedBy("mLock")
+     private String mLastHostClip;
+ 
++    // The host's new selections, pushed by the composer (clipboard@1.1) before it hands
++    // Android the keys that follow them: a paste key finds the new clip, and apps that cache
++    // the clip until told it changed (WebView) are told.
++    private final IWaydroidClipboardCallback.Stub mHostClipCallback =
++            new IWaydroidClipboardCallback.Stub() {
++                @Override
++                public void onHostClipboard(String value) {
++                    synchronized (mLock) {
++                        Clipboard clipboard = getClipboardNoHostLocked(
++                                mAmInternal.getCurrentUserId(), DEVICE_ID_DEFAULT);
++                        if (clipboard != null) {
++                            adoptHostTextLocked(clipboard, value);
++                        }
++                    }
++                }
++            };
++    // Sets the callback each time the composer's clipboard service registers (at boot, and
++    // again if the composer restarts).
++    private final IServiceNotification.Stub mHostClipRegistration =
++            new IServiceNotification.Stub() {
++                @Override
++                public void onRegistration(String fqName, String name, boolean preexisting) {
++                    mWorkerHandler.post(ClipboardService.this::setHostClipCallback);
++                }
++            };
++
+     @GuardedBy("mLock")
+     // Maps (userId, deviceId) to Clipboard.
+     private final SparseArrayMap<Integer, Clipboard> mClipboards = new SparseArrayMap<>();
+@@ -268,6 +298,32 @@ public class ClipboardService extends SystemService {
+         publishBinderService(Context.CLIPBOARD_SERVICE, new ClipboardImpl());
+         LocalServices.addService(ClipboardManagerInternal.class, new ClipboardInternalImpl());
+         registerVirtualDeviceListener();
++        registerHostClipCallback();
++    }
++
++    private void registerHostClipCallback() {
++        try {
++            IServiceManager sm = IServiceManager.getService();
++            if (sm == null || !sm.registerForNotifications(
++                    vendor.waydroid.clipboard.V1_1.IWaydroidClipboard.kInterfaceName, "default",
++                    mHostClipRegistration)) {
++                Slog.w(TAG, "No notification for the host clipboard service; paste reads it");
++            }
++        } catch (RemoteException e) {
++            Slog.w(TAG, "Cannot watch the host clipboard service", e);
++        }
++    }
++
++    private void setHostClipCallback() {
++        try {
++            vendor.waydroid.clipboard.V1_1.IWaydroidClipboard hal =
++                    vendor.waydroid.clipboard.V1_1.IWaydroidClipboard.getService(false);
++            if (hal != null) {
++                hal.setCallback(mHostClipCallback);
++            }
++        } catch (RemoteException | NoSuchElementException e) {
++            Slog.w(TAG, "Cannot receive the host clipboard's selections", e);
++        }
+     }
+ 
+     private void registerVirtualDeviceListener() {
+@@ -937,6 +993,16 @@ public class ClipboardService extends SystemService {
+ 
+     @GuardedBy("mLock")
+     private @Nullable Clipboard getClipboardLocked(@UserIdInt int userId, int deviceId) {
++        Clipboard clipboard = getClipboardNoHostLocked(userId, deviceId);
++        if (clipboard != null) {
++            adoptHostClipLocked(clipboard);
++        }
++        return clipboard;
++    }
++
++    // getClipboardLocked without reading the host's clipboard (the push path has the text).
++    @GuardedBy("mLock")
++    private @Nullable Clipboard getClipboardNoHostLocked(@UserIdInt int userId, int deviceId) {
+         Clipboard clipboard = mClipboards.get(userId, deviceId);
+         if (clipboard == null) {
+             try {
+@@ -957,26 +1023,36 @@ public class ClipboardService extends SystemService {
+             clipboard = new Clipboard(userId, deviceId);
+             mClipboards.add(userId, deviceId, clipboard);
+         }
+-        adoptHostClipLocked(clipboard);
+         return clipboard;
+     }
+ 
+     // Pull the host clipboard in only when it has new text; overwriting unconditionally
+-    // would discard whatever an app just copied.
++    // would discard whatever an app just copied. The fallback when the composer has no
++    // clipboard@1.1 push (or it timed out).
+     @GuardedBy("mLock")
+     private void adoptHostClipLocked(Clipboard clipboard) {
+         if (mWaydroidClipboard == null || mWaydroidClipboard.getService() == null) {
+             return;
+         }
+-        String hostClip = mWaydroidClipboard.getClipboardData();
++        adoptHostTextLocked(clipboard, mWaydroidClipboard.getClipboardData());
++    }
++
++    // The host's text becomes the primary clip as any new clip does: a fresh timestamp, URI
++    // grants revoked, the access notifications reset and the listeners told. Assigning
++    // primaryClip alone left apps that cache the clip until onPrimaryClipChanged (WebView)
++    // pasting an old one. Never pushed back to the host it came from.
++    @GuardedBy("mLock")
++    private void adoptHostTextLocked(Clipboard clipboard, String hostClip) {
+         if (TextUtils.isEmpty(hostClip) || hostClip.equals(mLastHostClip)) {
+             return;
+         }
+-        mLastHostClip = hostClip;
+-        clipboard.primaryClip = new ClipData("host clipboard", new String[]{"text/plain"},
++        ClipData clip = new ClipData("host clipboard", new String[]{"text/plain"},
+                 new ClipData.Item(hostClip));
+-        clipboard.primaryClipUid = android.os.Process.SYSTEM_UID;
+-        clipboard.mPrimaryClipPackage = null;
++        setPrimaryClipInternalNoClassifyLocked(clipboard, clip, android.os.Process.SYSTEM_UID,
++                null, true /* fromHost */);
++        // the length only: the text may be a password
++        Slog.i(TAG, "Host clipboard adopted: " + hostClip.length() + " chars, user "
++                + clipboard.userId);
+     }
+ 
+     List<UserInfo> getRelatedProfiles(@UserIdInt int userId) {
+@@ -1093,6 +1169,13 @@ public class ClipboardService extends SystemService {
+     @GuardedBy("mLock")
+     private void setPrimaryClipInternalNoClassifyLocked(Clipboard clipboard,
+             @Nullable ClipData clip, int uid, @Nullable String sourcePackage) {
++        setPrimaryClipInternalNoClassifyLocked(clipboard, clip, uid, sourcePackage, false);
++    }
++
++    // fromHost: the clip is the host's own text (adoptHostTextLocked); it is not sent back.
++    @GuardedBy("mLock")
++    private void setPrimaryClipInternalNoClassifyLocked(Clipboard clipboard,
++            @Nullable ClipData clip, int uid, @Nullable String sourcePackage, boolean fromHost) {
+         revokeUris(clipboard);
+         clipboard.activePermissionOwners.clear();
+         if (clip == null && clipboard.primaryClip == null) {
+@@ -1118,7 +1201,9 @@ public class ClipboardService extends SystemService {
+                 CharSequence text = clip.getItemAt(0).getText();
+                 if (text != null) {
+                     mLastHostClip = text.toString();
+-                    mWaydroidClipboard.sendClipboardData(mLastHostClip);
++                    if (!fromHost) {
++                        mWaydroidClipboard.sendClipboardData(mLastHostClip);
++                    }
+                 }
+             }
+         }
