@@ -161,7 +161,7 @@ index 0000000..66042df
 +
 +}  // namespace clipnotify
 diff --git a/hwcomposer/WaydroidClipboard.cpp b/hwcomposer/WaydroidClipboard.cpp
-index 6a5828a..e67f9d4 100644
+index 6a5828a..9c2b7e3 100644
 --- a/hwcomposer/WaydroidClipboard.cpp
 +++ b/hwcomposer/WaydroidClipboard.cpp
 @@ -20,7 +20,9 @@
@@ -204,8 +204,14 @@ index 6a5828a..e67f9d4 100644
      wl_data_offer_receive(offer, mime_type.c_str(), fds[1]);
      close(fds[1]);
  
-@@ -128,14 +146,32 @@ static void read_selection(struct wl_conn *conn, struct wl_data_offer *offer, co
+@@ -126,16 +144,42 @@ static void read_selection(struct wl_conn *conn, struct wl_data_offer *offer, co
+         ALOGW("clipboard: host selection not read in time; ignored");
+     else if (r == clipio::Result::TooBig)
          ALOGW("clipboard: host selection over %zu bytes; ignored", kMaxClipboardBytes);
++    else if (r == clipio::Result::Error)
++        ALOGW("clipboard: host selection read failed: %s", strerror(errno));
++    else if (contents.empty())
++        ALOGW("clipboard: host selection (%s) was empty", mime_type.c_str());
  
      // Keep what we have if the host handed us nothing, so a failed handshake
 -    // doesn't wipe a clip an Android app just set.
@@ -230,6 +236,10 @@ index 6a5828a..e67f9d4 100644
 +        clipnotify::Result nr = host_clip_notifier()->notify(contents, kNotifyTimeoutMs);
 +        if (nr == clipnotify::Result::Timeout)
 +            ALOGW("clipboard: ClipboardService did not take the host selection within %d ms", kNotifyTimeoutMs);
++        /* the length only: the text may be a password */
++        ALOGI("clipboard: new host selection on %s, %zu bytes, %s", conn->is_ctl ? "ctl" : "a task connection",
++              contents.size(), nr == clipnotify::Result::Taken ? "taken by ClipboardService"
++                               : nr == clipnotify::Result::Timeout ? "ClipboardService late" : "no receiver");
      }
  
      close(fds[0]);
@@ -239,7 +249,7 @@ index 6a5828a..e67f9d4 100644
  }
  
  static void data_device_handle_selection(void *data, struct wl_data_device *, struct wl_data_offer *offer) {
-@@ -258,6 +294,31 @@ Return<void> WaydroidClipboard::sendClipboardData(const hidl_string& in) {
+@@ -258,6 +302,31 @@ Return<void> WaydroidClipboard::sendClipboardData(const hidl_string& in) {
      return Void();
  }
  

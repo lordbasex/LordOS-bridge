@@ -27,7 +27,7 @@ index 821ad02..7e9b610 100644
          "policy_flags_lib",
          "net_flags_lib",
 diff --git a/services/core/java/com/android/server/clipboard/ClipboardService.java b/services/core/java/com/android/server/clipboard/ClipboardService.java
-index c102d8c..e8677f8 100644
+index c102d8c..d53e235 100644
 --- a/services/core/java/com/android/server/clipboard/ClipboardService.java
 +++ b/services/core/java/com/android/server/clipboard/ClipboardService.java
 @@ -124,10 +124,14 @@ import com.android.server.wm.WindowManagerInternal;
@@ -128,7 +128,7 @@ index c102d8c..e8677f8 100644
          Clipboard clipboard = mClipboards.get(userId, deviceId);
          if (clipboard == null) {
              try {
-@@ -957,26 +1023,33 @@ public class ClipboardService extends SystemService {
+@@ -957,26 +1023,36 @@ public class ClipboardService extends SystemService {
              clipboard = new Clipboard(userId, deviceId);
              mClipboards.add(userId, deviceId, clipboard);
          }
@@ -166,10 +166,13 @@ index c102d8c..e8677f8 100644
 -        clipboard.mPrimaryClipPackage = null;
 +        setPrimaryClipInternalNoClassifyLocked(clipboard, clip, android.os.Process.SYSTEM_UID,
 +                null, true /* fromHost */);
++        // the length only: the text may be a password
++        Slog.i(TAG, "Host clipboard adopted: " + hostClip.length() + " chars, user "
++                + clipboard.userId);
      }
  
      List<UserInfo> getRelatedProfiles(@UserIdInt int userId) {
-@@ -1093,6 +1166,13 @@ public class ClipboardService extends SystemService {
+@@ -1093,6 +1169,13 @@ public class ClipboardService extends SystemService {
      @GuardedBy("mLock")
      private void setPrimaryClipInternalNoClassifyLocked(Clipboard clipboard,
              @Nullable ClipData clip, int uid, @Nullable String sourcePackage) {
@@ -183,7 +186,7 @@ index c102d8c..e8677f8 100644
          revokeUris(clipboard);
          clipboard.activePermissionOwners.clear();
          if (clip == null && clipboard.primaryClip == null) {
-@@ -1118,7 +1198,9 @@ public class ClipboardService extends SystemService {
+@@ -1118,7 +1201,9 @@ public class ClipboardService extends SystemService {
                  CharSequence text = clip.getItemAt(0).getText();
                  if (text != null) {
                      mLastHostClip = text.toString();
