@@ -177,6 +177,28 @@ int main(void) {
         const char *prod17 = "ro.build.version.release=17\nro.lineage.build.version=24.0\nro.lineage.version=24.0-20261214-UNOFFICIAL-x\n";
         n = droid_image_info(rec, sizeof rec, "", 0, prod17, strlen(prod17), 1, 2, 3, 0);
         CHECK(n > 0 && strstr(rec, "android=17\nlineage=24.0\nbuild=20261214\n"));
+        /* LordOS's own build number and day (ro.lordos.image.build / .date): image= and build= from them */
+        const char *prod26 = "ro.build.version.release=17\nro.lineage.build.version=24.0\n"
+                             "ro.lineage.version=24.0-20261219-UNOFFICIAL-x\nro.lordos.image.build=26\nro.lordos.image.date=20261221\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prod26, strlen(prod26), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nimage=26\nlineage=24.0\nbuild=20261221\n"));
+        const char *prod25b = "ro.build.version.release=17\nro.lordos.image.build=25b\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prod25b, strlen(prod25b), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nimage=25b\n") && !strstr(rec, "lineage=") && !strstr(rec, "build="));
+        /* in the system partition when the product one has none */
+        n = droid_image_info(rec, sizeof rec, "ro.lordos.image.build=7\n", 24, prod17, strlen(prod17), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nimage=7\nlineage=24.0\nbuild=20261214\n"));
+        CHECK(droid_image_build_ok("26") && droid_image_build_ok("25b") && droid_image_build_ok("1234567a") && droid_image_build_ok("0"));
+        const char *badb[] = { "", "b25", "25B", "25bb", "25-b", "2 5", "123456789", "1234567ab", "25.1", "25\n", NULL };
+        for (int i = 0; badb[i]; i++) CHECK(!droid_image_build_ok(badb[i]));
+        /* a bad number or day: left out (the day falls back to LineageOS's), never copied */
+        const char *prodbad = "ro.build.version.release=17\nro.lordos.image.build=26;rm\nro.lordos.image.date=2026122\n"
+                              "ro.lineage.version=24.0-20261219-UNOFFICIAL-x\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prodbad, strlen(prodbad), 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "image=") && strstr(rec, "build=20261219\n"));
+        const char *prodbad2 = "ro.build.version.release=17\nro.lordos.image.build=123456789\nro.lordos.image.date=2026122x\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prodbad2, strlen(prodbad2), 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "image=") && !strstr(rec, "build="));
         /* not LineageOS: only android= */
         n = droid_image_info(rec, sizeof rec, sys16, strlen(sys16), NULL, 0, 1, 2, 3, 0);
         CHECK(n > 0 && strstr(rec, "android=16\n") && !strstr(rec, "lineage=") && !strstr(rec, "build="));

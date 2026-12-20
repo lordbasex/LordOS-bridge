@@ -10,7 +10,12 @@
 #                                            -> read it and commit it before any build
 #   BASE=lineage-23.2 ./build.sh sync        sync exactly manifests/$BASE.pinned.xml (every project at a SHA)
 #   BASE=lineage-23.2 ./build.sh patch       apply Waydroid's and our patches
-#   BASE=lineage-23.2 ./build.sh build       m target-files-package -> $DIST/<base>-<date>/unsigned-target_files.zip
+#   IMAGE_BUILD=26 BASE=lineage-23.2 ./build.sh build
+#                                            m target-files-package -> $DIST/<base>-<date>-b<N>/unsigned-target_files.zip;
+#                                            IMAGE_BUILD (required) is the image's own build number, digits with at most
+#                                            one lowercase letter after them, 8 characters at most (26, 25b), carried in
+#                                            the image as ro.lordos.image.build with the day as ro.lordos.image.date
+#                                            (LordOS's Settings > Android: "Android 17 · LordOS (build 26)")
 #
 # The otatools.zip in the dist dir is for reference only; sign.sh never runs it (it uses the signing side's own).
 # BASE: lineage-20 (patch-validation only), lineage-23.2, lineage-24.0 (our port of Waydroid's 23.2 line, fragments from
@@ -206,6 +211,9 @@ apply_stack() {
 }
 
 build() {
+    local ib=${IMAGE_BUILD:-}
+    [[ $ib =~ ^[0-9]+[a-z]?$ ]] && [ ${#ib} -le 8 ] \
+        || die "IMAGE_BUILD='$ib': the image's build number is required (digits, at most one lowercase letter, 8 characters at most)"
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
     copy_device
     mesa_tools
@@ -220,11 +228,14 @@ build() {
     # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
     # lineage_*; ours is not, so say it is a Lineage build of this device.
     export LINEAGE_BUILD=lordos_android_x86_64
+    # the image's own build number and day (lordos_android_x86_64.mk)
+    export LORDOS_IMAGE_BUILD=$ib LORDOS_IMAGE_DATE
+    LORDOS_IMAGE_DATE=$(date +%Y%m%d)
     local t0 out
     t0=$(date +%s)
     m -j"$JOBS" target-files-package otatools-package
     echo "build time: $(( ($(date +%s) - t0) / 60 )) min"
-    out=$DIST/$BASE-$(date +%Y%m%d)
+    out=$DIST/$BASE-$LORDOS_IMAGE_DATE-b$ib
     mkdir -p "$out"
     cp "$(ls -t "$OUT"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip | head -1)" "$out/unsigned-target_files.zip"
     # boot-check's probes (org.lordos.test.*) are installed into a test /data only, never built into an image

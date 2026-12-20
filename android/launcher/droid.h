@@ -280,18 +280,24 @@ int droid_locales_unset(const char *out, size_t n);
  * shows nothing when the image was replaced since) and the version, each value checked here:
  *   # comment
  *   system=<ino> <size> <mtime seconds>.<nanoseconds, 9 digits>
- *   android=16            ro.build.version.release
- *   lineage=23.2          ro.lineage.build.version
- *   build=20261208        the date in ro.lineage.version (23.2-20261208-UNOFFICIAL-...): the image build's own day
- * android= is always there (no record without it); lineage= and build= only when the image says them.
+ *   android=17            ro.build.version.release
+ *   image=26              ro.lordos.image.build: LordOS's own build number of the image (what Settings shows: "Android
+ *                         17 · LordOS (build 26)"), digits with at most one lowercase letter after them (25b)
+ *   lineage=24.0          ro.lineage.build.version (diagnostic: LordOS doesn't show it)
+ *   build=20261220        the image build's day: ro.lordos.image.date, else the date in ro.lineage.version
+ *                         (24.0-20261214-UNOFFICIAL-...) for an image built before that property (key kept as it was)
+ * android= is always there (no record without it); image=, lineage= and build= only when the image says them.
  * droid_prop_value: the value of the first "<key>=" line of a build.prop text (exact key; comments skipped), copied when
  * it fits; 1 found, 0 not. droid_image_version_ok: [0-9]+(.[0-9]+)*, at most DROID_IMAGE_VER_MAX characters.
+ * droid_image_build_ok: [0-9]+[a-z]?, at most DROID_IMAGE_BUILD_MAX characters.
  * droid_image_info: the record from system/build.prop (sysp) and system/product/etc/build.prop (prodp); its length,
  * or -1 (no valid Android version, or no room). */
 #define DROID_IMAGE_INFO     ".image-info"
 #define DROID_IMAGE_VER_MAX  12
+#define DROID_IMAGE_BUILD_MAX 8
 int droid_prop_value(const char *buf, size_t n, const char *key, char *out, size_t on);
 int droid_image_version_ok(const char *v);
+int droid_image_build_ok(const char *v);
 int droid_image_info(char *out, size_t n, const char *sysp, size_t sn, const char *prodp, size_t pn,
                      unsigned long long ino, unsigned long long size, long long mtime, long nsec);
 /* fork() for a supervisor helper child: in the child SIGTERM and SIGINT are back at their defaults (the supervisor's

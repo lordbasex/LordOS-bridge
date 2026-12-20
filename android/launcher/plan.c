@@ -531,9 +531,21 @@ int droid_image_version_ok(const char *v) {
     return 1;
 }
 
+int droid_image_build_ok(const char *v) {
+    size_t l = v ? strlen(v) : 0, d = 0;
+    if (!l || l > DROID_IMAGE_BUILD_MAX) return 0;
+    while (d < l && v[d] >= '0' && v[d] <= '9') d++;
+    return d > 0 && (d == l || (d + 1 == l && v[d] >= 'a' && v[d] <= 'z'));
+}
+
+static int all_digits(const char *v, size_t k) {
+    for (size_t i = 0; i < k; i++) if (v[i] < '0' || v[i] > '9') return 0;
+    return 1;
+}
+
 int droid_image_info(char *out, size_t n, const char *sysp, size_t sn, const char *prodp, size_t pn,
                      unsigned long long ino, unsigned long long size, long long mtime, long nsec) {
-    char android[64], lineage[64], lv[128], build[16] = "";
+    char android[64], lineage[64], lv[128], build[16] = "", image[16] = "", day[16];
     if (!out || !n || nsec < 0 || nsec > 999999999L || mtime < 0) return -1;
     /* the system partition's own release; the product partition says the same on a whole build */
     if (!(droid_prop_value(sysp, sn, "ro.build.version.release", android, sizeof android) && droid_image_version_ok(android)) &&
@@ -543,16 +555,25 @@ int droid_image_info(char *out, size_t n, const char *sysp, size_t sn, const cha
     if (!(droid_prop_value(prodp, pn, "ro.lineage.build.version", lineage, sizeof lineage) && droid_image_version_ok(lineage)) &&
         !(droid_prop_value(sysp, sn, "ro.lineage.build.version", lineage, sizeof lineage) && droid_image_version_ok(lineage)))
         lineage[0] = 0;
-    if (droid_prop_value(prodp, pn, "ro.lineage.version", lv, sizeof lv) ||
-        droid_prop_value(sysp, sn, "ro.lineage.version", lv, sizeof lv)) {
+    /* LordOS's own build number and day (lordos_android_x86_64.mk: product partition) */
+    if (!(droid_prop_value(prodp, pn, "ro.lordos.image.build", image, sizeof image) && droid_image_build_ok(image)) &&
+        !(droid_prop_value(sysp, sn, "ro.lordos.image.build", image, sizeof image) && droid_image_build_ok(image)))
+        image[0] = 0;
+    if ((droid_prop_value(prodp, pn, "ro.lordos.image.date", day, sizeof day) ||
+         droid_prop_value(sysp, sn, "ro.lordos.image.date", day, sizeof day)) && strlen(day) == 8 && all_digits(day, 8))
+        memcpy(build, day, 9);
+    /* an image built before ro.lordos.image.date: the day in LineageOS's version (24.0-20261214-UNOFFICIAL-...) */
+    if (!build[0] && (droid_prop_value(prodp, pn, "ro.lineage.version", lv, sizeof lv) ||
+                      droid_prop_value(sysp, sn, "ro.lineage.version", lv, sizeof lv))) {
         const char *d = strchr(lv, '-');
         size_t k = 0;
         if (d) for (d++; k < 9 && d[k] >= '0' && d[k] <= '9'; k++) {}
         if (d && k == 8 && (d[8] == 0 || d[8] == '-')) { memcpy(build, d, 8); build[8] = 0; }
     }
     int w = snprintf(out, n, "# lord-droid: the installed images' version (LordOS Settings > Android)\n"
-                     "system=%llu %llu %lld.%09ld\nandroid=%s\n%s%s%s%s%s%s",
+                     "system=%llu %llu %lld.%09ld\nandroid=%s\n%s%s%s%s%s%s%s%s%s",
                      ino, size, mtime, nsec, android,
+                     image[0] ? "image=" : "", image, image[0] ? "\n" : "",
                      lineage[0] ? "lineage=" : "", lineage, lineage[0] ? "\n" : "",
                      build[0] ? "build=" : "", build, build[0] ? "\n" : "");
     return w < 0 || (size_t)w >= n ? -1 : w;

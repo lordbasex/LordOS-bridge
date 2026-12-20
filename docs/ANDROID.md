@@ -175,9 +175,15 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
 - **The installed image's version**: at every start, lord-droid reads `system/build.prop` and
   `system/product/etc/build.prop` from the system image it just mounted (as root, before Android runs; never through a
   link, 64 KiB at most) and writes `/var/lib/lordos/android/images/.image-info` (root's, 0644, by rename):
-  `system=<inode> <size> <mtime>` of that `system.img`, `android=` (`ro.build.version.release`), `lineage=`
-  (`ro.lineage.build.version`) and `build=` (the date in `ro.lineage.version`), each value checked
-  (`droid_image_info`, digits and dots only). LordOS's Settings → Android shows it while Android is stopped too, and
+  `system=<inode> <size> <mtime>` of that `system.img`, `android=` (`ro.build.version.release`), `image=`
+  (`ro.lordos.image.build`: LordOS's own build number of the image, digits with at most one lowercase letter after
+  them, 8 characters at most, e.g. `26` or `25b`), `lineage=` (`ro.lineage.build.version`, kept for diagnostics only)
+  and `build=` (the image build's day: `ro.lordos.image.date`, else the date in `ro.lineage.version` for an image built
+  before that property), each value checked (`droid_image_info`; versions digits and dots, `image=` by
+  `droid_image_build_ok`, the day 8 digits; anything else is left out). The image is ours, so LordOS names it with
+  our name, never LineageOS's (LineageOS asks unofficial builds not to use its name as the product name):
+  Settings → Android shows "Android 17 · LordOS (build 26)", or "Android 17 · LordOS" for a record without `image=`
+  (images built before 2026-12-20: b24, b25, b25b); LineageOS and AOSP are credited in About. It shows it while Android is stopped too, and
   shows nothing when the stamp no longer matches the image (replaced since). No new root verb; the file goes with
   the images on "Remove Android" for everyone. An image never started since the update has no record yet.
 - **No crash or ANR dialogs of Android's own**: LordOSHome sets `hide_error_dialogs` at every start. Android's
