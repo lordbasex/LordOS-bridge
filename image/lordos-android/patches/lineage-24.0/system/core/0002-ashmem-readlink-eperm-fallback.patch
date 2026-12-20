@@ -1,16 +1,25 @@
 diff --git a/libcutils/ashmem-dev.cpp b/libcutils/ashmem-dev.cpp
-index 066a73f..9350e71 100644
+index 7f4d447..0138925 100644
 --- a/libcutils/ashmem-dev.cpp
 +++ b/libcutils/ashmem-dev.cpp
-@@ -200,6 +200,11 @@ static bool is_memfd_fd(int fd) {
+@@ -198,11 +198,15 @@ static bool is_memfd_fd(int fd) {
      std::string fd_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
      std::string result;
      if (!android::base::Readlink(fd_path, &result)) {
+-        ALOGE("readlink(%s) failed: %m", fd_path.c_str());
+-        return false;
+-    }
+-
+-    if (!result.starts_with("/memfd:")) {
 +        // lordos-android (port of Waydroid's "ashmem: Fallback to old method for checking memfd when EPERM"):
-+        // in the container /proc/self/fd links can be unreadable; fall back to the global memfd check.
-+        if (errno == EPERM) {
-+            return has_memfd_support();
++        // in the container /proc/self/fd links can be unreadable. When memfd is in use, skip the name check
++        // and let the seal check below decide: F_GET_SEALS works only on a memfd, and it must be sealed
++        // against size changes like any memfd accepted here.
++        if (errno != EPERM || !use_memfd()) {
++            ALOGE("readlink(%s) failed: %m", fd_path.c_str());
++            return false;
 +        }
-         ALOGE("readlink(%s) failed: %m", fd_path.c_str());
++    } else if (!result.starts_with("/memfd:")) {
          return false;
      }
+ 

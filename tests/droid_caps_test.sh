@@ -10,7 +10,7 @@ has() { printf '%s\n' "$out" | grep -q -- "$1" && echo 1 || echo 0; }
 check "usage exits 2" "$([ $rc = 2 ] && echo 1 || echo 0)"
 check "one caps line" "$([ "$(printf '%s\n' "$out" | grep -c '^lord-droid-caps: ')" = 1 ] && echo 1 || echo 0)"
 caps=" $(printf '%s\n' "$out" | sed -n 's/^lord-droid-caps: //p') "
-for w in microg microg-vending-remove locale-tz; do
+for w in microg microg-vending-remove locale-tz app-stop; do
     case $caps in *" $w "*) check "caps word $w" 1 ;; *) check "caps word $w" 0 ;; esac
 done
 check "caps words are [a-z0-9-] only" "$(printf '%s' "$caps" | grep -qv '^[ a-z0-9-]*$' && echo 0 || echo 1)"

@@ -1,0 +1,46 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] wmshell: a freeform task that appears before its display has a desk does not crash SystemUI
+
+WM Shell (DesktopRepository.addTask/updateTask) threw "Expected desk in display: 0" when a freeform task
+appeared before the default desk existed: SystemUI starting or restarting while LordOS app windows are open
+(LordOS QA 2026-12-13, first session after a first boot). The task is logged and not tracked until it is next
+focused or launched.
+---
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/data/DesktopRepository.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/data/DesktopRepository.kt
+@@ -503,10 +503,15 @@
+             isVisible,
+             taskBounds,
+         )
++        // lordos-android: a freeform task can appear before the display's desk exists (SystemUI starting or
++        // restarting while app windows are open, as on a first boot); not tracked yet instead of crashing
++        // SystemUI ("Expected desk in display"). The task is added when it is next focused or launched.
+         val activeDesk =
+-            checkNotNull(desktopData.getDefaultDesk(displayId)) {
+-                "Expected desk in display: $displayId"
+-            }
++            desktopData.getDefaultDesk(displayId)
++                ?: run {
++                    logW("addTask: no desk in display %d yet; task %d not tracked", displayId, taskId)
++                    return
++                }
+         addTaskToDesk(
+             displayId = displayId,
+             deskId = activeDesk.deskId,
+@@ -799,10 +804,13 @@
+             logW("No display id found for task: taskId=%d", taskId)
+             return
+         }
++        // lordos-android: as in addTask, no desk yet is not a crash
+         val desk =
+-            checkNotNull(desktopData.getDefaultDesk(validDisplayId)) {
+-                "Expected a desk in display: $validDisplayId"
+-            }
++            desktopData.getDefaultDesk(validDisplayId)
++                ?: run {
++                    logW("updateTask: no desk in display %d yet; task %d not tracked", validDisplayId, taskId)
++                    return
++                }
+         updateTaskInDesk(
+             displayId = validDisplayId,
+             deskId = desk.deskId,

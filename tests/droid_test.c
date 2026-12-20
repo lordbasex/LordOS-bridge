@@ -155,6 +155,67 @@ int main(void) {
     CHECK(droid_locales_unset("nullx\n", 6) == 0);
     CHECK(droid_locales_unset("Null\n", 5) == 0);
     CHECK(droid_locales_unset("nul", 3) == 0);
+    {   /* the installed image's version record (droid_image_info): what LordOS's Settings → Android shows */
+        char v[64], rec[512];
+        const char *sys16 = "# begin build properties\nro.build.version.sdk=36\nro.build.version.release=16\r\n"
+                            "ro.lineage.device=lordos_android_x86_64\n";
+        const char *prod16 = "ro.build.version.release=16\nro.lineage.version=23.2-20261208-UNOFFICIAL-lordos_android_x86_64\n"
+                             "ro.lineage.build.version=23.2\n";
+        CHECK(droid_prop_value(sys16, strlen(sys16), "ro.build.version.release", v, sizeof v) && !strcmp(v, "16"));
+        CHECK(!droid_prop_value(sys16, strlen(sys16), "ro.build.version", v, sizeof v) && !v[0]);     /* exact key */
+        CHECK(!droid_prop_value("#ro.x=1\n", 8, "ro.x", v, sizeof v));
+        CHECK(!droid_prop_value("ro.x=123456\n", 12, "ro.x", v, 4));                                  /* no room */
+        CHECK(!droid_prop_value("ro.x=1\0002\n", 9, "ro.x", v, sizeof v));                            /* a NUL */
+        CHECK(droid_prop_value("ro.x=1", 6, "ro.x", v, sizeof v) && !strcmp(v, "1"));                /* no newline */
+        CHECK(droid_image_version_ok("16") && droid_image_version_ok("24.0") && droid_image_version_ok("23.2.1"));
+        const char *badv[] = { "", ".1", "1.", "1..2", "16a", "1 6", "-1", "1234567890123", "16\n", NULL };
+        for (int i = 0; badv[i]; i++) CHECK(!droid_image_version_ok(badv[i]));
+        int n = droid_image_info(rec, sizeof rec, sys16, strlen(sys16), prod16, strlen(prod16), 77, 2577756160ULL, 1796695211LL, 5);
+        CHECK(n > 0 && (size_t)n == strlen(rec));
+        CHECK(strstr(rec, "\nsystem=77 2577756160 1796695211.000000005\nandroid=16\nlineage=23.2\nbuild=20261208\n") != NULL);
+        /* 17 / 24.0: the release only in the product partition */
+        const char *prod17 = "ro.build.version.release=17\nro.lineage.build.version=24.0\nro.lineage.version=24.0-20261214-UNOFFICIAL-x\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prod17, strlen(prod17), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nlineage=24.0\nbuild=20261214\n"));
+        /* LordOS's own build number and day (ro.lordos.image.build / .date): image= and build= from them */
+        const char *prod26 = "ro.build.version.release=17\nro.lineage.build.version=24.0\n"
+                             "ro.lineage.version=24.0-20261219-UNOFFICIAL-x\nro.lordos.image.build=26\nro.lordos.image.date=20261221\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prod26, strlen(prod26), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nimage=26\nlineage=24.0\nbuild=20261221\n"));
+        const char *prod25b = "ro.build.version.release=17\nro.lordos.image.build=25b\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prod25b, strlen(prod25b), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nimage=25b\n") && !strstr(rec, "lineage=") && !strstr(rec, "build="));
+        /* in the system partition when the product one has none */
+        n = droid_image_info(rec, sizeof rec, "ro.lordos.image.build=7\n", 24, prod17, strlen(prod17), 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=17\nimage=7\nlineage=24.0\nbuild=20261214\n"));
+        CHECK(droid_image_build_ok("26") && droid_image_build_ok("25b") && droid_image_build_ok("1234567a") && droid_image_build_ok("0"));
+        const char *badb[] = { "", "b25", "25B", "25bb", "25-b", "2 5", "123456789", "1234567ab", "25.1", "25\n", NULL };
+        for (int i = 0; badb[i]; i++) CHECK(!droid_image_build_ok(badb[i]));
+        /* a bad number or day: left out (the day falls back to LineageOS's), never copied */
+        const char *prodbad = "ro.build.version.release=17\nro.lordos.image.build=26;rm\nro.lordos.image.date=2026122\n"
+                              "ro.lineage.version=24.0-20261219-UNOFFICIAL-x\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prodbad, strlen(prodbad), 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "image=") && strstr(rec, "build=20261219\n"));
+        const char *prodbad2 = "ro.build.version.release=17\nro.lordos.image.build=123456789\nro.lordos.image.date=2026122x\n";
+        n = droid_image_info(rec, sizeof rec, "", 0, prodbad2, strlen(prodbad2), 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "image=") && !strstr(rec, "build="));
+        /* not LineageOS: only android= */
+        n = droid_image_info(rec, sizeof rec, sys16, strlen(sys16), NULL, 0, 1, 2, 3, 0);
+        CHECK(n > 0 && strstr(rec, "android=16\n") && !strstr(rec, "lineage=") && !strstr(rec, "build="));
+        /* a date that isn't 8 digits, a version with junk: left out, never copied */
+        const char *odd = "ro.build.version.release=16\nro.lineage.build.version=23.2;rm\nro.lineage.version=23.2-2026120-X\n";
+        n = droid_image_info(rec, sizeof rec, odd, strlen(odd), NULL, 0, 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "lineage=") && !strstr(rec, "build="));
+        const char *odd2 = "ro.lineage.version=23.2-202612080-X\n";
+        n = droid_image_info(rec, sizeof rec, sys16, strlen(sys16), odd2, strlen(odd2), 1, 2, 3, 0);
+        CHECK(n > 0 && !strstr(rec, "build="));
+        /* no Android version, a bad one, no room, a bad stamp: no record */
+        CHECK(droid_image_info(rec, sizeof rec, "ro.x=1\n", 7, NULL, 0, 1, 2, 3, 0) == -1);
+        CHECK(droid_image_info(rec, sizeof rec, "ro.build.version.release=Baklava\n", 33, NULL, 0, 1, 2, 3, 0) == -1);
+        CHECK(droid_image_info(rec, 40, sys16, strlen(sys16), prod16, strlen(prod16), 1, 2, 3, 0) == -1);
+        CHECK(droid_image_info(rec, sizeof rec, sys16, strlen(sys16), NULL, 0, 1, 2, 3, 1000000000L) == -1);
+        CHECK(droid_image_info(rec, sizeof rec, sys16, strlen(sys16), NULL, 0, 1, 2, -1, 0) == -1);
+    }
     {   /* the locale seed's child ends at a stop instead of sitting out its retries */
         struct sigaction sa = { .sa_handler = test_on_term }, old_term, old_int;
         sigaction(SIGTERM, &sa, &old_term);
@@ -219,6 +280,61 @@ int main(void) {
         /* a new launcher that reuses the old host pid becomes ready once the skip has expired */
         int st = droid_stale_next(4242, 100.0, 161.0);
         CHECK(droid_ready_next(0, 1, 4242, st) == 1);
+    }
+    {   /* lord-droid stop's thaw first: which pause a stop must undo, and the child's thaw (never through a link) */
+        char d[] = "/tmp/droid-paused-XXXXXX", p[300], q[300];
+        CHECK(mkdtemp(d) != NULL);
+        CHECK(droid_paused_bits(d) == 0);                               /* no files: running, not paused */
+        CHECK(droid_paused_bits("/nonexistent/lordos-android-1.service") == 0);
+        CHECK(droid_paused_bits(NULL) == 0);
+        CHECK(droid_child_thaw(d) == -1);                               /* no child: nothing written */
+        snprintf(p, sizeof p, "%s/cgroup.freeze", d);
+        FILE *f = fopen(p, "w"); fputs("1\n", f); fclose(f);
+        CHECK(droid_paused_bits(d) == DROID_PAUSED_UNIT);               /* frozen whole (an earlier LordOS) */
+        snprintf(q, sizeof q, "%s/android", d);
+        CHECK(mkdir(q, 0700) == 0);
+        snprintf(q, sizeof q, "%s/android/cgroup.freeze", d);
+        f = fopen(q, "w"); fputs("1\n", f); fclose(f);
+        CHECK(droid_paused_bits(d) == (DROID_PAUSED_UNIT | DROID_PAUSED_CHILD));
+        f = fopen(p, "w"); fputs("0\n", f); fclose(f);
+        CHECK(droid_paused_bits(d) == DROID_PAUSED_CHILD);              /* LordOS's android-freeze */
+        CHECK(droid_child_thaw(d) == 0);
+        char ch = 0;
+        f = fopen(q, "r"); CHECK(f && fread(&ch, 1, 1, f) == 1); if (f) fclose(f);
+        CHECK(ch == '0');
+        CHECK(droid_paused_bits(d) == 0);
+        /* a linked cgroup.freeze is neither read nor written; a linked android/ is not a child */
+        char t[300];
+        snprintf(t, sizeof t, "%s/target", d);
+        f = fopen(t, "w"); fputs("1\n", f); fclose(f);
+        CHECK(unlink(q) == 0 && symlink(t, q) == 0);
+        CHECK(droid_paused_bits(d) == 0);
+        CHECK(droid_child_thaw(d) == -1);
+        f = fopen(t, "r"); ch = 0; CHECK(f && fread(&ch, 1, 1, f) == 1); if (f) fclose(f);
+        CHECK(ch == '1');                                                /* the link's target untouched */
+        CHECK(unlink(q) == 0);
+        snprintf(q, sizeof q, "%s/android", d);
+        CHECK(rmdir(q) == 0);
+        char real[300];
+        snprintf(real, sizeof real, "%s/real", d);
+        CHECK(mkdir(real, 0700) == 0);
+        snprintf(t, sizeof t, "%s/real/cgroup.freeze", d);
+        f = fopen(t, "w"); fputs("1\n", f); fclose(f);
+        CHECK(symlink(real, q) == 0);
+        CHECK(droid_paused_bits(d) == 0);
+        CHECK(droid_child_thaw(d) == -1);
+        f = fopen(t, "r"); ch = 0; CHECK(f && fread(&ch, 1, 1, f) == 1); if (f) fclose(f);
+        CHECK(ch == '1');
+        unlink(t); unlink(q); rmdir(real);
+        /* a FIFO for cgroup.freeze: neither read nor written, and nothing waits on it */
+        CHECK(mkdir(q, 0700) == 0);
+        snprintf(t, sizeof t, "%s/android/cgroup.freeze", d);
+        CHECK(mkfifo(t, 0600) == 0);
+        CHECK(droid_paused_bits(d) == 0);
+        CHECK(droid_child_thaw(d) == -1);
+        unlink(t); rmdir(q); unlink(p);
+        snprintf(t, sizeof t, "%s/target", d); unlink(t);
+        CHECK(rmdir(d) == 0);
     }
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));
     CHECK(droid_cgroup_owns("0::/system.slice/lordos-android-1000.service/android/x\n", "/sys/fs/cgroup/system.slice/lordos-android-1000.service/android"));

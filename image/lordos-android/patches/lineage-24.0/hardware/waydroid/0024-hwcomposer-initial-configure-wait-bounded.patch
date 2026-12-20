@@ -1,0 +1,41 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: a new window waits at most a second for its first configure
+
+hwc_set creates the SystemDialog and InputMethod windows (and, without per-task connections, every
+window) with windowsMutex held and waits for the initial configure, which wl_conn_thread dispatches. That
+thread can itself be waiting for windowsMutex in a handler of another window (attach_pending_stream_buffer
+on a configure or an activation): the configure is then never dispatched, the composer hangs, SurfaceFlinger
+blocks behind it and system_server's watchdog kills it (LordOS boot-check, 24.0 build 18: a SystemDialog
+made right after seven apps opened under a stopped compositor). The wait ends after a second; the window
+then goes on unconfigured, as sync_configure=false makes it, which hwc_set and the configure handler
+already handle.
+---
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1345,11 +1345,25 @@
+     if (sync_configure) {
+         // Wait for first configure event. wl_conn_thread dispatches it; see
+         // roundtrip_private for why this thread must not use the default queue.
++        /* At most a second: hwc_set creates the SystemDialog and InputMethod windows (and every window
++         * without per-task connections) here with windowsMutex held, and wl_conn_thread may itself be
++         * waiting for windowsMutex in a handler of another window (attach_pending_stream_buffer,
++         * the toplevel configure). Then the configure is never dispatched and the composer hangs for
++         * good (LordOS boot-check, 24.0 build 18: a SystemDialog created right after seven apps opened
++         * under a stopped compositor; SurfaceFlinger stuck, system_server killed by its watchdog). A
++         * window left unconfigured is what sync_configure=false makes: hwc_set skips it until its
++         * configure, and the configure handler asks for the next frame. */
++        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+         while (!window->configured) {
+             if (roundtrip_private(conn->display) < 0) {
+                 ALOGE("window::create: connection lost waiting for the initial configure");
+                 break;
+             }
++            if (!window->configured && std::chrono::steady_clock::now() >= deadline) {
++                ALOGW("window::create: task=%s app=%s not configured after 1 s, going on without it",
++                      window->taskID.c_str(), window->appID.c_str());
++                break;
++            }
+         }
+     } else {
+         wl_display_flush(conn->display);

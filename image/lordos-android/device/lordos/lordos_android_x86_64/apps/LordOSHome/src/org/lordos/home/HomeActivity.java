@@ -10,8 +10,9 @@ import android.util.Log;
 
 /**
  * An empty HOME. In multi-window mode each Android app is its own LordOS window; this one is never shown.
- * On its first start it marks the device set up (there is no setup wizard) and gives Android LordOS's look: the dark theme and LordOS's accent (#0A84FF) as the
- * Material You seed, so dialogs, permission prompts and notifications match LordOS instead of following the
+ * At every start it turns Android's crash and ANR dialogs off (LordOS tells the person itself). On its first start it
+ * marks the device set up (there is no setup wizard) and gives Android LordOS's look: the dark theme and LordOS's
+ * accent (#0A84FF) as the Material You seed, so dialogs, permission prompts and notifications match LordOS instead of following the
  * wallpaper's colours. Applied once; a choice made afterwards is kept.
  * It also disables, once per TRIM_VERSION, the Mainline apps a desktop container does not use (they live inside
  * APEXes, so the image cannot leave them out); disabled they no longer start at boot (docs/ANDROID-IMAGE.md §4.1).
@@ -66,6 +67,14 @@ public final class HomeActivity extends Activity {
             }
             if (Settings.Secure.getInt(cr, "user_setup_complete", 0) == 0) {
                 Settings.Secure.putInt(cr, "user_setup_complete", 1);
+            }
+            // No crash or ANR dialogs of Android's own, at every start: they are system windows with no task of their
+            // own, so the composer drew "X keeps stopping" inside another app's LordOS window and raised that app over
+            // LordOS's notice (Store e2e of C-1, 2026-12-14). LordOS tells the person itself (launch_failed: a notice
+            // with Retry). With the setting on, a crash closes the app as "Close app" would, and an app that stops
+            // responding is closed by Android when its dialog would have appeared (AppErrors: no dialog, kill).
+            if (Settings.Global.getInt(cr, Settings.Global.HIDE_ERROR_DIALOGS, 0) != 1) {
+                Settings.Global.putInt(cr, Settings.Global.HIDE_ERROR_DIALOGS, 1);
             }
             // LordOS's look, once: SystemUI writes its own default (colours from the wallpaper) before HOME runs,
             // so "unset" cannot be the test. A choice made afterwards is kept.

@@ -501,6 +501,84 @@ int droid_locales_unset(const char *out, size_t n) {
     return b == a || (b - a == 4 && !memcmp(out + a, "null", 4));
 }
 
+int droid_prop_value(const char *buf, size_t n, const char *key, char *out, size_t on) {
+    size_t kl = strlen(key);
+    if (out && on) out[0] = 0;
+    for (size_t i = 0; buf && i < n;) {
+        size_t e = i;
+        while (e < n && buf[e] != '\n') e++;
+        size_t le = e;
+        while (le > i && (buf[le - 1] == '\r' || buf[le - 1] == ' ' || buf[le - 1] == '\t')) le--;
+        if (le - i > kl && buf[i] != '#' && !memcmp(buf + i, key, kl) && buf[i + kl] == '=') {
+            size_t vl = le - i - kl - 1;
+            if (!out || vl >= on || memchr(buf + i + kl + 1, 0, vl)) return 0;
+            memcpy(out, buf + i + kl + 1, vl);
+            out[vl] = 0;
+            return 1;
+        }
+        i = e + 1;
+    }
+    return 0;
+}
+
+int droid_image_version_ok(const char *v) {
+    size_t l = v ? strlen(v) : 0;
+    if (!l || l > DROID_IMAGE_VER_MAX || v[0] == '.' || v[l - 1] == '.') return 0;
+    for (size_t i = 0; i < l; i++) {
+        if (v[i] == '.') { if (v[i + 1] == '.') return 0; }
+        else if (v[i] < '0' || v[i] > '9') return 0;
+    }
+    return 1;
+}
+
+int droid_image_build_ok(const char *v) {
+    size_t l = v ? strlen(v) : 0, d = 0;
+    if (!l || l > DROID_IMAGE_BUILD_MAX) return 0;
+    while (d < l && v[d] >= '0' && v[d] <= '9') d++;
+    return d > 0 && (d == l || (d + 1 == l && v[d] >= 'a' && v[d] <= 'z'));
+}
+
+static int all_digits(const char *v, size_t k) {
+    for (size_t i = 0; i < k; i++) if (v[i] < '0' || v[i] > '9') return 0;
+    return 1;
+}
+
+int droid_image_info(char *out, size_t n, const char *sysp, size_t sn, const char *prodp, size_t pn,
+                     unsigned long long ino, unsigned long long size, long long mtime, long nsec) {
+    char android[64], lineage[64], lv[128], build[16] = "", image[16] = "", day[16];
+    if (!out || !n || nsec < 0 || nsec > 999999999L || mtime < 0) return -1;
+    /* the system partition's own release; the product partition says the same on a whole build */
+    if (!(droid_prop_value(sysp, sn, "ro.build.version.release", android, sizeof android) && droid_image_version_ok(android)) &&
+        !(droid_prop_value(prodp, pn, "ro.build.version.release", android, sizeof android) && droid_image_version_ok(android)))
+        return -1;
+    /* LineageOS writes its version into the product partition (system/product/etc/build.prop) */
+    if (!(droid_prop_value(prodp, pn, "ro.lineage.build.version", lineage, sizeof lineage) && droid_image_version_ok(lineage)) &&
+        !(droid_prop_value(sysp, sn, "ro.lineage.build.version", lineage, sizeof lineage) && droid_image_version_ok(lineage)))
+        lineage[0] = 0;
+    /* LordOS's own build number and day (lordos_android_x86_64.mk: product partition) */
+    if (!(droid_prop_value(prodp, pn, "ro.lordos.image.build", image, sizeof image) && droid_image_build_ok(image)) &&
+        !(droid_prop_value(sysp, sn, "ro.lordos.image.build", image, sizeof image) && droid_image_build_ok(image)))
+        image[0] = 0;
+    if ((droid_prop_value(prodp, pn, "ro.lordos.image.date", day, sizeof day) ||
+         droid_prop_value(sysp, sn, "ro.lordos.image.date", day, sizeof day)) && strlen(day) == 8 && all_digits(day, 8))
+        memcpy(build, day, 9);
+    /* an image built before ro.lordos.image.date: the day in LineageOS's version (24.0-20261214-UNOFFICIAL-...) */
+    if (!build[0] && (droid_prop_value(prodp, pn, "ro.lineage.version", lv, sizeof lv) ||
+                      droid_prop_value(sysp, sn, "ro.lineage.version", lv, sizeof lv))) {
+        const char *d = strchr(lv, '-');
+        size_t k = 0;
+        if (d) for (d++; k < 9 && d[k] >= '0' && d[k] <= '9'; k++) {}
+        if (d && k == 8 && (d[8] == 0 || d[8] == '-')) { memcpy(build, d, 8); build[8] = 0; }
+    }
+    int w = snprintf(out, n, "# lord-droid: the installed images' version (LordOS Settings > Android)\n"
+                     "system=%llu %llu %lld.%09ld\nandroid=%s\n%s%s%s%s%s%s%s%s%s",
+                     ino, size, mtime, nsec, android,
+                     image[0] ? "image=" : "", image, image[0] ? "\n" : "",
+                     lineage[0] ? "lineage=" : "", lineage, lineage[0] ? "\n" : "",
+                     build[0] ? "build=" : "", build, build[0] ? "\n" : "");
+    return w < 0 || (size_t)w >= n ? -1 : w;
+}
+
 pid_t droid_fork_stoppable(void) {
     pid_t p = fork();
     if (p == 0) {
@@ -508,4 +586,44 @@ pid_t droid_fork_stoppable(void) {
         signal(SIGINT, SIG_DFL);
     }
     return p;
+}
+
+/* 1 when <dir><sub>/cgroup.freeze's first byte is '1' (no link followed) */
+static int freeze_says(const char *dir, const char *sub) {
+    char p[600], ch = 0;
+    int k = snprintf(p, sizeof p, "%s%s/cgroup.freeze", dir, sub);
+    if (k < 0 || (size_t)k >= sizeof p) return 0;
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);   /* a FIFO never holds root */
+    if (fd < 0) return 0;
+    struct stat st;
+    int r = !fstat(fd, &st) && S_ISREG(st.st_mode) && read(fd, &ch, 1) == 1 && ch == '1';
+    close(fd);
+    return r;
+}
+
+int droid_paused_bits(const char *unit_cg) {
+    struct stat st;
+    if (!unit_cg || lstat(unit_cg, &st) || !S_ISDIR(st.st_mode)) return 0;
+    int bits = freeze_says(unit_cg, "") ? DROID_PAUSED_UNIT : 0;
+    char p[600];
+    int k = snprintf(p, sizeof p, "%s/android", unit_cg);
+    if (k > 0 && (size_t)k < sizeof p && !lstat(p, &st) && S_ISDIR(st.st_mode) && freeze_says(unit_cg, "/android"))
+        bits |= DROID_PAUSED_CHILD;
+    return bits;
+}
+
+int droid_child_thaw(const char *unit_cg) {
+    char p[600];
+    int k = snprintf(p, sizeof p, "%s/android", unit_cg ? unit_cg : "");
+    if (!unit_cg || k < 0 || (size_t)k >= sizeof p) return -1;
+    /* the directory opened once (never a link), the file under that fd; O_NONBLOCK and a regular file only */
+    int dfd = open(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0) return -1;
+    int fd = openat(dfd, "cgroup.freeze", O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    close(dfd);
+    if (fd < 0) return -1;
+    struct stat st;
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && write(fd, "0", 1) == 1;
+    close(fd);
+    return ok ? 0 : -1;
 }

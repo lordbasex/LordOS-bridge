@@ -97,7 +97,7 @@ int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *ba
     DwApp cur;
     char raw[4 * DW_LABEL_MAX + 1], pkg[DW_PKG_MAX + 2];
     memset(&cur, 0, sizeof cur);
-    cur.version = -1;
+    cur.version = -1; cur.notify = -1; cur.push = -1;
     raw[0] = pkg[0] = 0;
     const char *p = text, *end = text + len, *e;
 #define FLUSH() do { \
@@ -111,7 +111,8 @@ int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *ba
                 apps[n++] = cur; \
             } else if (!dw_pkg_ok(pkg)) nbad++; \
         } \
-        memset(&cur, 0, sizeof cur); cur.version = -1; raw[0] = pkg[0] = 0; have = 0; in_cats = 0; \
+        memset(&cur, 0, sizeof cur); cur.version = -1; cur.notify = -1; cur.push = -1; \
+        raw[0] = pkg[0] = 0; have = 0; in_cats = 0; \
     } while (0)
     while (p < end) {
         const char *s = p;
@@ -133,6 +134,16 @@ int dw_applist_parse(const char *text, size_t len, DwApp *apps, int max, int *ba
                 else x = x * 10 + (*q - '0');
             }
             cur.version = okv ? x : -1;
+            in_cats = 0;
+        } else if (starts(s, e, "notifications: ")) {
+            char v[16];
+            copy_field(v, sizeof v, s + 15, e);
+            cur.notify = !strcmp(v, "granted") ? 1 : !strcmp(v, "denied") ? 0 : -1;
+            in_cats = 0;
+        } else if (starts(s, e, "push: ")) {
+            char v[8];
+            copy_field(v, sizeof v, s + 6, e);
+            cur.push = !strcmp(v, "yes") ? 1 : !strcmp(v, "no") ? 0 : -1;
             in_cats = 0;
         } else if (starts(s, e, "categories:")) {
             in_cats = 1;
@@ -203,7 +214,9 @@ int dw_desktop_render(const DwApp *a, const char *prog, const char *icon, int hi
         (icon && icon[0] && put(out, n, &o, "Icon=%s\n", icon)) ||
         put(out, n, &o, "Categories=X-LordOS-Android;\nStartupWMClass=waydroid.%s\nX-LordOS-Android=%s\n", a->pkg, a->pkg) ||
         (hidden && put(out, n, &o, "NoDisplay=true\n")) ||
-        (a->version >= 0 && put(out, n, &o, "X-LordOS-Android-Version=%lld\n", a->version)))
+        (a->version >= 0 && put(out, n, &o, "X-LordOS-Android-Version=%lld\n", a->version)) ||
+        (a->notify >= 0 && put(out, n, &o, "X-LordOS-Android-Notifications=%s\n", a->notify ? "granted" : "denied")) ||
+        (a->push >= 0 && put(out, n, &o, "X-LordOS-Android-Push=%s\n", a->push ? "yes" : "no")))
         return -1;
     return (int)o;
 }

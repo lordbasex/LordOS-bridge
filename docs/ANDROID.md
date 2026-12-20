@@ -103,8 +103,16 @@ Dock entry).
   which root reads from Android's `/data/lordos/icons` as Android's system uid, no link followed, only the exporter's
   format; `--list FILE` reads a copy. Icons must pass `dw_png_check_export` (exact size, 8-bit
   RGBA, not interlaced) on top of `dw_png_check`. Entries run `lord-droid-wm launch <pkg>`, and `info`, `share`,
-  `share-targets`, `apply-settings` and `resize` (hook N2) go through the same socket, every argument checked again on
-  the root side. **Still open:** the re-encode in a sandbox (item N4 in
+  `share-targets`, `apply-settings`, `resize` (hook N2) and `stop` go through the same socket, every argument checked
+  again on the root side. `stop <pkg>` (approved 2026-12-14) is `am force-stop --user 0 <pkg>`: LordOS asks it when the
+  person closed an app's last window and chose that app in Settings → Android's "Stop when its window closes" (opt-in:
+  a force-stopped app gets no push until it is opened again, so a messenger is never silenced by default; "Run in the
+  background" wins; both lists are LordOS's and enforced in lord-server; the socket trusts any process of the
+  person's, as for `launch`), because
+  removing the task leaves its services running (VLC's audio). The root side refuses a package not in Android's app
+  list, `android`, `org.lordos.*`, Android's core (`com.android.systemui`, `launcher3`, `phone`, `shell`) and microG's
+  own (`com.google.android.gms`, `com.android.vending`), and a
+  paused or not-ready Android (nothing is asked of a frozen init); caps word `app-stop`. **Still open:** the re-encode in a sandbox (item N4 in
   docs/proto/wm-lordos-needs.md): `lord-media` is driven only by lord-server, so it lands with lord-server writing the
   entries; the bridge has no approved way to call it.
   **Needs the maintainer's approval** if the icon must instead come from the APK on the host (a new parsing capability:
@@ -164,6 +172,26 @@ Option A of docs/proto/store-install-design.md, **with both hardenings**:
   state file carries `launch_failed=<package> <unix seconds>` until the next launch, so LordOS can show "the app
   didn't open" instead of waiting for a window. No new root verb: the same file LordOS reads for
   `lord.android.state`.
+- **The installed image's version**: at every start, lord-droid reads `system/build.prop` and
+  `system/product/etc/build.prop` from the system image it just mounted (as root, before Android runs; never through a
+  link, 64 KiB at most) and writes `/var/lib/lordos/android/images/.image-info` (root's, 0644, by rename):
+  `system=<inode> <size> <mtime>` of that `system.img`, `android=` (`ro.build.version.release`), `image=`
+  (`ro.lordos.image.build`: LordOS's own build number of the image, digits with at most one lowercase letter after
+  them, 8 characters at most, e.g. `26` or `25b`), `lineage=` (`ro.lineage.build.version`, kept for diagnostics only)
+  and `build=` (the image build's day: `ro.lordos.image.date`, else the date in `ro.lineage.version` for an image built
+  before that property), each value checked (`droid_image_info`; versions digits and dots, `image=` by
+  `droid_image_build_ok`, the day 8 digits; anything else is left out). The image is ours, so LordOS names it with
+  our name, never LineageOS's (LineageOS asks unofficial builds not to use its name as the product name):
+  Settings → Android shows "Android 17 · LordOS (build 26)", or "Android 17 · LordOS" for a record without `image=`
+  (images built before 2026-12-20: b24, b25, b25b); LineageOS and AOSP are credited in About. It shows it while Android is stopped too, and
+  shows nothing when the stamp no longer matches the image (replaced since). No new root verb; the file goes with
+  the images on "Remove Android" for everyone. An image never started since the update has no record yet.
+- **No crash or ANR dialogs of Android's own**: LordOSHome sets `hide_error_dialogs` at every start. Android's
+  dialogs are system windows with no task, so on a repeated crash "X keeps stopping" was drawn inside another app's
+  LordOS window and raised that app over LordOS's notice (Store e2e, 2026-12-14). Now a crash closes the app as
+  "Close app" would (LordOS's notice with Retry tells the person), and an app that stops responding is closed by
+  Android when its dialog would have shown (about 5 s after the input it did not answer): the person sees its window
+  stop responding, then close. Until then the person can close it from LordOS as any window.
 - **`lord-fdroid --apk` is mandatory** in lord-server before anything goes to root: the APK's package, versionCode
   and signer certificate SHA-256 must equal the verified index's V line. The signer is the one Android 16 verifies
   (v3.1 for SDK 36, else v3, else v2, else v1); the index's signer may also equal one of the older certificates of
@@ -249,6 +277,9 @@ All approved by the maintainer on 2026-12-07, with the additions listed in docs/
 - `system.img` and `vendor.img` loop-mounted read-only; Android `/data` in `/var/lib/lordos-bridge/android/<uid>/` (owned by
   the mapped uids).
 - Scope `lordos-android-<uid>.scope` (root-owned): memory and pids limits; the freezer suspends Android when idle.
+  LordOS pauses only Android's own child cgroup (`lordos-android-<uid>.service/android/cgroup.freeze`, 2026-12-14),
+  never the whole unit: systemd 257 refuses to stop a frozen unit (~90 s at reboot). The supervisor stays awake and
+  thaws Android before any stop; `lord-droid stop` also thaws either pause first.
 - Devices as new inodes in a private `/dev` plus the cgroup device filter: `binder`, `hwbinder`, `vndbinder`, one
   render node the person can open (`renderD*` only, never `card*`; §9.3), `/dev/fuse`. Never cameras, uinput, uevents, or a permission change on a host node.
 - Capabilities bounded (never `sys_module`, `sys_rawio`, `sys_boot`); seccomp from Waydroid's list, tightened.

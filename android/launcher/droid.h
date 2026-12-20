@@ -252,6 +252,14 @@ int droid_state_lock(const char *run);
 /* /proc/<pid>/cgroup's text names a cgroup inside the unit of the state file's cgroup= ("<unit>/android") → 1, else 0
  * (the pid from the state file is checked before nsenter: a reused pid isn't entered) */
 int droid_cgroup_owns(const char *proc_cgroup, const char *state_cg);
+/* What `lord-droid stop` must undo before systemctl stop, read from the unit's cgroup directory (every file O_NOFOLLOW):
+ * DROID_PAUSED_UNIT the unit frozen whole (systemctl freeze, an earlier LordOS: systemd refuses to stop a frozen unit,
+ * "Cannot perform operation on frozen unit"), DROID_PAUSED_CHILD Android's own child frozen (LordOS's android-freeze;
+ * the supervisor thaws it on a stop too, this is the safety net). A missing directory or file reads as not paused. */
+enum { DROID_PAUSED_UNIT = 1, DROID_PAUSED_CHILD = 2 };
+int droid_paused_bits(const char *unit_cg);
+/* "0" written to <unit_cg>/android/cgroup.freeze (the directory lstat'ed a real one, the file opened O_NOFOLLOW) → 0, or -1 */
+int droid_child_thaw(const char *unit_cg);
 
 /* Readiness (the state file's launcher_s) after one look at Android's processes, by the supervisor (container.c).
  * ready: 1 while launcher_s is set. Set again only once Android's system_server runs (ss_alive) and its launcher
@@ -265,6 +273,33 @@ int droid_ready_next(int ready, int ss_alive, int launcher_pid, int stale_pid);
  * several). lord-droid start --locale writes it then: Android takes persist.sys.locale as its configuration, but
  * writes system_locales only on a user switch or a locale change by the person (QA 2026-12-13: null on 16 and 17). */
 int droid_locales_unset(const char *out, size_t n);
+
+/* ---- the installed image's version, for LordOS (Settings → Android shows it, Android running or not) ----
+ * lord-droid start reads the system image's build.prop files from its mount (as root, before Android runs) and writes
+ * DROID_IMAGES/DROID_IMAGE_INFO (root's, 0644, replaced by rename): a stamp of system.img (inode, size, mtime: LordOS
+ * shows nothing when the image was replaced since) and the version, each value checked here:
+ *   # comment
+ *   system=<ino> <size> <mtime seconds>.<nanoseconds, 9 digits>
+ *   android=17            ro.build.version.release
+ *   image=26              ro.lordos.image.build: LordOS's own build number of the image (what Settings shows: "Android
+ *                         17 · LordOS (build 26)"), digits with at most one lowercase letter after them (25b)
+ *   lineage=24.0          ro.lineage.build.version (diagnostic: LordOS doesn't show it)
+ *   build=20261220        the image build's day: ro.lordos.image.date, else the date in ro.lineage.version
+ *                         (24.0-20261214-UNOFFICIAL-...) for an image built before that property (key kept as it was)
+ * android= is always there (no record without it); image=, lineage= and build= only when the image says them.
+ * droid_prop_value: the value of the first "<key>=" line of a build.prop text (exact key; comments skipped), copied when
+ * it fits; 1 found, 0 not. droid_image_version_ok: [0-9]+(.[0-9]+)*, at most DROID_IMAGE_VER_MAX characters.
+ * droid_image_build_ok: [0-9]+[a-z]?, at most DROID_IMAGE_BUILD_MAX characters.
+ * droid_image_info: the record from system/build.prop (sysp) and system/product/etc/build.prop (prodp); its length,
+ * or -1 (no valid Android version, or no room). */
+#define DROID_IMAGE_INFO     ".image-info"
+#define DROID_IMAGE_VER_MAX  12
+#define DROID_IMAGE_BUILD_MAX 8
+int droid_prop_value(const char *buf, size_t n, const char *key, char *out, size_t on);
+int droid_image_version_ok(const char *v);
+int droid_image_build_ok(const char *v);
+int droid_image_info(char *out, size_t n, const char *sysp, size_t sn, const char *prodp, size_t pn,
+                     unsigned long long ino, unsigned long long size, long long mtime, long nsec);
 /* fork() for a supervisor helper child: in the child SIGTERM and SIGINT are back at their defaults (the supervisor's
  * on_term only sets a flag, so a child that kept it would sit out its retries through `lord-droid stop`). */
 pid_t droid_fork_stoppable(void);

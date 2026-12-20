@@ -1,0 +1,211 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] pulse: every wait on the sound server has a deadline
+
+The ALSA pulse plugin waited on its mainloop with no limit: for the handshake (pulse_connect), for a stream to get
+ready (wait_stream_state) and for operations (pulse_wait_operation). A sound server, or lord-droid's filtering proxy
+in front of it, that does not answer kept the audio HAL's open blocked under its locks: once in a while the first
+capture open after the microphone was taken back blocked ~9.7 s, MediaRecorder's stop waited on it and failed
+(LordOS QA 2026-12-14, "stop failed"). Each wait now ends by a deadline (a libpulse timer event that wakes the
+waiter): 2 s for connecting and for a stream state, 5 s for an operation (a drain may need the buffered sound's
+length); on time-out the call fails with -ETIMEDOUT and the HAL goes on (capture: silence, retried every second).
+---
+--- a/pulse/pulse.h
++++ b/pulse/pulse.h
+@@ -35,8 +35,23 @@
+ 	pa_context *context;
+ 
+ 	int thread_fd, main_fd;
++
++	/* the deadline of the wait in progress (pulse_deadline_arm): every wait on the mainloop ends by it, so a sound
++	 * server (or a proxy) that never answers makes the open fail in time instead of blocking the audio HAL */
++	pa_time_event *deadline;
++	int timed_out;
+ } snd_pulse_t;
+ 
++/* deadlines of the waits, in microseconds: connecting (handshake and client name), a stream reaching a state, an
++ * operation (cork, trigger, flush; drain may need the buffered sound's length, hence the longer one) */
++#define PULSE_CONNECT_TIMEOUT_US (2 * PA_USEC_PER_SEC)
++#define PULSE_STREAM_TIMEOUT_US  (2 * PA_USEC_PER_SEC)
++#define PULSE_OP_TIMEOUT_US      (5 * PA_USEC_PER_SEC)
++
++/* with the mainloop locked: arm a deadline usec from now (timed_out turns 1 then and the waiter is woken); clear it */
++void pulse_deadline_arm(snd_pulse_t * p, pa_usec_t usec);
++void pulse_deadline_clear(snd_pulse_t * p);
++
+ int pulse_check_connection(snd_pulse_t * p);
+ 
+ void pulse_context_success_cb(pa_context * c, int success, void *userdata);
+--- a/pulse/pulse.c
++++ b/pulse/pulse.c
+@@ -26,6 +26,35 @@
+ #include <sys/poll.h>
+ 
+ #include "pulse.h"
++#include <pulse/rtclock.h>
++
++static void deadline_cb(pa_mainloop_api * a, pa_time_event * e, const struct timeval *tv, void *userdata)
++{
++	snd_pulse_t *p = userdata;
++
++	(void) e;
++	(void) tv;
++	a->time_free(p->deadline);
++	p->deadline = NULL;
++	p->timed_out = 1;
++	pa_threaded_mainloop_signal(p->mainloop, 0);
++}
++
++void pulse_deadline_arm(snd_pulse_t * p, pa_usec_t usec)
++{
++	pulse_deadline_clear(p);
++	if (p->context)
++		p->deadline = pa_context_rttime_new(p->context, pa_rtclock_now() + usec, deadline_cb, p);
++}
++
++void pulse_deadline_clear(snd_pulse_t * p)
++{
++	if (p->deadline) {
++		pa_threaded_mainloop_get_api(p->mainloop)->time_free(p->deadline);
++		p->deadline = NULL;
++	}
++	p->timed_out = 0;
++}
+ 
+ int pulse_check_connection(snd_pulse_t * p)
+ {
+@@ -56,23 +85,32 @@
+ 
+ int pulse_wait_operation(snd_pulse_t * p, pa_operation * o)
+ {
++	int err = 0;
++
+ 	assert(p);
+ 	assert(o);
+ 
++	pulse_deadline_arm(p, PULSE_OP_TIMEOUT_US);
+ 	for (;;) {
+-		int err;
+-
+ 		err = pulse_check_connection(p);
+ 		if (err < 0)
+-			return err;
++			break;
+ 
+ 		if (pa_operation_get_state(o) != PA_OPERATION_RUNNING)
+ 			break;
+ 
++		if (p->timed_out) {
++			SNDERR("PulseAudio: no answer to an operation in %u ms", (unsigned) (PULSE_OP_TIMEOUT_US / 1000));
++			pa_operation_cancel(o);
++			err = -ETIMEDOUT;
++			break;
++		}
++
+ 		pa_threaded_mainloop_wait(p->mainloop);
+ 	}
++	pulse_deadline_clear(p);
+ 
+-	return 0;
++	return err;
+ }
+ 
+ static void context_state_cb(pa_context * c, void *userdata)
+@@ -174,6 +212,12 @@
+ 	if (p->mainloop)
+ 		pa_threaded_mainloop_stop(p->mainloop);
+ 
++	/* the mainloop thread is stopped: the event can be freed without its lock */
++	if (p->deadline) {
++		pa_threaded_mainloop_get_api(p->mainloop)->time_free(p->deadline);
++		p->deadline = NULL;
++	}
++
+ 	if (p->context) {
+ 		pa_context_disconnect(p->context);
+ 		pa_context_unref(p->context);
+@@ -217,6 +261,7 @@
+ 	if (err < 0)
+ 		goto error;
+ 
++	pulse_deadline_arm(p, PULSE_CONNECT_TIMEOUT_US);
+ 	for (;;) {
+ 		pa_context_state_t state = pa_context_get_state(p->context);
+ 
+@@ -226,14 +271,24 @@
+ 		if (state == PA_CONTEXT_READY)
+ 			break;
+ 
++		if (p->timed_out) {
++			pulse_deadline_clear(p);
++			SNDERR("PulseAudio: the server did not answer in %u ms", (unsigned) (PULSE_CONNECT_TIMEOUT_US / 1000));
++			pa_context_disconnect(p->context);
++			pa_threaded_mainloop_unlock(p->mainloop);
++			return -ETIMEDOUT;
++		}
++
+ 		pa_threaded_mainloop_wait(p->mainloop);
+ 	}
++	pulse_deadline_clear(p);
+ 
+ 	pa_threaded_mainloop_unlock(p->mainloop);
+ 
+ 	return 0;
+ 
+       error:
++	pulse_deadline_clear(p);
+ 	if (!can_fallback)
+ 		SNDERR("PulseAudio: Unable to connect: %s\n",
+ 		       pa_strerror(pa_context_errno(p->context)));
+--- a/pulse/pcm_pulse.c
++++ b/pulse/pcm_pulse.c
+@@ -163,30 +163,42 @@
+ 
+ 	assert(pcm);
+ 
++	int err = 0;
++
+ 	if (!pcm->p)
+ 		return -EBADFD;
+ 
++	pulse_deadline_arm(pcm->p, PULSE_STREAM_TIMEOUT_US);
+ 	for (;;) {
+-		int err;
+-
+ 		err = pulse_check_connection(pcm->p);
+ 		if (err < 0)
+-			return err;
++			break;
+ 
+-		if (!pcm->stream)
+-			return -EBADFD;
++		if (!pcm->stream) {
++			err = -EBADFD;
++			break;
++		}
+ 
+ 		state = pa_stream_get_state(pcm->stream);
+ 		if (state == target)
+ 			break;
+ 
+-		if (!PA_STREAM_IS_GOOD(state))
+-			return -EIO;
++		if (!PA_STREAM_IS_GOOD(state)) {
++			err = -EIO;
++			break;
++		}
++
++		if (pcm->p->timed_out) {
++			SNDERR("PulseAudio: the stream did not get ready in %u ms", (unsigned) (PULSE_STREAM_TIMEOUT_US / 1000));
++			err = -ETIMEDOUT;
++			break;
++		}
+ 
+ 		pa_threaded_mainloop_wait(pcm->p->mainloop);
+ 	}
++	pulse_deadline_clear(pcm->p);
+ 
+-	return 0;
++	return err;
+ }
+ 
+ static void stream_success_cb(pa_stream * p, int success, void *userdata)

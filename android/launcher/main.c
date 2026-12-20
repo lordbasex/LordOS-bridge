@@ -44,6 +44,12 @@
  *                                           install -S <size> -i org.lordos.store` inside the container (no shell),
  *                                           then Android must list exactly that versionCode (LordOS admin.c
  *                                           android-app-install, docs/proto/store-install-design.md §3.3)
+ *   lord-droid app <uid> stop <package>     `am force-stop --user 0 <package>` (approved 2026-12-14): LordOS asks it
+ *                                           through the control socket when the person closed the app's last window
+ *                                           and the app may not run in the background; the grammar and
+ *                                           ctl_stop_pkg_ok here, the installed list in ctl.c; exit 0 stopped, 1 failed,
+ *                                           2 refused, 3 Android not running, paused or not ready (nothing is asked of
+ *                                           a frozen Android)
  *   lord-droid app <uid> remove <package>   `cmd package uninstall`; refuses system packages and the image's own
  *                                           namespaces; Android must no longer list it (android-app-remove)
  *                                           Both: exit 0 done, 1 failed, 2 arguments refused, 3 Android refused it
@@ -97,6 +103,7 @@ static int usage(void) {
           "       lord-droid app <uid> info <package>\n"
           "       lord-droid app <uid> settings <key>=<value>...\n"
           "       lord-droid app <uid> resize <package> <width> <height>\n"
+          "       lord-droid app <uid> stop <package>\n"
           "       lord-droid app <uid> share <package> <drop-id>\n"
           "       lord-droid app <uid> share-targets <mime>...\n"
           "       lord-droid app <uid> install <package> <versionCode> <size> <sha256> <apk\n"
@@ -105,8 +112,8 @@ static int usage(void) {
           "       [--location] [--mem MiB] [--locale <tag>] [--tz <Area/City>] [--nice 0..19] [--display <socket>] <uid>\n"
           /* what this lord-droid can do, read by LordOS (js_droidsys.c): --microg and removing microG Companion
            * (com.android.vending), before it offers microG's card; locale-tz: start takes --locale and --tz (Android's
-           * first-boot language and time zone). Words are only ever added (tests/droid_caps_test.sh). */
-          "lord-droid-caps: microg microg-vending-remove locale-tz\n",
+           * first-boot language and time zone); app-stop: the control socket's `stop <package>`. Words are only ever added (tests/droid_caps_test.sh). */
+          "lord-droid-caps: microg microg-vending-remove locale-tz app-stop\n",
           stderr);
     return 2;
 }
@@ -147,6 +154,9 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
     if (pipe2(pfd, O_CLOEXEC)) return -1;
     pid_t p = fork();
     if (p == 0) {
+        /* a group of its own: nsenter forks the command into Android's pid namespace, and a timeout must end that child
+         * too (an `am` blocked on a frozen Android would otherwise run whenever it is thawed; review 2026-12-14) */
+        setpgid(0, 0);
         int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
         if (nul < 0 || dup2(nul, 0) < 0 || dup2(pfd[1], 1) < 0 || dup2(nul, 2) < 0) _exit(127);
         execv(argv[0], argv);
@@ -154,6 +164,7 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
     }
     close(pfd[1]);
     if (p < 0) { close(pfd[0]); return -1; }
+    setpgid(p, p);                                   /* either side may run first */
     size_t n = 0;
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -162,7 +173,7 @@ static int run_capture(char *const argv[], char *out, size_t cap, int secs) {
         clock_gettime(CLOCK_MONOTONIC, &t);
         long left = (long)secs * 1000 - ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
         struct pollfd pf = { .fd = pfd[0], .events = POLLIN };
-        if (left <= 0 || poll(&pf, 1, (int)left) <= 0) { kill(p, SIGKILL); break; }
+        if (left <= 0 || poll(&pf, 1, (int)left) <= 0) { kill(-p, SIGKILL); kill(p, SIGKILL); break; }
         char tmp[4096];
         ssize_t r = read(pfd[0], tmp, sizeof tmp);
         if (r <= 0) break;
@@ -656,6 +667,17 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
     if (!strcmp(cmd, "stop")) {
+        /* a paused Android thawed first: systemd refuses to stop a unit frozen whole ("Cannot perform operation on
+         * frozen unit", QA: lord-droid stop while paused), and a frozen init never sees the SIGTERM */
+        char ucg[128];
+        int ul = snprintf(ucg, sizeof ucg, "/sys/fs/cgroup/system.slice/%s", unit);
+        int paused = ul > 0 && (size_t)ul < sizeof ucg ? droid_paused_bits(ucg) : 0;
+        if (paused & DROID_PAUSED_UNIT) {
+            char *tv[] = { "/usr/bin/systemctl", "thaw", unit, NULL };
+            if (run_wait(tv)) fprintf(stderr, "lord-droid: could not thaw %s before stopping it\n", unit);
+        }
+        if ((paused & DROID_PAUSED_CHILD) && droid_child_thaw(ucg))
+            fprintf(stderr, "lord-droid: could not thaw Android before stopping it\n");
         char *av[] = { "/usr/bin/systemctl", "stop", unit, NULL };
         if (run_wait(av)) return 1;
         int left = droid_leftover_mounts(&c, 1);   /* nothing of this person's Android stays mounted on the host */
@@ -735,6 +757,33 @@ int main(int argc, char **argv) {
             }
         }
         return bad ? 1 : 0;
+    }
+    if (!strcmp(cmd, "app") && i + 1 < argc && !strcmp(argv[i + 1], "stop")) {
+        /* app <uid> stop <package>: the control socket's grammar again (and ctl_stop_pkg_ok); only a ready Android whose
+         * state-file pid is in its own unit, never a paused one (nsenter would wait on the frozen init) */
+        char line[CTL_LINE_MAX];
+        CtlReq rq;
+        if (i + 3 != argc) return usage();
+        int o = snprintf(line, sizeof line, "stop %s", argv[i + 2]);
+        if (o < 0 || (size_t)o >= sizeof line || ctl_parse(line, (size_t)o, &rq) || rq.verb != CTL_STOP) return usage();
+        if (read_state(&c, &pid, &launcher, cg, sizeof cg) || launcher < 0 || (kill(pid, 0) && errno == ESRCH)) {
+            fprintf(stderr, "lord-droid: stop: Android is not running (or not ready)\n");
+            return SHARE_EXIT_OFF;
+        }
+        char cp[64], ct[4096];
+        snprintf(cp, sizeof cp, "/proc/%d/cgroup", pid);
+        int cf = open(cp, O_RDONLY | O_CLOEXEC);
+        ssize_t cn = cf >= 0 ? read(cf, ct, sizeof ct - 1) : -1;
+        if (cf >= 0) close(cf);
+        ct[cn > 0 ? cn : 0] = 0;
+        if (cn <= 0 || !droid_cgroup_owns(ct, cg)) { fprintf(stderr, "lord-droid: stop: the state file's pid isn't in Android's unit\n"); return SHARE_EXIT_OFF; }
+        char ucg[128];
+        int ul = snprintf(ucg, sizeof ucg, "/sys/fs/cgroup/system.slice/%s", unit);
+        if (ul <= 0 || (size_t)ul >= sizeof ucg || droid_paused_bits(ucg)) { fprintf(stderr, "lord-droid: stop: Android is paused\n"); return SHARE_EXIT_OFF; }
+        char t[16], out[4096];
+        snprintf(t, sizeof t, "%d", pid);
+        char *av[] = { "/usr/bin/nsenter", "-t", t, "-a", "/system/bin/am", "force-stop", "--user", "0", rq.argv[0], NULL };
+        return run_capture(av, out, sizeof out, 10) ? 1 : 0;
     }
     if (!strcmp(cmd, "app") && i + 1 < argc && !strcmp(argv[i + 1], "resize")) {
         char line[CTL_LINE_MAX];

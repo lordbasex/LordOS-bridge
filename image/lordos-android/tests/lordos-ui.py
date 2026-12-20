@@ -4,7 +4,7 @@
 # (server/src/remote/proto.h), streaming frames in the background so several grabs work in one connection.
 # Machines' bench copy of the Cloud bench's (cloud-e2e, tools/cloud/e2e/ui.py), with the whole US keyboard for typing
 # into a guest (the VM window passes key codes through: the guest's layout, US in an installer, is the one that counts).
-# cmds: click:x,y dbl:x,y rclick:x,y move:x,y down:x,y up:x,y (drag: down, move…, up) wheel:x,y,steps combo:a+b key:code type:text wait:s grab:out.png
+# cmds: dragtl:dx,dy,steps,hz[,png] unmax (see below) click:x,y dbl:x,y rclick:x,y move:x,y down:x,y up:x,y (drag: down, move…, up) wheel:x,y,steps combo:a+b key:code type:text wait:s grab:out.png
 #       keyring:PASSWORD   (RP_KEYRING, as lord-sessiond after a login: opens or creates the session's keyring)
 # From ~/cloud-drv.py on VM 116 (the Cloud UI agent's), plus keyring and frames only when a grab is asked.
 import socket, struct, sys, time, threading, zlib
@@ -43,6 +43,36 @@ if video:
     threading.Thread(target=drain, daemon=True).start()
     send(32, struct.pack("<BBHI", 1, 0, 0, 8000)); send(35, b"\x01"); send(10)
 def key(c, v): send(14, struct.pack("<HB", c, v)); time.sleep(0.04)
+def drag_from(cx, cy, dx, dy, steps, hz):
+    # press at cx,cy, then STEPS pointer events at HZ per second to cx-dx,cy-dy, release (the window's top-left
+    # corner: it grows by dx,dy)
+    send(11, struct.pack("<hh", cx, cy)); time.sleep(0.3); send(12, struct.pack("<BB", 0, 1)); time.sleep(0.05)
+    for k in range(1, steps + 1):
+        send(11, struct.pack("<hh", cx - dx * k // steps, cy - dy * k // steps)); time.sleep(1.0 / hz)
+    time.sleep(0.05); send(12, struct.pack("<BB", 0, 0)); time.sleep(0.1)
+def corner(what="dragtl"):
+    W, H, px = FB["w"], FB["h"], bytes(FB["px"] or b"")
+    if not px: print(what + ": no frame"); sys.exit(3)
+    def rgb(x, y): o = (y * W + x) * 4; return px[o + 2], px[o + 1], px[o]
+    near = lambda c, t: all(abs(c[i] - t[i]) <= 24 for i in range(3))
+    RED, YEL, GRN = (255, 95, 87), (254, 188, 46), (40, 200, 64)
+    hits = []
+    for y in range(H - 1):
+        for x in range(W - 48):
+            if near(rgb(x, y), RED) and any(near(rgb(x + k, y), YEL) for k in (21, 22, 23)) \
+                    and any(near(rgb(x + k, y), GRN) for k in (42, 43, 44, 45)):
+                hits.append((x, y))
+    if not hits: print(what + ": no focused window found"); sys.exit(4)
+    # the red button's centre: the middle of the rows and columns where the three circles line up
+    rx = [h[0] for h in hits]; ys = [h[1] for h in hits]
+    if max(rx) - min(rx) > 14 or max(ys) - min(ys) > 14: print(what + ": more than one focused window"); sys.exit(5)
+    return (min(rx) + max(rx)) // 2 - 21, (min(ys) + max(ys)) // 2 - 21
+def unmax(y0):
+    # maximized (the session remembers it per app): a double click on the title bar restores it
+    send(11, struct.pack("<hh", FB["w"] // 2, y0 + 18)); time.sleep(0.15)
+    for _ in range(2): send(12, struct.pack("<BB", 0, 1)); time.sleep(0.06); send(12, struct.pack("<BB", 0, 0)); time.sleep(0.06)
+    time.sleep(1.5); send(10); time.sleep(0.8)
+    print("restored a maximized window", flush=True)
 def save(out):
     send(10); time.sleep(0.8)
     W, H, px = FB["w"], FB["h"], bytes(FB["px"] or b"")
@@ -82,6 +112,27 @@ for a in cmds:
         end = time.time() + float(v)
         while time.time() < end: send(10 if video else 10); time.sleep(0.2)
     elif c == "grab": save(v)
+    elif c == "dragtl":
+        # dragtl:DX,DY,STEPS,HZ[,PNG]: find the focused window by its title bar's coloured buttons (red, yellow and
+        # green circles 21-22 px apart on one row; other windows' buttons are grey), press 3 px outside its
+        # top-left corner (21 px up and left of the red button's centre), move by -DX,-DY (the window grows by DX,DY)
+        # in STEPS pointer events at HZ per second, a person's drag stream, and release; prints the corner
+        dx, dy, steps, hz, *png = v.split(","); dx, dy, steps, hz = (int(z) for z in (dx, dy, steps, hz))
+        if png: save(png[0])
+        else: send(10); time.sleep(0.8)
+        x0, y0 = corner()
+        if x0 <= 2:
+            unmax(y0); x0, y0 = corner()
+        # a growing drag stops 12 px below the top bar (y 40) and at the screen's left edge: a pointer in the top bar
+        # maximizes the window, which the session then remembers for the app
+        dx = min(dx, x0 - 3 - 2); dy = min(dy, y0 - 3 - 40)
+        print("dragtl: window corner %d,%d grows by %d,%d" % (x0, y0, dx, dy), flush=True)
+        drag_from(x0 - 3, y0 - 3, dx, dy, steps, hz)
+    elif c == "unmax":
+        # the focused window, restored if it is maximized
+        send(10); time.sleep(0.8)
+        x0, y0 = corner("unmax")
+        if x0 <= 2: unmax(y0)
     elif c == "keyring": send(24, v.encode()); time.sleep(0.3)
     time.sleep(0.1)
 if video: send(32, struct.pack("<BBHI", 0, 0, 0, 0))

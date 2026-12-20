@@ -1,5 +1,6 @@
 package org.lordos.iconexport;
 
+import android.Manifest;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -41,8 +42,9 @@ import java.util.zip.CRC32;
  *   <package>.png  the app's icon drawn LordOS's way, AppsList.SIZE square, 8-bit RGBA (docs/ANDROID.md §3.2)
  *   apps.list      AppsList.render(): labels, packages, activities, written last
  * Every file goes through a temporary name and a rename, mode 0644, so the host never reads half a file. Icons of
- * apps that are gone are removed. A full export runs at start, on every package change and on a locale change
- * (labels), debounced by a second; unchanged files are not rewritten.
+ * apps that are gone are removed. A full export runs at start, on every package change, on a locale change (labels)
+ * and on a runtime permission change (the "notifications:" line), debounced by a second; unchanged files are not
+ * rewritten.
  *
  * Apps' resources are untrusted: each app's icon is loaded and drawn inside its own try block, an app whose icon
  * fails gets "iconShape: none" and no file, and the host checks every PNG again (dw_png_check_export).
@@ -53,6 +55,8 @@ final class Exporter {
     private static final String DIR = BASE + "/icons";
     private static final String LIST = "apps.list";
     private static final long DEBOUNCE_MS = 1000;
+    /* FCM's (and microG's) delivery action: an app that declares a receiver for it gets push messages */
+    private static final String C2DM_RECEIVE = "com.google.android.c2dm.intent.RECEIVE";
     /* load icons at xxxhdpi: a 48dp legacy icon is 192 px there, an adaptive 108dp layer 432 px */
     private static final int DENSITY = DisplayMetrics.DENSITY_XXXHIGH;
 
@@ -89,6 +93,14 @@ final class Exporter {
         other.addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE);
         other.addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE);
         mContext.registerReceiver(r, other, null, mHandler, Context.RECEIVER_NOT_EXPORTED);
+        /* the person granting or revoking an app's notifications sends no package broadcast. We run as the system uid,
+         * which the permission check always passes; if the listener is refused anyway, the line is refreshed on the
+         * next package or locale change */
+        try {
+            mPm.addOnPermissionsChangeListener(uid -> schedule());
+        } catch (Throwable t) {
+            Log.w(TAG, "no permission listener: " + t);
+        }
         schedule();
     }
 
@@ -111,6 +123,7 @@ final class Exporter {
         List<ResolveInfo> ris = mPm.queryIntentActivities(main, 0);
         List<AppsList.Entry> entries = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        Set<String> push = pushPackages();
         int icons = 0;
         for (ResolveInfo ri : ris) {
             ActivityInfo ai = ri.activityInfo;
@@ -148,11 +161,31 @@ final class Exporter {
                 Log.w(TAG, "no icon for " + ai.packageName + ": " + t);
             }
             if (AppsList.SHAPE_NONE.equals(shape)) deleteQuietly(new File(dir, AppsList.iconFileName(ai.packageName)));
-            entries.add(new AppsList.Entry(ai.packageName, ai.name, label, shape, version, crc));
+            Boolean notifications = null;
+            try {
+                notifications = mPm.checkPermission(Manifest.permission.POST_NOTIFICATIONS, ai.packageName)
+                        == PackageManager.PERMISSION_GRANTED;
+            } catch (Throwable ignored) {
+            }
+            entries.add(new AppsList.Entry(ai.packageName, ai.name, label, shape, version, crc, notifications,
+                    push == null ? null : push.contains(ai.packageName)));
         }
         removeStale(dir, seen);
         writeIfChanged(dir, LIST, AppsList.render(entries).getBytes(StandardCharsets.UTF_8));
         Log.i(TAG, "exported " + entries.size() + " apps, " + icons + " icons");
+    }
+
+    /** The packages declaring a receiver for C2DM_RECEIVE (FCM push), or null when the query failed. */
+    private Set<String> pushPackages() {
+        try {
+            Set<String> out = new HashSet<>();
+            for (ResolveInfo ri : mPm.queryBroadcastReceivers(new Intent(C2DM_RECEIVE), 0))
+                if (ri.activityInfo != null && ri.activityInfo.packageName != null) out.add(ri.activityInfo.packageName);
+            return out;
+        } catch (Throwable t) {
+            Log.w(TAG, "push receivers: " + t);
+            return null;
+        }
     }
 
     /** The activity's icon (or the app's), from the app's own resources at DENSITY; Android's own path otherwise. */

@@ -1,0 +1,500 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: a new host selection reaches ClipboardService before the keys that follow it
+
+LordOS QA 2026-12-16, Round 13, E-2: in Lyricistant (a WebView app) every paste after a copy or a panel pick
+in LordOS gave an old text, while Markor got each new one. The composer only stored the host's selection for
+getClipboardData; ClipboardService read it lazily, when an app asked, and never told the apps that watch the
+clipboard. WebView keeps the clip it last read until it is told the clip changed (or a newer timestamp), so it
+pasted the old one, by Ctrl+V and by Android's own Paste.
+
+- clipboard@1.1: setCallback(IWaydroidClipboardCallback), only for the system uid (ClipboardService). Each
+  host selection whose text differs from the last one either side set (LordOS offers the same selection again
+  at every keyboard enter; taking it each time would replace a clip without text an Android app copied) is
+  handed to onHostClipboard before the connection's next event is handled. The wait is bounded (500 ms) and
+  made on a worker thread (ClipboardNotify.h, free of Android and Wayland, host-tested by LordOS-bridge
+  image/lordos-android/tests/clipnotify-test.sh), with no lock held: ClipboardService holds its lock while it
+  calls sendClipboardData, which takes windowsMutex, so an unbounded wait could deadlock.
+- Keys that read_selection's roundtrip dispatches (a Ctrl+V LordOS sends once it wrote the selection can come
+  in the same read as the sync's done) are held and sent after the selection was taken, in order; past 256
+  only releases are kept.
+- Without a callback (an older framework) nothing waits: getClipboardData still serves the lazy read.
+---
+diff --git a/hwcomposer/Android.bp b/hwcomposer/Android.bp
+index bca8cd3..df1575d 100644
+--- a/hwcomposer/Android.bp
++++ b/hwcomposer/Android.bp
+@@ -30,6 +30,7 @@ cc_library_shared {
+         "libEGL",
+         "libGLESv2",
+         "vendor.waydroid.clipboard@1.0",
++        "vendor.waydroid.clipboard@1.1",
+         "vendor.waydroid.display@1.0",
+         "vendor.waydroid.display@1.1",
+         "vendor.waydroid.display@1.2",
+diff --git b/hwcomposer/ClipboardNotify.h b/hwcomposer/ClipboardNotify.h
+new file mode 100644
+index 0000000..66042df
+--- /dev/null
++++ b/hwcomposer/ClipboardNotify.h
+@@ -0,0 +1,123 @@
++/* ClipboardNotify.h — LordOS: hands a new host selection to Android's ClipboardService and waits, up to a deadline,
++ * until it has taken it, so the keys that follow on the connection (a Ctrl+V LordOS sends once the selection was
++ * fetched) reach Android after its primary clip changed. Header-only and free of Android and Wayland so the host can
++ * test it as it is (LordOS-bridge image/lordos-android/tests/clipnotify_test.cpp).
++ *
++ * One worker thread makes the call into Android (deliver, which blocks in a binder call); the connection's dispatch
++ * thread only queues the text and waits for that call to return. The wait is bounded: a deliver held up by a lock
++ * the waiting thread takes part in (ClipboardService's mLock while it calls sendClipboardData, which waits for
++ * windowsMutex) ends the wait at the deadline instead of deadlocking, and the delivery still completes later, in
++ * order. A text queued while an older one is still being delivered replaces any text not yet sent: only the newest
++ * selection matters, and the waiters of both are released by its delivery. */
++#pragma once
++
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <functional>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <utility>
++
++namespace clipnotify {
++
++enum class Result { NoReceiver, Taken, Timeout };
++
++class Notifier {
++  public:
++    /* deliver(text): the blocking call into the receiver; false means the receiver is gone (it is forgotten until
++     * set_receiver is called again). */
++    using Deliver = std::function<bool(const std::string &)>;
++
++    Notifier() = default;
++    Notifier(const Notifier &) = delete;
++    Notifier &operator=(const Notifier &) = delete;
++    ~Notifier() { stop(); }
++
++    void set_receiver(Deliver deliver) {
++        std::lock_guard<std::mutex> lock(m_);
++        deliver_ = std::move(deliver);
++        receiver_gen_++;
++        if (!worker_.joinable() && !stop_)
++            worker_ = std::thread([this] { run(); });
++    }
++
++    void clear_receiver() {
++        std::lock_guard<std::mutex> lock(m_);
++        deliver_ = nullptr;
++        receiver_gen_++;
++        done_cv_.notify_all();
++    }
++
++    bool has_receiver() {
++        std::lock_guard<std::mutex> lock(m_);
++        return static_cast<bool>(deliver_);
++    }
++
++    /* Queue text for the receiver and wait until it (or a newer text) was delivered, at most timeout_ms.
++     * NoReceiver: none is set (returns at once), or it failed and was forgotten. */
++    Result notify(const std::string &text, int timeout_ms) {
++        std::unique_lock<std::mutex> lock(m_);
++        if (!deliver_ || stop_)
++            return Result::NoReceiver;
++        pending_ = text;
++        const uint64_t gen = ++queued_;
++        cv_.notify_one();
++        const bool done = done_cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms < 0 ? 0 : timeout_ms),
++                                            [&] { return done_ >= gen || !deliver_ || stop_; });
++        if (taken_ >= gen)
++            return Result::Taken;
++        return done ? Result::NoReceiver : Result::Timeout;
++    }
++
++    /* For tests: ends the worker (a deliver in progress finishes first). */
++    void stop() {
++        {
++            std::lock_guard<std::mutex> lock(m_);
++            stop_ = true;
++            cv_.notify_all();
++            done_cv_.notify_all();
++        }
++        if (worker_.joinable())
++            worker_.join();
++    }
++
++  private:
++    void run() {
++        std::unique_lock<std::mutex> lock(m_);
++        for (;;) {
++            cv_.wait(lock, [&] { return stop_ || queued_ > done_; });
++            if (stop_)
++                return;
++            const uint64_t gen = queued_;
++            std::string text = std::move(pending_);
++            pending_.clear();
++            Deliver deliver = deliver_;
++            const uint64_t receiver_gen = receiver_gen_;
++            lock.unlock();
++            const bool ok = deliver ? deliver(text) : false;
++            lock.lock();
++            if (ok)
++                taken_ = gen;
++            else if (deliver && receiver_gen == receiver_gen_)
++                deliver_ = nullptr;
++            done_ = gen;
++            done_cv_.notify_all();
++        }
++    }
++
++    std::mutex m_;
++    std::condition_variable cv_;       /* wakes the worker */
++    std::condition_variable done_cv_;  /* wakes the waiters */
++    Deliver deliver_;
++    uint64_t receiver_gen_ = 0;
++    std::string pending_;
++    uint64_t queued_ = 0;
++    uint64_t done_ = 0;   /* the newest text the worker finished with */
++    uint64_t taken_ = 0;  /* the newest text the receiver took */
++    bool stop_ = false;
++    std::thread worker_;
++};
++
++}  // namespace clipnotify
+diff --git a/hwcomposer/WaydroidClipboard.cpp b/hwcomposer/WaydroidClipboard.cpp
+index 6a5828a..9c2b7e3 100644
+--- a/hwcomposer/WaydroidClipboard.cpp
++++ b/hwcomposer/WaydroidClipboard.cpp
+@@ -20,7 +20,9 @@
+ 
+ #include "WaydroidClipboard.h"
+ #include "ClipboardIO.h"
++#include "ClipboardNotify.h"
+ 
++#include <hwbinder/IPCThreadState.h>
+ #include <log/log.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -35,6 +37,18 @@
+ 
+ /* How long one paste may hold the connection's dispatch thread. */
+ static constexpr int kTransferTimeoutMs = 2000;
++/* How long the dispatch thread waits for ClipboardService to take a new host
++ * selection before it handles the connection's next events. */
++static constexpr int kNotifyTimeoutMs = 500;
++/* AID_SYSTEM: system_server, where ClipboardService runs. */
++static constexpr uid_t kSystemUid = 1000;
++
++/* ClipboardService's receiver (clipboard@1.1 setCallback). Never destroyed:
++ * its worker may sit in a binder call when the process exits. */
++static clipnotify::Notifier *host_clip_notifier() {
++    static auto *notifier = new clipnotify::Notifier();
++    return notifier;
++}
+ 
+ static const std::vector<std::string> MIME_TYPES = {
+     "text/plain;charset=utf-8",
+@@ -109,6 +123,10 @@ static void read_selection(struct wl_conn *conn, struct wl_data_offer *offer, co
+         destroy_offer(offer);
+         return;
+     }
++    /* Keys the roundtrip below dispatches (LordOS sends its Ctrl+V once it
++     * wrote the selection, which can arrive in the same read as the sync's
++     * done) wait until Android has the new clip; see keyboard_hold_end. */
++    conn->selection_reads++;
+     wl_data_offer_receive(offer, mime_type.c_str(), fds[1]);
+     close(fds[1]);
+ 
+@@ -126,16 +144,42 @@ static void read_selection(struct wl_conn *conn, struct wl_data_offer *offer, co
+         ALOGW("clipboard: host selection not read in time; ignored");
+     else if (r == clipio::Result::TooBig)
+         ALOGW("clipboard: host selection over %zu bytes; ignored", kMaxClipboardBytes);
++    else if (r == clipio::Result::Error)
++        ALOGW("clipboard: host selection read failed: %s", strerror(errno));
++    else if (contents.empty())
++        ALOGW("clipboard: host selection (%s) was empty", mime_type.c_str());
+ 
+     // Keep what we have if the host handed us nothing, so a failed handshake
+-    // doesn't wipe a clip an Android app just set.
++    // doesn't wipe a clip an Android app just set. Only a text that differs
++    // from the last one either side set is new: LordOS offers the same
++    // selection again at every keyboard enter, and taking it each time would
++    // replace a clip without text (an image, a URI) an Android app copied.
++    bool changed = false;
+     if (!contents.empty()) {
+         std::scoped_lock lock(display->clipboard_mutex);
+-        display->clipboard = std::move(contents);
++        changed = contents != display->clipboard;
++        if (changed)
++            display->clipboard = contents;
++    }
++
++    // ClipboardService adopts it now, and tells the apps that watch the
++    // clipboard, before this connection's next event: a paste key must find
++    // the new primary clip (apps such as WebView cache the clip until told it
++    // changed). Bounded; no lock held while waiting.
++    if (changed) {
++        clipnotify::Result nr = host_clip_notifier()->notify(contents, kNotifyTimeoutMs);
++        if (nr == clipnotify::Result::Timeout)
++            ALOGW("clipboard: ClipboardService did not take the host selection within %d ms", kNotifyTimeoutMs);
++        /* the length only: the text may be a password */
++        ALOGI("clipboard: new host selection on %s, %zu bytes, %s", conn->is_ctl ? "ctl" : "a task connection",
++              contents.size(), nr == clipnotify::Result::Taken ? "taken by ClipboardService"
++                               : nr == clipnotify::Result::Timeout ? "ClipboardService late" : "no receiver");
+     }
+ 
+     close(fds[0]);
+     destroy_offer(offer);
++    if (--conn->selection_reads == 0)
++        keyboard_hold_end(conn);
+ }
+ 
+ static void data_device_handle_selection(void *data, struct wl_data_device *, struct wl_data_offer *offer) {
+@@ -258,6 +302,31 @@ Return<void> WaydroidClipboard::sendClipboardData(const hidl_string& in) {
+     return Void();
+ }
+ 
++/* Only ClipboardService (system_server, the system uid) receives the host's
++ * selections; any other caller is refused. A receiver that fails (its process
++ * died) is dropped by the notifier until it sets a callback again. */
++Return<void> WaydroidClipboard::setCallback(const sp<V1_1::IWaydroidClipboardCallback>& callback) {
++    const uid_t uid = ::android::hardware::IPCThreadState::self()->getCallingUid();
++    if (uid != kSystemUid) {
++        ALOGW("clipboard: setCallback from uid %u refused", (unsigned)uid);
++        return Void();
++    }
++    if (callback == nullptr) {
++        host_clip_notifier()->clear_receiver();
++        return Void();
++    }
++    host_clip_notifier()->set_receiver([callback](const std::string &text) {
++        auto ret = callback->onHostClipboard(text);
++        if (!ret.isOk()) {
++            ALOGW("clipboard: host selection not delivered: %s", ret.description().c_str());
++            return false;
++        }
++        return true;
++    });
++    ALOGI("clipboard: ClipboardService receives host selections");
++    return Void();
++}
++
+ Return<void> WaydroidClipboard::getClipboardData(getClipboardData_cb out_cb) {
+     std::string copy;
+     {
+diff --git a/hwcomposer/WaydroidClipboard.h b/hwcomposer/WaydroidClipboard.h
+index 4a2d40c..d6c6e7c 100644
+--- a/hwcomposer/WaydroidClipboard.h
++++ b/hwcomposer/WaydroidClipboard.h
+@@ -16,7 +16,7 @@
+ 
+ #pragma once
+ 
+-#include <vendor/waydroid/clipboard/1.0/IWaydroidClipboard.h>
++#include <vendor/waydroid/clipboard/1.1/IWaydroidClipboard.h>
+ #include <hidl/MQDescriptor.h>
+ #include <hidl/Status.h>
+ 
+@@ -32,12 +32,14 @@ using ::android::hardware::Return;
+ using ::android::hardware::Void;
+ using ::android::sp;
+ 
+-struct WaydroidClipboard : public V1_0::IWaydroidClipboard {
++struct WaydroidClipboard : public V1_1::IWaydroidClipboard {
+   public:
+     WaydroidClipboard(struct display *display);
+     // Methods from ::vendor::waydroid::clipboard::V1_0::IWaydroidClipboard follow.
+     Return<void> sendClipboardData(const hidl_string& value) override;
+     Return<void> getClipboardData(getClipboardData_cb _hidl_cb) override;
++    // Methods from ::vendor::waydroid::clipboard::V1_1::IWaydroidClipboard follow.
++    Return<void> setCallback(const sp<V1_1::IWaydroidClipboardCallback>& callback) override;
+   private:
+     struct display *mDisplay;
+ };
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 2b3cfea..161a6f9 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -63,7 +63,7 @@ using ::vendor::waydroid::display::V1_3::IWaydroidDisplay;
+ using ::vendor::waydroid::display::V1_3::implementation::WaydroidDisplay;
+ using ::vendor::waydroid::window::V1_3::IWaydroidWindow;
+ using ::vendor::waydroid::window::implementation::WaydroidWindow;
+-using ::vendor::waydroid::clipboard::V1_0::IWaydroidClipboard;
++using ::vendor::waydroid::clipboard::V1_1::IWaydroidClipboard;
+ using ::vendor::waydroid::clipboard::implementation::WaydroidClipboard;
+ 
+ using ::android::OK;
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index adabfb9..7702dd4 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -2455,13 +2455,8 @@ keyboard_handle_leave(void *data, struct wl_keyboard *,
+ }
+ 
+ static void
+-keyboard_handle_key(void *data, struct wl_keyboard *,
+-                    uint32_t, uint32_t, uint32_t key,
+-                    uint32_t state)
++deliver_key(struct wl_conn *conn, uint32_t key, uint32_t state)
+ {
+-    if (key == KEY_POWER)
+-        return;
+-    struct wl_conn *conn = (struct wl_conn *)data;
+     /* The key belongs to the card the host keyboard is on, whatever Android
+      * has focused. Set before writing it: the HAL call returns once the
+      * dispatcher knows. */
+@@ -2470,6 +2465,36 @@ keyboard_handle_key(void *data, struct wl_keyboard *,
+     send_key_event(conn->dpy, key, (enum wl_keyboard_key_state)state);
+ }
+ 
++/* A host selection is being read on this connection (its roundtrip dispatched
++ * this key): the key waits until Android has the new clip, so a Ctrl+V that
++ * LordOS sent right after the selection pastes it. Bounded; past the bound
++ * only releases are kept, so no key stays down. */
++static constexpr size_t kMaxHeldKeys = 256;
++
++static void
++keyboard_handle_key(void *data, struct wl_keyboard *,
++                    uint32_t, uint32_t, uint32_t key,
++                    uint32_t state)
++{
++    if (key == KEY_POWER)
++        return;
++    struct wl_conn *conn = (struct wl_conn *)data;
++    if (conn->selection_reads > 0) {
++        if (conn->held_keys.size() < kMaxHeldKeys || state != WL_KEYBOARD_KEY_STATE_PRESSED)
++            conn->held_keys.emplace_back(key, state);
++        return;
++    }
++    deliver_key(conn, key, state);
++}
++
++void keyboard_hold_end(struct wl_conn *conn)
++{
++    std::vector<std::pair<uint32_t, uint32_t>> keys;
++    keys.swap(conn->held_keys);
++    for (const auto &k : keys)
++        deliver_key(conn, k.first, k.second);
++}
++
+ static void
+ keyboard_handle_modifiers(void *, struct wl_keyboard *, uint32_t, uint32_t,
+                           uint32_t, uint32_t, uint32_t)
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index f1f0c54..737a36f 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -274,6 +274,13 @@ struct wl_conn {
+     std::map<struct zwp_tablet_tool_v2 *, uint16_t> tablet_tools_evt;
+     uint32_t keyboard_enter_serial;
+     uint32_t pointer_enter_serial;
++    /* Host selections being read on this connection (WaydroidClipboard.cpp
++     * read_selection; its roundtrip can nest one), and the keys its
++     * roundtrip dispatched meanwhile, held until Android has the new clip
++     * (keyboard_hold_end). Only touched where this connection's events are
++     * dispatched. */
++    int selection_reads = 0;
++    std::vector<std::pair<uint32_t, uint32_t>> held_keys;
+ 
+     /* Accumulated fractions of this connection's wl_pointer axis events. */
+     double wheelAccumulatorX;
+@@ -513,6 +520,10 @@ void init_input_devices(struct display *display);
+  * WaydroidClipboard.cpp. */
+ void clipboard_watch_conn(struct wl_conn *conn);
+ 
++/* Send the keys held while a host selection was read (wl_conn.held_keys), in
++ * order. Defined in wayland-hwc.cpp. */
++void keyboard_hold_end(struct wl_conn *conn);
++
+ /* Ask the conn worker to open a task's connection. Cheap and idempotent; the
+  * connection appears in display->task_conns once it is up. */
+ void request_task_conn(struct display *display, uint32_t taskId);
+diff --git b/interfaces/clipboard/1.1/Android.bp b/interfaces/clipboard/1.1/Android.bp
+new file mode 100644
+index 0000000..0066cc5
+--- /dev/null
++++ b/interfaces/clipboard/1.1/Android.bp
+@@ -0,0 +1,16 @@
++// This file is autogenerated by hidl-gen -Landroidbp.
++
++hidl_interface {
++    name: "vendor.waydroid.clipboard@1.1",
++    root: "vendor.waydroid",
++    system_ext_specific: true,
++    srcs: [
++        "IWaydroidClipboard.hal",
++        "IWaydroidClipboardCallback.hal",
++    ],
++    interfaces: [
++        "android.hidl.base@1.0",
++        "vendor.waydroid.clipboard@1.0",
++    ],
++    gen_java: true,
++}
+diff --git b/interfaces/clipboard/1.1/IWaydroidClipboard.hal b/interfaces/clipboard/1.1/IWaydroidClipboard.hal
+new file mode 100644
+index 0000000..3f1106e
+--- /dev/null
++++ b/interfaces/clipboard/1.1/IWaydroidClipboard.hal
+@@ -0,0 +1,31 @@
++/*
++ * Copyright (C) 2026 The Waydroid Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package vendor.waydroid.clipboard@1.1;
++
++import @1.0::IWaydroidClipboard;
++import IWaydroidClipboardCallback;
++
++interface IWaydroidClipboard extends @1.0::IWaydroidClipboard {
++    /**
++     * The receiver of the host's selections: each time the host offers a
++     * text that differs from the last one either side set, the composer
++     * calls callback.onHostClipboard with it before it handles the next
++     * event of that connection (a paste key, for one), waiting a bounded
++     * time. One callback; a later call replaces it, null removes it. Only
++     * the system uid (ClipboardService) may set it.
++     */
++    setCallback(IWaydroidClipboardCallback callback);
++};
+diff --git b/interfaces/clipboard/1.1/IWaydroidClipboardCallback.hal b/interfaces/clipboard/1.1/IWaydroidClipboardCallback.hal
+new file mode 100644
+index 0000000..997439e
+--- /dev/null
++++ b/interfaces/clipboard/1.1/IWaydroidClipboardCallback.hal
+@@ -0,0 +1,25 @@
++/*
++ * Copyright (C) 2026 The Waydroid Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package vendor.waydroid.clipboard@1.1;
++
++interface IWaydroidClipboardCallback {
++    /**
++     * The host offered this text: make it Android's primary clip, and
++     * return once it is (the composer holds the connection's next events
++     * until then, or until its deadline).
++     */
++    onHostClipboard(string value);
++};

@@ -12,6 +12,10 @@
  *   share-targets <mime>...           the apps that accept those types (1 to 8)
  *   settings <key>=<value>...         what LordOS's own settings are: locale=, tz=, dark=, accent= (each once)
  *   resize <package> <width> <height> the app's freeform task to that size (hook N2)
+ *   stop <package>                    force-stop the app (`am force-stop --user 0`; approved 2026-12-14): LordOS asks it
+ *                                     when the person closed the app's last window and the app isn't one they let run
+ *                                     in the background (that list is LordOS's, enforced in lord-server); never the
+ *                                     image's own glue or Android's core (ctl_stop_pkg_ok)
  *
  * Every package must pass the grammar and be in the app list (installed); every value its own grammar, checked here on
  * the root side whatever the client checked. The answer is "ok <exit code>\n" and then the verb's output, or
@@ -35,7 +39,8 @@
 #define CTL_DIM_MIN     64
 #define CTL_DIM_MAX     16384
 
-enum { CTL_LIST = 1, CTL_ICON, CTL_LAUNCH, CTL_INFO, CTL_SHARE, CTL_TARGETS, CTL_SETTINGS, CTL_RESIZE };
+enum { CTL_LIST = 1, CTL_ICON, CTL_LAUNCH, CTL_INFO, CTL_SHARE, CTL_TARGETS, CTL_SETTINGS, CTL_RESIZE, CTL_STOP };
+#define CTL_VERB_LAST CTL_STOP
 
 typedef struct {
     int verb;
@@ -55,6 +60,11 @@ int ctl_verb_has_pkg(int verb);
 int ctl_locale_ok(const char *s);
 int ctl_tz_ok(const char *s);
 int ctl_setting_ok(const char *kv);
+
+/* stop's package beyond the grammar: 0 for "android" (the framework), the image's own namespace org.lordos.* and
+ * Android's core processes (com.android.systemui, com.android.launcher3, com.android.phone, com.android.shell) and
+ * microG's own (com.google.android.gms, com.android.vending: stopped, every app's push would end) */
+int ctl_stop_pkg_ok(const char *pkg);
 
 /* 1 when the apps.list text names that package on a "packageName: <pkg>" line */
 int ctl_applist_has(const char *list, size_t n, const char *pkg);

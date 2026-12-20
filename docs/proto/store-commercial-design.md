@@ -1,6 +1,7 @@
 # The Store's "Comerciales" origin: official vendor APKs (design for review, 2026-12-08)
 
-Status: **design approved 2026-12-08 (C1–C8, questions 1–13); bridge side built 2026-12-13:** `--apk-verify` (C7,
+Status: **design approved 2026-12-08 (C1–C8, questions 1–13); bridge side built 2026-12-13; retargeted to Android 17
+(SDK 37, LineageOS 24.0, the only image) 2026-12-14, §4.1:** `--apk-verify` (C7,
 store/fdroid/apk.c, store/README.md) and the list tool `tools/commercial/` (build-list.py, sign.sh); the unsigned
 list is `docs/proto/commercial/commercial-amd64.json` (+ `.report.json`, review data never published). The LordOS
 side (lord-server, lord-fetch, the Store UI) is built separately. Rules and decisions a–f: [commercial-candidates.md](commercial-candidates.md)
@@ -25,7 +26,8 @@ before anything reads it, and keeps the last good copy in `~/.local/share/lordos
 already in `fsops_protected`).
 
 Top level: `format` 1 (other values refused), `kind` `"lordos-android-commercial"` (binds the signature to this
-purpose), `arch` (must equal the machine's), `sdk` 36, `sequence` (accepted only when higher than the highest accepted,
+purpose), `arch` (must equal the machine's), `sdk` 37 (our Android image's, LineageOS 24.0 / Android 17; 36 until
+2026-12-14, never published, §4.1), `sequence` (accepted only when higher than the highest accepted,
 or equal with the same bytes), `updated`, `expires` (+90 days; after it the list is still used, marked out of date),
 `entries` (≤ 128), `revoked` (optional: `{package, sha256}` of an APK to refuse).
 
@@ -37,7 +39,7 @@ Per entry (the draft also carries `observed`, `proof` and `notes`: review fields
 | `name`, `vendor`, `trademark_owner` | one line ≤ 80, no control, bidi or invisible characters (U+2028/2029, U+200B–200D, U+2060–2064, U+FEFF, U+FFF9–FFFB, tags U+E0000–E007F, U+115F, U+3164; the same in `summary`); `trademark_owner` may be null (no trademark line) |
 | `summary` | `{lang: text}` for every Store language (≤ 160 each); the list tool refuses a missing language (not in the draft yet) |
 | `package` | the package grammar (`droidicon_pkg_ok`), unique |
-| `signer.current` | 1–4 certificate SHA-256s: the certificate Android 16 binds (§4.1). Install is allowed when the APK's SDK-36 signer is one of these |
+| `signer.current` | 1–4 certificate SHA-256s: the certificate Android 17 (SDK 37) binds (§4.1). Install is allowed when the APK's SDK-37 signer is one of these |
 | `signer.original` | the first certificate of the lineage (equal to `current[0]` when the app never rotated) |
 | `signer.lineage` | null, or the full verified chain `[original, …, current]` as seen at list-build time (Signal, WhatsApp, Wire; AnyDesk pending) |
 | `download.host` | one exact host name, https, port 443 |
@@ -169,7 +171,24 @@ appended to.
 
 ## 4. Trust and verification
 
-### 4.1 Which certificate Android 16 binds (finding)
+### 4.1 Which certificate Android binds (finding)
+
+**Retargeted to Android 17 (2026-12-14).** LordOS ships one Android image, LineageOS 24.0 (Android 17,
+`ro.build.version.sdk=37`, read from the 24.0 TEST image's build.prop); 23.2 (Android 16, SDK 36) is frozen. So the
+list says `sdk` 37, `signer.current` is the certificate SDK 37 binds, `APK_SDK` (bridge and LordOS apk.h), the list
+tool's `SDK` and lord-server's `AC_SDK` are 37, and minSdk ≤ 37. Android 17's `ApkSignatureSchemeV3Verifier` (24.0
+tree) picks, in order: **v3.2** (`0x70e1c89f`, hybrid classical + ML-DSA, when the flag `apk_pqc_hybrid_signing` is on:
+`ENABLED`, read-only, in the `cp2a` release our image is built from), then the v3.1 signer whose `[minSdk, maxSdk]`
+contains the platform SDK, then v3, then v2. The reader can't verify ML-DSA, so an APK carrying a v3.2 entry is
+**refused** (fail closed; none of the 28 carries one, 2026-12-14). The rebuilt list (sequence 1: nothing was ever
+published, lordos.org/android/commercial-amd64.json answered 404) re-verified all 28 entries at SDK 37 through
+`run-sandboxed.sh`, and the same fetched bytes were decoded again by the SDK-36 tool and helper of `main`: the bound
+signer, its verified lineage and so `signer.current` are the same for every entry at 36 and 37, and the two lists are
+identical but for `sdk`. Why: the only v3.1 blocks are Signal's and WhatsApp's, both `[33, max]`; every v3 range is
+`[24, max]` or `[28, max]` (Wire), or `[24, 32]` beside a v3.1; the rest are v2 only. A vendor that later splits a v3.1
+range at 36/37 would show up as a pin failure at list-build time (the tool never takes a pin from a download). The
+text below is the 2026-12-08 finding on Android 16; it holds unchanged for 17.
+
 
 Three of the apps (Signal, WhatsApp, AnyDesk) carry a **v3.1 block** (ID `0x1b93ad61`, SDK 33+) with the rotated
 certificate, and a v3 block (SDK 24–32) plus v2 with the original. Android 16 verifies and binds the v3.1 signer.
@@ -186,11 +205,12 @@ the index signer equals field 3 or one of field 6's (store/README.md).
 
 ### 4.2 `lord-fdroid --apk-verify` (X10 extended, same helper, same sandbox, libc + `pkg/crypto.c`)
 
-A new mode; the `P` line of `--apk` keeps its own format (since 2026-12-08: the SDK-36 signer, then a 6th field with
+A new mode; the `P` line of `--apk` keeps its own format (since 2026-12-08: the SDK-36 signer, SDK-37 since 2026-12-14, then a 6th field with
 the verified older lineage certificates; §4.1), which the F-Droid path compares with the index. Stdin the APK, then:
 
-1. Signing block: v2 (`0x7109871a`), v3 (`0xf05368c0`), v3.1 (`0x1b93ad61`); the signer Android 36 binds is the v3.1
-   signer whose `[minSdk,maxSdk]` contains 36, else the v3 one, else v2. More than one signer covering 36 → refused.
+1. Signing block: v2 (`0x7109871a`), v3 (`0xf05368c0`), v3.1 (`0x1b93ad61`); the signer SDK 37 binds is the v3.1
+   signer whose `[minSdk,maxSdk]` contains 37, else the v3 one, else v2 (36 until 2026-12-14). More than one signer
+   covering 37 → refused. A v3.2 entry (`0x70e1c89f`, which Android 17 verifies first) → refused (§4.1).
    A v3 signer carrying the rotation-min-SDK attribute `0x559f8b02` with no v3.1 block → refused (stripping).
 2. **Full verification of that signer** (today `--apk` only reads the claimed certificate, which is fine when the
    index hash pins the bytes, but there is no hash here): the public key equals the certificate's; the signature over
@@ -207,7 +227,7 @@ the verified older lineage certificates; §4.1), which the F-Droid path compares
    directory).
 
 Output (as built, 2026-12-13; store/README.md): the unchanged `--apk` P line
-`P\t<pkg>\t<versionCode>\t<sdk36 signer sha256>\t<minSdk or -1>\t<verified lineage,>`, then `L\t<i>\t<sha256>\t<0|1>`
+`P\t<pkg>\t<versionCode>\t<sdk37 signer sha256>\t<minSdk or -1>\t<verified lineage,>`, then `L\t<i>\t<sha256>\t<0|1>`
 per certificate older than the signer (oldest first; 1 = every link from it up to the signer verified — the flag-1
 lines are a tail equal to the P line's 6th field), `A\t<abi,…>` (closed list, fixed order, empty for no native code)
 and `E\tverified\t<31|3|2>\t<0103|0104>`. The trusted side reads it with `apk_vparse` (apk.h), never `fdline_parse`
@@ -218,14 +238,14 @@ of the above and verified every signature, digest and lineage link of the 36 APK
 
 ### 4.3 lord-server's decision (decision (a))
 
-Accept only when: package = entry; SDK-36 signer ∈ `signer.current`, **or** (a rotation newer than the list) the APK's
+Accept only when: package = entry; SDK-37 signer ∈ `signer.current`, **or** (a rotation newer than the list) the APK's
 proof-of-rotation starts with the list's whole `lineage` (compared by identity) **and** every link from that lineage's
 last certificate (a `current` one) up to the signer verified; with `lineage` null (then `original` ∈ `current`), every
 link from a `current` certificate up to the signer verified. A new rotation always extends from a current certificate:
 never a fork from the retired `original` alone (security review M1, 2026-12-13: with `current` [B], `original` A,
 `lineage` [A, B], a key X with a verified link A→X was accepted; now refused), never an unrelated certificate. A link whose algorithm lord-fdroid can't verify (WhatsApp's DSA link) counts as unverified, so an unpinned
 future WhatsApp certificate is refused until the list adds it (fail closed; no DSA code needed now). Also: versionCode ≥
-`version_code_floor` and ≥ the installed one (no downgrade), minSdk ≤ 36, `x86_64` in the ABIs or none, size ≤
+`version_code_floor` and ≥ the installed one (no downgrade), minSdk ≤ 37, `x86_64` in the ABIs or none, size ≤
 `max_size`, not in `revoked`.
 
 ### 4.4 "SHA-256 recorded at fetch", plainly

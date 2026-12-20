@@ -1,0 +1,292 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: Android's resize animation never reaches the host; the host's last request wins
+
+Android 17 animates a task resize and apply_task_frame gave every frame's size to the LordOS window. The
+host could send one of those sizes back after the task settled, which request_task_resize took for a new
+request: a resize from LordOS to 400x420 ended at 402x422 (24.0 build 15), long drags of VLC ended short
+(32x19 to 316x189 px, both sides agreeing on the wrong size), and at rest the two sides could cycle a
+pixel apart (LordOS QA RZ-1, RZ-2 on build 16, whose filter by recently shown sizes was not enough).
+
+The window's size is now decided by cause, not by value:
+- a host configure is a request whenever it differs from the size in flight (the last one wins), or,
+  with none in flight, from the size the window was given; the task is resized to it and the window
+  takes that size at once;
+- while Android animates toward it the window keeps the asked size, so the host never sees an
+  intermediate frame and has nothing to echo; it ends when the task has the size, or, after at least
+  1.5 s with the task unchanged for 150 ms, the asked size is sent once more (Android can finish an
+  older transition of a drag last) and then Android's answer is taken (that size asked again sends
+  nothing, so an app that keeps its own size cannot loop);
+- a change Android makes by itself (a fit, an app's own resize, an animated am task resize) reaches
+  the window once the task has kept its size for 150 ms; a composition is asked for then from the
+  vsync thread, as Android may bring no frame by itself.
+---
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 70909e4..2b3cfea 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -375,6 +375,14 @@ static void* hwc_vsync_thread(void* data) {
+         if (pdev->procs && pdev->procs->invalidate
+                 && pdev->display->want_frame.exchange(false))
+             pdev->procs->invalidate(pdev->procs);
++        /* A task card waiting for Android's animation to end (apply_task_frame). */
++        if (pdev->procs && pdev->procs->invalidate) {
++            int64_t at = pdev->display->frame_at_ns.load();
++            if (at != 0 && std::chrono::duration_cast<std::chrono::nanoseconds>(
++                        std::chrono::steady_clock::now().time_since_epoch()).count() >= at
++                    && pdev->display->frame_at_ns.compare_exchange_strong(at, 0))
++                pdev->procs->invalidate(pdev->procs);
++        }
+ 
+         vsync_enabled = pdev->vsync_callback_enabled;
+ 
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 1294285..92b0fd2 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -604,35 +604,49 @@ static void request_task_resize(struct window *window, int32_t width, int32_t he
+     if (tid == 0 || tid > INT32_MAX)
+         return;
+ 
+-    int64_t fx, fy, fw, fh, dw, dh;
++    int64_t w, h, left, top, fw, fh;
+     {
+         std::scoped_lock lock(display->windowsMutex);
+-        fx = window->frame_x; fy = window->frame_y;
++        const int64_t fx = window->frame_x, fy = window->frame_y;
+         fw = window->frame_w; fh = window->frame_h;
+-        dw = display->width; dh = display->height;
+-    }
+-    /* No frame yet: the task has not drawn, there is nothing to resize. */
+-    if (fw <= 0 || fh <= 0 || dw < kMinW || dh < kMinH || dw > kMaxEdge || dh > kMaxEdge)
+-        return;
+-    const double scale = display->scale > 0 ? display->scale : 1.0;
+-    const int64_t w = std::clamp<int64_t>(llround(width * scale), kMinW, dw);
+-    const int64_t h = std::clamp<int64_t>(llround(height * scale), kMinH, dh);
+-    if (w == fw && h == fh) {
+-        window->requested_w = window->requested_h = 0;
+-        return;
++        const int64_t dw = display->width, dh = display->height;
++        /* No frame yet: the task has not drawn, there is nothing to resize. */
++        if (fw <= 0 || fh <= 0 || dw < kMinW || dh < kMinH || dw > kMaxEdge || dh > kMaxEdge)
++            return;
++        const double scale = display->scale > 0 ? display->scale : 1.0;
++        w = std::clamp<int64_t>(llround(width * scale), kMinW, dw);
++        h = std::clamp<int64_t>(llround(height * scale), kMinH, dh);
++        if (window->host_target_w > 0) {
++            /* a resize in flight: the same size again is nothing new; any
++             * other one replaces it (the last request wins) */
++            if (w == window->host_target_w && h == window->host_target_h)
++                return;
++        } else {
++            /* the window already has this size (the host repeating what it
++             * was given), or Android answered this very size with another */
++            if (w == window->reported_w && h == window->reported_h)
++                return;
++            if (w == window->refused_w && h == window->refused_h)
++                return;
++        }
++        left = std::clamp<int64_t>(fx, 0, dw - w);
++        top = std::clamp<int64_t>(fy, 0, dh - h);
++        window->host_target_w = w;
++        window->host_target_h = h;
++        window->host_target_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                std::chrono::steady_clock::now().time_since_epoch()).count();
++        window->refused_w = window->refused_h = 0;
++        window->host_target_retried = false;
+     }
+-    if (w == window->requested_w && h == window->requested_h)
+-        return;
+-    const int64_t left = std::clamp<int64_t>(fx, 0, dw - w);
+-    const int64_t top = std::clamp<int64_t>(fy, 0, dh - h);
+-    window->requested_w = w;
+-    window->requested_h = h;
+     ALOGI("task %s: the host asked for %" PRId64 "x%" PRId64 " (was %" PRId64 "x%" PRId64 ")",
+           id.c_str(), w, h, fw, fh);
+     auto ret = display->task_resize->resizeTask((uint32_t)tid, (int32_t)left, (int32_t)top,
+                                                 (int32_t)(left + w), (int32_t)(top + h));
+     if (!ret.isOk() || !(bool)ret)
+         ALOGW("resizeTask %s to %" PRId64 "x%" PRId64 " not done", id.c_str(), w, h);
++    /* the window takes the asked size at the next composition (asked on the
++     * vsync thread: see display::want_frame) */
++    display->want_frame.store(true);
+ }
+ 
+ static bool accept_card_geometry(struct window *window, int32_t width, int32_t height)
+@@ -1491,6 +1505,39 @@ static void fit_new_task(struct display *display, struct window *window)
+     }).detach();
+ }
+ 
++/* A composition at `at` (steady clock ns) at the latest; see display::frame_at_ns. */
++static void want_frame_at(struct display *display, int64_t at)
++{
++    int64_t cur = display->frame_at_ns.load();
++    while ((cur == 0 || at < cur) && !display->frame_at_ns.compare_exchange_weak(cur, at)) {}
++}
++
++/* The host's size in flight again, once (see window::host_target_retried);
++ * the binder call off the compose thread, as fit_new_task's. */
++static bool resend_host_target(struct display *display, struct window *window)
++{
++    const std::string &id = window->taskID;
++    if (id.empty() || id.size() > 10 || !std::all_of(id.begin(), id.end(), [](char c) { return c >= '0' && c <= '9'; }))
++        return false;
++    const unsigned long long tid = strtoull(id.c_str(), nullptr, 10);
++    const int64_t dw = display->width, dh = display->height;
++    const int64_t w = window->host_target_w, h = window->host_target_h;
++    if (tid == 0 || tid > INT32_MAX || w <= 0 || h <= 0 || w > dw || h > dh)
++        return false;
++    const int64_t left = std::clamp<int64_t>(window->frame_x, 0, dw - w);
++    const int64_t top = std::clamp<int64_t>(window->frame_y, 0, dh - h);
++    sp<::vendor::waydroid::task::V1_2::IWaydroidTask> task = display->task_resize;
++    ALOGI("task %s: Android settled at %dx%d, the host's %" PRId64 "x%" PRId64 " asked again",
++          id.c_str(), window->frame_w, window->frame_h, w, h);
++    std::thread([task, tid, left, top, w, h]() {
++        auto ret = task->resizeTask((uint32_t)tid, (int32_t)left, (int32_t)top,
++                                    (int32_t)(left + w), (int32_t)(top + h));
++        if (!ret.isOk() || !(bool)ret)
++            ALOGW("resizeTask %llu to %" PRId64 "x%" PRId64 " not done", tid, w, h);
++    }).detach();
++    return true;
++}
++
+ void apply_task_frame(struct display *display, struct window *window)
+ {
+     /* Only with a dedicated root surface (subsurfaces and a viewport): it is
+@@ -1498,19 +1545,72 @@ void apply_task_frame(struct display *display, struct window *window)
+     if (!kTaskFrames || !window->dedicated_background_surface
+             || window->frame_w <= 0 || window->frame_h <= 0)
+         return;
++    /* The window's size (reported_*): Android's animation frames never reach
++     * the host. A host request in flight keeps the asked size until the task
++     * has it, or until Android settles elsewhere (1.5 s at least, and the
++     * task unchanged for 150 ms); a change Android makes by itself shows
++     * once the task has kept its size for 150 ms. */
++    constexpr int64_t kSettleNs = 150000000LL, kHostWaitNs = 1500000000LL;
++    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++    if (window->frame_w != window->seen_w || window->frame_h != window->seen_h) {
++        window->seen_w = window->frame_w;
++        window->seen_h = window->frame_h;
++        window->seen_change_ns = now;
++    }
++    const bool settled = now - window->seen_change_ns >= kSettleNs;
++    int32_t rw = window->reported_w, rh = window->reported_h;
++    if (rw <= 0 || rh <= 0) {
++        rw = window->frame_w;
++        rh = window->frame_h;
++    } else if (window->host_target_w > 0) {
++        if (window->frame_w == window->host_target_w && window->frame_h == window->host_target_h) {
++            rw = window->frame_w;
++            rh = window->frame_h;
++            window->host_target_w = window->host_target_h = 0;
++        } else if (now - window->host_target_ns < kHostWaitNs || !settled) {
++            rw = (int32_t)window->host_target_w;
++            rh = (int32_t)window->host_target_h;
++            want_frame_at(display, std::max(window->host_target_ns + kHostWaitNs, window->seen_change_ns + kSettleNs));
++        } else if (!window->host_target_retried && display->task_resize != nullptr
++                && resend_host_target(display, window)) {
++            window->host_target_retried = true;
++            window->host_target_ns = now;
++            rw = (int32_t)window->host_target_w;
++            rh = (int32_t)window->host_target_h;
++            want_frame_at(display, now + kHostWaitNs);
++        } else {
++            ALOGI("task %s: Android settled at %dx%d for the host's %" PRId64 "x%" PRId64,
++                  window->taskID.c_str(), window->frame_w, window->frame_h,
++                  window->host_target_w, window->host_target_h);
++            window->refused_w = window->host_target_w;
++            window->refused_h = window->host_target_h;
++            window->host_target_w = window->host_target_h = 0;
++            rw = window->frame_w;
++            rh = window->frame_h;
++        }
++    } else if (window->frame_w != rw || window->frame_h != rh) {
++        if (settled) {
++            rw = window->frame_w;
++            rh = window->frame_h;
++        } else {
++            want_frame_at(display, window->seen_change_ns + kSettleNs);
++        }
++    }
+     if (window->frame_x == window->applied_x && window->frame_y == window->applied_y
+-            && window->frame_w == window->applied_w && window->frame_h == window->applied_h)
++            && window->frame_w == window->applied_w && window->frame_h == window->applied_h
++            && rw == window->reported_w && rh == window->reported_h)
+         return;
+     if (!window->fit_done && display->per_task_windows.load())
+         fit_new_task(display, window);
+     const double scale = display->scale > 0 ? display->scale : 1.0;
+-    const int32_t w = (int32_t)ceil(window->frame_w / scale);
+-    const int32_t h = (int32_t)ceil(window->frame_h / scale);
++    const int32_t w = (int32_t)ceil(rw / scale);
++    const int32_t h = (int32_t)ceil(rh / scale);
+     if (w <= 0 || h <= 0)
+         return;
+-    /* The LordOS window's size follows the task's: logged on each size change
+-     * (not on moves), so a test can see a resize reach the host toplevel. */
+-    if (window->frame_w != window->applied_w || window->frame_h != window->applied_h)
++    /* The LordOS window's size: logged on each change (not on moves), so a
++     * test can see a resize reach the host toplevel. */
++    if (rw != window->reported_w || rh != window->reported_h)
+         ALOGI("task %s: window %dx%d", window->taskID.c_str(), w, h);
+     if (window->viewport)
+         wp_viewport_set_destination(window->viewport, w, h);
+@@ -1523,6 +1623,8 @@ void apply_task_frame(struct display *display, struct window *window)
+     window->applied_y = window->frame_y;
+     window->applied_w = window->frame_w;
+     window->applied_h = window->frame_h;
++    window->reported_w = rw;
++    window->reported_h = rh;
+ }
+ 
+ surface_context::surface_context(wl_surface *surface, wp_viewport *viewport) : surface(surface), viewport(viewport) {}
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 79220b0..28639e0 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -387,10 +387,30 @@ struct window {
+      * under windowsMutex. */
+     int32_t frame_x = 0, frame_y = 0, frame_w = 0, frame_h = 0;
+     int32_t applied_x = 0, applied_y = 0, applied_w = 0, applied_h = 0;
+-    /* The size last asked of Android for this task (resizeTask), so a
+-     * configure repeating it, or Android's adjusted answer, asks nothing
+-     * more. Wayland thread only. */
+-    int64_t requested_w = 0, requested_h = 0;
++    /* A resize the host asked for (request_task_resize), display pixels,
++     * and when (steady clock ns). Android 17 animates a task resize; while it
++     * runs toward the host's size the LordOS window keeps that size, so the
++     * host never sees Android's intermediate frames and has nothing to echo:
++     * every configure from the host is its own request, and the last one
++     * wins. Cleared when the task reaches it, or when Android settles on
++     * another size (refused_* then). Wayland thread sets, compose thread
++     * clears; both under windowsMutex. */
++    int64_t host_target_w = 0, host_target_h = 0, host_target_ns = 0;
++    /* Android settled elsewhere once already for this request: during a
++     * drag it can finish an older transition last; the asked size is sent
++     * again once before it counts as refused. */
++    bool host_target_retried = false;
++    /* A host size Android answered with another one: the host asking it
++     * again sends nothing (no loop with an app that keeps its own size). */
++    int64_t refused_w = 0, refused_h = 0;
++    /* The size the LordOS window was given (display pixels), and the
++     * task's own size as last seen with when it last changed: a change
++     * Android makes by itself reaches the host once the task has kept its
++     * size for a moment (its animation is over). Compose thread, under
++     * windowsMutex; request_task_resize reads reported_* under it. */
++    int32_t reported_w = 0, reported_h = 0;
++    int32_t seen_w = 0, seen_h = 0;
++    int64_t seen_change_ns = 0;
+     /* fit_new_task: when the card's first frame came (steady clock, ns), and
+      * whether its watch is over (fitted, or 5 s passed). Compose thread. */
+     int64_t fit_first_ns = 0;
+@@ -971,6 +991,10 @@ struct display {
+      * to be requested. Consumed on the vsync thread -- procs->invalidate on
+      * the wayland thread can deadlock against a presenting hwc_set. */
+     std::atomic<bool> want_frame {false};
++    /* A composition wanted at this time (steady clock ns, 0 none): a task
++     * card whose new size waits for Android's animation to end, which may
++     * bring no frame by itself. Consumed on the vsync thread. */
++    std::atomic<int64_t> frame_at_ns {0};
+ 
+     /* Task whose card Android brought to front before the card existed.
+      * Guarded by windowsMutex; see note_pending_raise. */

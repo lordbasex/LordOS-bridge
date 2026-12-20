@@ -29,14 +29,14 @@ Per entry, in order (any failure drops the entry and is reported; nothing is gue
     hosts for a redirect: "github" entry) into a fresh directory under --scratch;
  4. the bridge's sandboxed reader, build/lordos-bridge-fdroid --apk-verify (full v2/v3/v3.1 signature and content
     digest verification, proof-of-rotation, ABIs), its output read with the same grammar as apk_vparse;
- 5. the pin: the APK's SDK-36 signer must be one of sources' signer.current, or (a rotation newer than the sources)
+ 5. the pin: the APK's SDK-37 signer (the one Android 17 binds) must be one of sources' signer.current, or (a rotation newer than the sources)
     its proof-of-rotation must start with the pinned lineage and every link from that lineage's last certificate (a
     current one; with lineage null, from a current certificate) up to it must have verified — a rotation never forks
     from the retired original — then the new certificate is added to current and the lineage, never replacing the
     original. Pins are never taken
     from a download (pin on first use happened when the sources were written, 2026-12-08, recorded in signer.basis).
     The same rule holds against --prev, the last published list: a rebuild can never swap a signer;
- 6. package = the entry's, versionCode >= the sources' floor and >= --prev's floor, minSdk <= 36, x86_64 among the ABIs
+ 6. package = the entry's, versionCode >= the sources' floor and >= --prev's floor, minSdk <= 37, x86_64 among the ABIs
     or no native code, size <= 2 GiB; max_size = 2 × today's size rounded up to a power of two (at least 1 MiB);
  7. the icon (apkicon.py): decoded from the APK's resources and re-encoded as a 96 × 96 palette PNG <= 16 KiB, base64;
     null with a note when it can't be made.
@@ -58,7 +58,9 @@ LANGS = ('ar az bg bn ca de el en es fa fi fil fr hi hu id it ja ko lt ms nl pl 
          'zh-Hans zh-Hant').split()
 UA = 'Mozilla/5.0 (X11; Linux x86_64)'
 GH, GH_ASSET = 'github.com', ('release-assets.githubusercontent.com', 'objects.githubusercontent.com')
-SDK, ARCH, ABI = 36, 'amd64', 'x86_64'
+# SDK: our Android image's (LineageOS 24.0, Android 17: ro.build.version.sdk=37); lists for 36 (Android 16, frozen)
+# were never published
+SDK, ARCH, ABI = 37, 'amd64', 'x86_64'
 APK_MAX, PAGE_MAX, LIST_MAX = 2 << 30, 1 << 20, 256 << 10
 ID_RE = re.compile(r'[a-z][a-z0-9]{0,23}')
 HOST_RE = re.compile(r'(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')

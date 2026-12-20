@@ -1,0 +1,128 @@
+Android 17 (lineage-24.0): the device moves to framework compatibility level 7 and to AOSP's AIDL
+lights and memtrack services.
+
+Android 17 removes the framework compatibility matrices for levels 3 to 6 and the HIDL interfaces
+android.hardware.light@2.0 and android.hardware.memtrack@1.0. The device manifests go from level 3 to
+7; lights and memtrack use the AOSP example services, which bring their own VINTF fragments. Every other
+HIDL HAL of the device is still allowed at level 7 and is kept.
+
+Follows WayDroid-ATV's "Switch all stub HALs to AOSP default implementation" (d98aa4a, SupeChicken666),
+limited to what Android 17 requires.
+
+diff --git a/device.mk b/device.mk
+index 2e810f3..8692f63 100644
+--- a/device.mk
++++ b/device.mk
+@@ -193,7 +193,7 @@ PRODUCT_PACKAGES += \
+ 
+ # Lights
+ PRODUCT_PACKAGES += \
+-    android.hardware.light@2.0-service.waydroid
++    android.hardware.lights-service.example
+ 
+ # Media
+ PRODUCT_COPY_FILES += \
+@@ -245,9 +245,7 @@ endif
+ 
+ # Memtrack
+ PRODUCT_PACKAGES += \
+-    android.hardware.memtrack@1.0-impl \
+-    android.hardware.memtrack@1.0-service \
+-    memtrack.waydroid
++    android.hardware.memtrack-service.example
+ 
+ # WiFi
+ PRODUCT_PACKAGES += \
+diff --git a/manifest.xml b/manifest.xml
+index af1bce4..726376a 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -25,7 +25,7 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
+ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ -->
+-<manifest version="1.0" type="device" target-level="3">
++<manifest version="1.0" type="device" target-level="7">
+     <hal format="hidl">
+         <name>android.hardware.audio</name>
+         <transport>hwbinder</transport>
+@@ -97,24 +97,6 @@ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+         <transport arch="32+64">passthrough</transport>
+         <fqname>@2.0::IMapper/default</fqname>
+         <fqname>@4.0::IMapper/default</fqname>
+-    </hal>
+-    <hal format="hidl">
+-        <name>android.hardware.light</name>
+-        <transport>hwbinder</transport>
+-        <version>2.0</version>
+-        <interface>
+-            <name>ILight</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+-    <hal format="hidl">
+-        <name>android.hardware.memtrack</name>
+-        <transport>hwbinder</transport>
+-        <version>1.0</version>
+-        <interface>
+-            <name>IMemtrack</name>
+-            <instance>default</instance>
+-        </interface>
+     </hal>
+ 	<hal format="hidl">
+ 		<name>android.hardware.sensors</name>
+diff --git a/manifest_framework.xml b/manifest_framework.xml
+index a989a20..961b1ec 100644
+--- a/manifest_framework.xml
++++ b/manifest_framework.xml
+@@ -1,4 +1,4 @@
+-<compatibility-matrix version="1.0" type="framework" level="3">
++<compatibility-matrix version="1.0" type="framework" level="7">
+     <hal format="hidl" optional="true">
+         <name>android.hardware.configstore</name>
+         <transport>hwbinder</transport>
+@@ -8,15 +8,6 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
+-    <hal format="hidl" optional="true">
+-        <name>android.hardware.light</name>
+-        <transport>hwbinder</transport>
+-        <version>2.0</version>
+-        <interface>
+-            <name>ILight</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+     <hal format="hidl" optional="true">
+         <name>android.hardware.media.c2</name>
+         <transport>hwbinder</transport>
+@@ -51,15 +42,6 @@
+             <instance>intel</instance>
+         </interface>
+     </hal>
+-    <hal format="hidl" optional="true">
+-        <name>android.hardware.memtrack</name>
+-        <transport>hwbinder</transport>
+-        <version>1.0</version>
+-        <interface>
+-            <name>IMemtrack</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+     <hal format="hidl" optional="true">
+         <name>android.hardware.power</name>
+         <transport>hwbinder</transport>
+diff --git a/manifest_waydroid.xml b/manifest_waydroid.xml
+index c8b0066..9f785d2 100644
+--- a/manifest_waydroid.xml
++++ b/manifest_waydroid.xml
+@@ -25,7 +25,7 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
+ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ -->
+-<manifest version="1.0" type="device" target-level="3">
++<manifest version="1.0" type="device" target-level="7">
+     <hal format="hidl">
+         <name>vendor.waydroid.display</name>
+         <transport>hwbinder</transport>

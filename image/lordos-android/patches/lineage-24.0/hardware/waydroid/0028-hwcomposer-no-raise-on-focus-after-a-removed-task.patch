@@ -1,0 +1,78 @@
+From: LordOS <dev@lordos.org>
+Subject: [PATCH] hwcomposer: Android's focus after a removed task raises no LordOS window
+
+When the focused task goes away (an app crashes, or is closed), Android moves its focus to another task, and
+taskFocusChanged asked the host to raise that task's window: the next Android app came up over whatever the
+person was using, after every crash (LordOS boot-check on 24.0 build 21, "crash three times with another app
+open": DocumentsUI raised three times, with Android's crash dialogs already off). The first focus change
+within a second of the focused task's removal raises nothing; the host picks its next window itself. A raise
+whose activation token comes back after the host already activated the window is not sent either.
+---
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -828,6 +828,10 @@
+         return std::stoi(card);
+     }
+     bool task_events_seen = false;
++    /* Android moves its focus to another task when the focused one is removed (an app that crashed or was
++     * closed). That is not the person's choice: until this time (steady clock, under windowsMutex) a focus
++     * change raises no LordOS window; the host decides which of its windows comes next. */
++    std::chrono::steady_clock::time_point focus_fallback_until {};
+     /* Sequence number of the last taskListSnapshot; for the dump only. */
+     uint32_t task_generation = 0;
+     bool task_closing(const std::string &tid);
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1872,8 +1872,10 @@
+     {
+         std::scoped_lock lock(display->windowsMutex);
+         auto it = display->windows.find(pending->key);
++        /* not when the host activated it meanwhile (it closed the window in front, say): a raise then
++         * only echoes the host's own choice */
+         if (it != display->windows.end() && it->second->conn == pending->conn
+-                && pending->conn->activation) {
++                && pending->conn->activation && !it->second->activated) {
+             ALOGI("asking the host to raise %s", pending->key.c_str());
+             xdg_activation_v1_activate(pending->conn->activation, token_str,
+                                        it->second->surface);
+diff --git a/hwcomposer/WaydroidWindow.cpp b/hwcomposer/WaydroidWindow.cpp
+--- a/hwcomposer/WaydroidWindow.cpp
++++ b/hwcomposer/WaydroidWindow.cpp
+@@ -195,6 +195,11 @@
+     std::scoped_lock lock(mDisplay->windowsMutex);
+     mDisplay->task_events_seen = true;
+ 
++    {
++        auto gone = mDisplay->tasks.find(tid);
++        if (gone != mDisplay->tasks.end() && gone->second.focused)
++            mDisplay->focus_fallback_until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
++    }
+     bool had_window = mDisplay->forget_task(tid);
+     ALOGI("taskRemoved %s%s", tid.c_str(), had_window ? ": closed its card" : "");
+     /* hwc_set flushes each frame, but with the display asleep SF posts no
+@@ -235,11 +240,18 @@
+         const auto& card = group == mDisplay->task_cards.end() ? tid : group->second;
+         if (group != mDisplay->task_cards.end())
+             mDisplay->card_focus_tasks[card] = tid;
+-        auto win = mDisplay->windows.find(card);
+-        if (win != mDisplay->windows.end())
+-            request_window_activation(win->second.get());
+-        else
+-            note_pending_raise(mDisplay, card);
++        if (std::chrono::steady_clock::now() < mDisplay->focus_fallback_until) {
++            /* Android's fallback after the focused task was removed (a crash, a close): no raise, or the
++             * next Android app would come up over whatever the person is using (LordOS QA 2026-12-14). */
++            mDisplay->focus_fallback_until = {};
++            ALOGI("taskFocusChanged %s: Android's focus after a removed task, no raise", tid.c_str());
++        } else {
++            auto win = mDisplay->windows.find(card);
++            if (win != mDisplay->windows.end())
++                request_window_activation(win->second.get());
++            else
++                note_pending_raise(mDisplay, card);
++        }
+     } else {
+         it->second.focused = false;
+     }

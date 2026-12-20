@@ -88,24 +88,48 @@ static int cgroup_setup(uid_t base) {
     if (mkdir(p, 0755) && errno != EEXIST) return -1;
     snprintf(p, sizeof p, "%s/supervisor/cgroup.procs", cg_svc);
     if (write_file(p, "0")) return -1;
-    /* Every other process of the service too (the sound proxy is started before this): cgroup v2 refuses to
-     * enable controllers for the children of a cgroup that still holds processes itself (EBUSY, LordOS QA B7). */
-    {
-        char procs[700], sup[700], pid[24];
+    /* cgroup v2 refuses to enable controllers for the children of a cgroup that still holds processes itself
+     * (EBUSY, LordOS QA B7). droid_run calls this before it starts any child, so normally nothing else is there;
+     * one 24.0 boot-check still got EBUSY (2026-12-14, sound proxy then started before this, cause not found).
+     * Whatever is there is moved into supervisor/ too, and a refusal moves it again and retries a few times;
+     * each pass after the first logs the pids it moved and their comm. */
+    snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
+    for (int tries = 0;; tries++) {
+        char procs[700], sup[700], pid[24], moved[512] = "";
+        size_t ml = 0;
         snprintf(procs, sizeof procs, "%s/cgroup.procs", cg_svc);
         snprintf(sup, sizeof sup, "%s/supervisor/cgroup.procs", cg_svc);
         FILE *pf = fopen(procs, "re");
         if (pf) {
             while (fgets(pid, sizeof pid, pf)) {
                 pid[strcspn(pid, "\n")] = 0;
-                if (pid[0] && strspn(pid, "0123456789") == strlen(pid) && write_file(sup, pid))
+                if (!pid[0] || strspn(pid, "0123456789") != strlen(pid)) continue;
+                if (tries > 0 && ml < sizeof moved - 1) {
+                    char cp[64], comm[32] = "?";
+                    snprintf(cp, sizeof cp, "/proc/%s/comm", pid);
+                    FILE *cf = fopen(cp, "re");
+                    if (cf) {
+                        if (fgets(comm, sizeof comm, cf)) comm[strcspn(comm, "\n")] = 0;
+                        fclose(cf);
+                    }
+                    int n = snprintf(moved + ml, sizeof moved - ml, " %s(%s)", pid, comm);
+                    if (n > 0) ml = ml + (size_t)n < sizeof moved ? ml + (size_t)n : sizeof moved - 1;
+                }
+                if (write_file(sup, pid) && errno != ESRCH)
                     logf_("could not move pid %s into supervisor/: %s", pid, strerror(errno));
             }
             fclose(pf);
         }
+        if (tries > 0)
+            logf_("memory/pids controllers: attempt %d, moved again:%s", tries + 1, moved[0] ? moved : " nothing");
+        if (!write_file(p, "+memory +pids")) {
+            if (tries > 0) logf_("memory/pids controllers on after %d attempts", tries + 1);
+            break;
+        }
+        if (errno != EBUSY || tries >= 9) { logf_("could not enable memory/pids controllers: %s", strerror(errno)); break; }
+        struct timespec ts = { 0, 20 * 1000 * 1000 };
+        nanosleep(&ts, NULL);
     }
-    snprintf(p, sizeof p, "%s/cgroup.subtree_control", cg_svc);
-    if (write_file(p, "+memory +pids")) logf_("could not enable memory/pids controllers: %s", strerror(errno));
     static const char *const sub[] = { "android", "lordos-net-android.scope" };
     for (int i = 0; i < 2; i++) {
         snprintf(p, sizeof p, "%s/%s", cg_svc, sub[i]);
@@ -135,6 +159,14 @@ static long cgroup_read(const char *sub, const char *file) {
     return r > 0 ? atol(v) : -1;
 }
 
+/* LordOS pauses Android by freezing android/ alone (its admin action android-freeze writes android/cgroup.freeze), so
+ * this supervisor stays awake: a stop, ours or the one systemd sends at shutdown, thaws Android first (a frozen init
+ * never sees SIGTERM; systemd refuses to stop a unit frozen whole, ~90 s at reboot, LordOS ws244 e2e) */
+static int android_paused(void) { return (droid_paused_bits(cg_svc) & DROID_PAUSED_CHILD) != 0; }
+static void android_thaw(void) {
+    if (droid_child_thaw(cg_svc)) logf_("could not thaw Android: %s", strerror(errno));   /* plan.c: never through a link */
+}
+
 static int person_fd(const DroidCfg *c, int (*open_fn)(const DroidCfg *, const char *), const char *arg, int *code);
 static int open_shared_as_person(const DroidCfg *c, const char *unused);
 static int shared_ro;                      /* H: ~/Android up, but Android can't write (the person's group is shared) */
@@ -153,9 +185,11 @@ static int lr_configure(void *ud, int fd) {
 static void lr_close(void *ud, int fd) { (void)ud; close(fd); }
 static void lr_sleep(void *ud, int ms) { (void)ud; struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L }; nanosleep(&ts, NULL); }
 
-static int loop_mount(const char *img, int userns) {
+/* imgst (may be NULL): the stat of the file the loop device was given, for the image-info record's stamp */
+static int loop_mount(const char *img, int userns, struct stat *imgst) {
     int imgfd = open(img, O_RDONLY | O_CLOEXEC), ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC), lfd = -1;
     char dev[32];
+    if (imgst && imgfd >= 0 && fstat(imgfd, imgst)) memset(imgst, 0, sizeof *imgst);
     if (imgfd < 0 || ctl < 0) {
         logf_("%s: %s", imgfd < 0 ? img : "/dev/loop-control", strerror(errno));
         if (imgfd >= 0) close(imgfd);
@@ -552,13 +586,53 @@ static const char *edit_manifest(const char *l, size_t n) {
     return NULL;
 }
 
+/* A build.prop of the mounted system image (sys), never through a link, at most 64 KiB; its length or -1 */
+static ssize_t read_prop(int sys, const char *rel, char *buf, size_t cap) {
+    int fd = openat(sys, rel, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    struct stat st;
+    ssize_t n = -1;
+    if (fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 0 && (size_t)st.st_size < cap) {
+        n = 0;
+        for (ssize_t k; (size_t)n < cap - 1 && (k = read(fd, buf + n, cap - 1 - (size_t)n)) != 0; n += k)
+            if (k < 0) { if (errno == EINTR) { k = 0; continue; } n = -1; break; }
+    }
+    if (fd >= 0) close(fd);
+    return n;
+}
+
+/* The installed image's version for LordOS (droid.h, droid_image_info): read from the image just mounted, written next
+ * to it by rename (root's, 0644). Only logged when it fails: Android starts all the same. */
+static void record_image_info(const DroidCfg *c, int sys, const struct stat *imgst) {
+    enum { CAP = 65536 };
+    char *sp = malloc(CAP), *pp = malloc(CAP), rec[512], tmp[300], dst[300];
+    ssize_t sn = sp ? read_prop(sys, "system/build.prop", sp, CAP) : -1;
+    ssize_t pn = pp ? read_prop(sys, "system/product/etc/build.prop", pp, CAP) : -1;
+    int n = !imgst->st_ino ? -1 : droid_image_info(rec, sizeof rec, sp, sn > 0 ? (size_t)sn : 0, pp, pn > 0 ? (size_t)pn : 0,
+                                                    (unsigned long long)imgst->st_ino, (unsigned long long)imgst->st_size,
+                                                    (long long)imgst->st_mtim.tv_sec, imgst->st_mtim.tv_nsec);
+    free(sp);
+    free(pp);
+    if (n < 0) { logf_("image version: not found in the system image's build.prop"); return; }
+    snprintf(tmp, sizeof tmp, "%s/.%s.%d", c->images, DROID_IMAGE_INFO, (int)getpid());
+    snprintf(dst, sizeof dst, "%s/%s", c->images, DROID_IMAGE_INFO);
+    unlink(tmp);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    int bad = fd < 0 || write(fd, rec, (size_t)n) != n || fchmod(fd, 0644) || fsync(fd);
+    if (fd >= 0 && close(fd)) bad = 1;
+    if (!bad && rename(tmp, dst)) bad = 1;
+    if (bad) { logf_("image version: %s: %s", dst, strerror(errno)); unlink(tmp); }
+}
+
 static int build_mounts(const DroidCfg *c, int userns, int mntns) {
     char img[300], p[300];
+    struct stat sysst;
+    memset(&sysst, 0, sizeof sysst);
     snprintf(img, sizeof img, "%s/system.img", c->images);
-    int sys = loop_mount(img, userns);
+    int sys = loop_mount(img, userns, &sysst);
     snprintf(img, sizeof img, "%s/vendor.img", c->images);
-    int ven = loop_mount(img, userns);
+    int ven = loop_mount(img, userns, NULL);
     if (sys < 0 || ven < 0) return -1;
+    record_image_info(c, sys, &sysst);
 
     /* /dev: only what Android needs. The binder nodes are new inodes with the host's device numbers, owned by
      * the container; the host's own /dev/binder* stay root 0600. The cgroup device filter allows only these. */
@@ -1149,6 +1223,9 @@ int droid_run(DroidCfg *c) {
     struct sigaction sa = { .sa_handler = on_term };
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
+    /* The cgroups first, before any child (the render node check, the Wayland helper, the sound proxy and theirs):
+     * every one is born in supervisor/, so the service's own cgroup is empty when its controllers are enabled */
+    if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
 
     if (mkdir(DROID_RUNDIR, 0755) && errno != EEXIST) FAIL("%s: %s", DROID_RUNDIR, strerror(errno));
     if ((mkdir(c->run, 0711) && errno != EEXIST) || chmod(c->run, 0711)) FAIL("%s: %s", c->run, strerror(errno));
@@ -1170,7 +1247,6 @@ int droid_run(DroidCfg *c) {
 
     start_wayland(c, &close_wr);
     snd = start_pulse(c);
-    if (cgroup_setup(c->base)) FAIL("cgroup setup failed (run through `lord-droid start`)");
     if (pipe2(go, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) FAIL("pipe");
 
     double t0 = now_s();
@@ -1344,7 +1420,9 @@ int droid_run(DroidCfg *c) {
         /* ~/Android's bind, looked at every 3 s while Android is ready and at once when its system services are back
          * (next_shared is reset then): gone means "off lost" in the state file, so LordOS tells the person instead
          * of showing a folder that no longer reaches Android (QA 2026-12-13, B3) */
-        if (launcher >= 0 && !stop_req && t >= next_shared) {
+        /* paused: nothing asks the frozen Android anything (the bind, its route, its outbox) until LordOS thaws it */
+        int paused = android_paused();
+        if (launcher >= 0 && !stop_req && !paused && t >= next_shared) {
             next_shared = t + 3;
             if (shared_probe(c, C) == 1) {
                 logf_("~/Android: the bind is gone (Android restarted its system services and unmounted it); not "
@@ -1352,7 +1430,7 @@ int droid_run(DroidCfg *c) {
                 write_state(c, C, t0, launcher);
             }
         }
-        if (c->net && !c->native_route && t >= next_net) {                /* Android re-provisions eth0: keep the route */
+        if (c->net && !c->native_route && !paused && t >= next_net) {                /* Android re-provisions eth0: keep the route */
             next_net = t + 10;
             int ok = net_fixup(C);
             if (ok != net_ok) logf_(ok ? "network: default route for Android set (table 999)" : "network: eth0 not ready");
@@ -1360,7 +1438,7 @@ int droid_run(DroidCfg *c) {
         }
         /* "Share → LordOS": a worker moves LordOSShareTarget's outbox into ~/Android/Received (received.c); one at a
          * time, so a large copy never holds this loop */
-        if (recv < 0 && launcher >= 0 && !stop_req && t >= next_recv) {
+        if (recv < 0 && launcher >= 0 && !stop_req && !paused && t >= next_recv) {
             next_recv = t + 2;
             recv = fork();
             if (recv == 0) {
@@ -1372,10 +1450,11 @@ int droid_run(DroidCfg *c) {
             }
         }
         if (stop_req && !term_at) {
+            if (paused) { logf_("Android is paused: thawing it to stop it"); android_thaw(); }
             logf_("stopping Android (SIGTERM to init)");
             kill(C, SIGTERM);
             term_at = t;
-        }
+        } else if (term_at && paused) android_thaw();      /* a pause that came after the SIGTERM never holds the stop */
         if (term_at && t - term_at > 15) { kill(C, SIGKILL); term_at = t + 1e9; }
     }
     if (pasta > 0) { kill(pasta, SIGTERM); waitpid(pasta, NULL, 0); }

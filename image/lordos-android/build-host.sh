@@ -10,7 +10,8 @@
 #                              then write manifests/$BASE.pinned.xml (read it and commit it before `sync`)
 #   build-host.sh sync         sync exactly the committed pinned manifest
 #   build-host.sh patch        apply Waydroid's patches and patches/$BASE/ (build.sh patch)
-#   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record
+#   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record; the image
+#                              gets the next build number (IMAGE_BUILD, see below) as ro.lordos.image.build
 #   build-host.sh make <targets>   m <targets> in the build scope (a quick check of one module)
 #   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
 #   build-host.sh vm-import    copy the reference test VM's disks (a Proxmox snapshot of VM_SRC_ID) into $VM_DIR
@@ -29,6 +30,13 @@
 #
 # Environment (defaults in brackets):
 #   BUILD_ROOT [/srv/lordos-android-build]   BASE [lineage-23.2]   VARIANT [userdebug]
+#   IMAGE_BUILD [next]                            the image's own build number: digits, at most one lowercase letter
+#                                                    after them, 8 characters at most (26, or 25b for a second build
+#                                                    of 25). Default: one more than the highest number in the dist
+#                                                    names ($DIST/*-b<N>[x]-TEST) and $BUILD_ROOT/image-build-last.
+#                                                    It goes into the image (ro.lordos.image.build, with the day as
+#                                                    ro.lordos.image.date; LordOS shows "Android 17 · LordOS (build
+#                                                    26)") and names the dist dir <base>-<variant>-<day>-b<N>-TEST.
 #   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
 #   JOBS [10] SYNC_JOBS [8]                       parallel build / network jobs (m -jJOBS, also siso/ninja)
 #   HIGHMEM_JOBS [2]                              high-memory jobs at once (r8 and other JVM jobs)
@@ -148,6 +156,23 @@ export PATH=$BUILD_ROOT/bin:$PATH
 mkdir -p "$LOGS" "$STATE"
 
 die() { echo "build-host.sh: $*" >&2; exit 1; }
+
+# The image's own build number (IMAGE_BUILD above); the same rule as lord-droid's (droid_image_build_ok)
+image_build_ok() { [[ $1 =~ ^[0-9]+[a-z]?$ ]] && [ ${#1} -le 8 ]; }
+[ -z "${IMAGE_BUILD:-}" ] || image_build_ok "$IMAGE_BUILD" || die "IMAGE_BUILD '$IMAGE_BUILD': digits, at most one lowercase letter after them, 8 characters at most"
+IMAGE_BUILD=${IMAGE_BUILD:-} IMAGE_DATE=
+# one more than the highest number already used: the dist names (-b24-, -b25b-) and the last collected build
+next_image_build() {
+    local max=0 n d
+    for d in "$DIST"/*-b[0-9]*-TEST "$BUILD_ROOT/image-build-last"; do
+        [ -e "$d" ] || continue
+        if [ -f "$d" ]; then n=$(head -c 16 "$d" | tr -d '\n'); else n=${d##*-b}; n=${n%-TEST}; fi
+        image_build_ok "$n" || continue
+        n=${n%[a-z]}
+        [ $((10#$n)) -gt $max ] && max=$((10#$n))
+    done
+    echo $((max + 1))
+}
 say() { printf '%(%F %T)T %s\n' -1 "$*"; }
 
 # Run one step: a log under $LOGS with a timestamp on every line, a .done marker with start/end/rc.
@@ -300,6 +325,8 @@ lunch_and() {
         # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
         # lineage_*; ours is not, so say it is a Lineage build of this device.
         export LINEAGE_BUILD=lordos_android_x86_64
+        # the image's own build number and day (lordos_android_x86_64.mk); empty outside build_ (a make of one module)
+        export LORDOS_IMAGE_BUILD='$IMAGE_BUILD' LORDOS_IMAGE_DATE='$IMAGE_DATE'
         # the machine stays usable (see JOBS): soong's Go threads and the high-memory pool (r8 and the other
         # JVM jobs that run many threads each); no _JAVA_OPTIONS (every java would print it, some steps parse that)
         export GOMAXPROCS=$JOBS NINJA_HIGHMEM_NUM_JOBS=$HIGHMEM_JOBS
@@ -311,11 +338,20 @@ lunch_and() {
 build_() {
     [ "$VARIANT" = userdebug ] || die "build-host.sh builds TEST images only (VARIANT=userdebug); release builds use build.sh + sign.sh"
     [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host never uses signing keys"
+    IMAGE_BUILD=${IMAGE_BUILD:-$(next_image_build)}
+    IMAGE_DATE=$(date +%Y%m%d)
+    image_build_ok "$IMAGE_BUILD" || die "image build number '$IMAGE_BUILD' is not valid"
+    # a number names one image: a second build of the same sources is 25b, never a second 25
+    ! compgen -G "$DIST/*-b$IMAGE_BUILD-TEST" > /dev/null || die "build $IMAGE_BUILD is already in $DIST; set IMAGE_BUILD=${IMAGE_BUILD%[a-z]}b (or the next letter)"
+    echo "image build $IMAGE_BUILD ($IMAGE_DATE)"
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
     bsh "$JOBS" copy-device       # after the art: the overlay's wallpaper is generated into device/
     bsh "$JOBS" mesa-tools        # join prebuilts/mesa-tools' libLLVM before the read-only build (build.sh)
     # 1. everything, plus the host tools that unpack APEX payloads
     lunch_and build "m -j$JOBS systemimage vendorimage simg2img deapexer debugfs_static fsck.erofs"
+    # the number reached the image (product/etc/build.prop, what lord-droid reads); else collect would name nothing
+    grep -qxF "ro.lordos.image.build=$IMAGE_BUILD" "$(sed -n 's/^OUT=//p' "$STATE/out.env")/system/product/etc/build.prop" \
+        || die "ro.lordos.image.build=$IMAGE_BUILD is not in the built product/etc/build.prop"
     # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree
     #    and added to each image's file list, then the two images packed again with the build's own build_image
     #    call and the image_info files step 1 wrote. Not with m: Kati regenerates on every m in LineageOS 24.0 and
@@ -338,9 +374,14 @@ make_() { lunch_and make "m -j$JOBS $*"; }
 
 # Raw ext4 images (lord-droid loop-mounts them), the TEST label and the build record next to them.
 collect() {
-    local OUT out f
+    local OUT out f ib id
     OUT=$(sed -n 's/^OUT=//p' "$STATE/out.env")
-    out=$DIST/$BASE-$VARIANT-$(date +%Y%m%d)-TEST
+    # named after the build number and day the image itself carries (product/etc/build.prop, what lord-droid reads)
+    ib=$(sed -n 's/^ro\.lordos\.image\.build=//p' "$OUT/system/product/etc/build.prop" 2>/dev/null | head -1)
+    id=$(sed -n 's/^ro\.lordos\.image\.date=//p' "$OUT/system/product/etc/build.prop" 2>/dev/null | head -1)
+    image_build_ok "$ib" || ib=
+    [[ $id =~ ^[0-9]{8}$ ]] || id=$(date +%Y%m%d)
+    out=$DIST/$BASE-$VARIANT-$id${ib:+-b$ib}-TEST
     mkdir -p "$out"
     for f in system vendor; do
         if file -b "$OUT/$f.img" | grep -qi "android sparse"; then
@@ -354,10 +395,15 @@ collect() {
             && file -b "$out/lordos-android-TEST-$f.img" | grep -q extents || die "$f.img is not ext4 (lord-droid needs ext4)"
     done
     check_flattened "$OUT" "$out"
+    # boot-check's probes go into the test /data at test time, never into an image (build.sh checks the release
+    # target-files the same way)
+    python3 -I "$HERE/tests/check-no-test-apps.py" "$OUT/system" "$OUT/vendor" "$OUT/product" "$OUT/system_ext" \
+        || die "a test probe is in the TEST image"
     echo "$LABEL: $PRODUCT-$VARIANT, test-keys, built on a shared host by build-host.sh" > "$out/README-TEST.txt"
     record "$out" "$OUT"
     ln -sfn "$out" "$DIST/latest-$BASE-TEST"
-    echo "images in $out"
+    [ -z "$ib" ] || echo "$ib" > "$BUILD_ROOT/image-build-last"
+    echo "images in $out${ib:+ (image build $ib)}"
 }
 
 # Every APEX that flatten-apex.py unpacked must be inside the image (the build packs only the files named in
@@ -386,6 +432,7 @@ record() {
         echo "# lordos-android build record — $LABEL"
         echo "date: $(date -Is)"
         echo "product: $PRODUCT-$VARIANT  base: $BASE  keys: AOSP/LineageOS test-keys"
+        echo "image build: $(sed -n 's/^ro\.lordos\.image\.build=//p' "$OUT/system/product/etc/build.prop" 2>/dev/null | head -1)  day: $(sed -n 's/^ro\.lordos\.image\.date=//p' "$OUT/system/product/etc/build.prop" 2>/dev/null | head -1)"
         echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$(git -C "$REPO_TOP" diff --quiet || echo ' +uncommitted changes')"
         echo "pinned manifest: $(sha256sum "$HERE/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
         echo "waydroid.lock: $(sha256sum "$HERE/manifests/waydroid.lock" | cut -d' ' -f1)"
@@ -538,7 +585,8 @@ test_boot() {
     # Nivel (F-Droid, org.woheller69.level 3.5, fetched and checked against the signed index with
     # lordos-bridge-store download): a SurfaceView app; it crashed the composer before hwcomposer 0011
     # NewPipe 0.29.3 (same source and check) crashed it the same way (LordOS QA 2026-12-13)
-    for a in org.woheller69.level-35 org.schabi.newpipe-1017; do
+    # VLC 3.7.2 (same source and check): the app QA's long-drag resize ended short with (boot-check drag case)
+    for a in org.woheller69.level-35 org.schabi.newpipe-1017 org.videolan.vlc-13070208; do
         [ -f "$BUILD_ROOT/fdroid/$a.apk" ] && trsync -a "$BUILD_ROOT/fdroid/$a.apk" "$TEST_VM:lordos-android-test/"
     done
     # Two runs by default: the goal (netd routes by itself, --native-route, first boot) and, so a routing failure

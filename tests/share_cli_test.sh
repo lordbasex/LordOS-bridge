@@ -52,6 +52,13 @@ check 2 "" apply-settings dark=2
 check 2 "" apply-settings tz=../../etc/passwd
 check 2 "" apply-settings 'locale=es-AR;reboot'
 check 2 "" resize org.fdroid.fdroid 10 10
+check 7 "[app][$u][stop][org.fdroid.fdroid]" stop org.fdroid.fdroid
+check 4 "" stop org.not.installed
+check 2 "" stop 'org.a.b;reboot'
+check 2 "" stop org.lordos.share
+check 2 "" stop android
+check 2 "" stop
+check 2 "" stop org.fdroid.fdroid extra
 out=$(LORD_DROID_CTL="$t/none.sock" ./build/lord-droid-wm launch org.fdroid.fdroid 2>/dev/null); rc=$?
 [ "$rc" = 3 ] || { echo "FAIL: no socket -> rc $rc (want 3)" >&2; fails=$((fails + 1)); }
 

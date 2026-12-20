@@ -7,6 +7,7 @@
  *   lord-droid-wm info PACKAGE                 Android's App info screen for that app (same rules)
  *   lord-droid-wm share PACKAGE DROP-ID        hand ~/Android/From LordOS/DROP-ID/ to that app's send screen
  *   lord-droid-wm share-targets MIME...        the apps that accept those types (1 to 8)
+ *   lord-droid-wm stop PACKAGE                 force-stop that app (LordOS: its last window closed, not a background app)
  *                                              (both: docs/proto/android-share-dnd.md §9; arguments checked again,
  *                                              exit 2 when refused)
  *   lord-droid-wm props                        the Android properties LordOS wants (multi-window etc.)
@@ -124,17 +125,23 @@ static void unit_cgroup(char *p, size_t n) {
     else snprintf(p, n, "/sys/fs/cgroup/system.slice/lordos-android-%u.service", (unsigned)getuid());
 }
 
-/* 1 while LordOS has the person's Android paused (systemctl freeze of lordos-android-<uid>.service: the supervisor is
- * frozen too, so a request would wait for nothing) */
-static int android_frozen(void) {
-    char d[280], p[300], c = 0;
-    unit_cgroup(d, sizeof d);
-    snprintf(p, sizeof p, "%s/cgroup.freeze", d);
+/* 1 when <d><sub>/cgroup.freeze says 1 */
+static int freeze_says(const char *d, const char *sub) {
+    char p[320], c = 0;
+    snprintf(p, sizeof p, "%s%s/cgroup.freeze", d, sub);
     int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return 0;
     int r = read(fd, &c, 1) == 1 && c == '1';
     close(fd);
     return r;
+}
+/* 1 while LordOS has the person's Android paused, so a request would wait for nothing: Android's own cgroup frozen
+ * (lordos-android-<uid>.service/android, LordOS's android-freeze) or, from an earlier LordOS, the whole unit
+ * (systemctl freeze) */
+static int android_frozen(void) {
+    char d[280];
+    unit_cgroup(d, sizeof d);
+    return freeze_says(d, "") || freeze_says(d, "/android");
 }
 
 /* 1 while the unit runs (started or still starting): its cgroup exists */
@@ -456,7 +463,7 @@ int main(int argc, char **argv) {
     else snprintf(ctl_sock, sizeof ctl_sock, "%s/%u/%s", CTL_RUNDIR, (unsigned)getuid(), CTL_SOCK_NAME);
     if (argc < 2) {
         fprintf(stderr, "usage: lord-droid-wm sync [--list FILE] | watch [--list FILE] [--interval S] | props | settings\n"
-                        "       lord-droid-wm launch PACKAGE | info PACKAGE | resize PACKAGE WIDTH HEIGHT\n"
+                        "       lord-droid-wm launch PACKAGE | info PACKAGE | resize PACKAGE WIDTH HEIGHT | stop PACKAGE\n"
                         "       lord-droid-wm share PACKAGE DROP-ID | share-targets MIME... | apply-settings KEY=VALUE...\n");
         return 2;
     }
@@ -470,7 +477,7 @@ int main(int argc, char **argv) {
      * (1..600, tests) replaces every non-zero wait. */
     static const struct { const char *arg, *verb; int wait_s; } verbs[] = { { "launch", "launch", WAIT_LAUNCH_S },
         { "info", "info", WAIT_SHORT_S }, { "share", "share", WAIT_SHORT_S }, { "share-targets", "share-targets", 0 },
-        { "apply-settings", "settings", 0 }, { "resize", "resize", 0 } };
+        { "apply-settings", "settings", 0 }, { "resize", "resize", 0 }, { "stop", "stop", 0 } };
     for (size_t v = 0; v < sizeof verbs / sizeof verbs[0]; v++) {
         if (strcmp(argv[1], verbs[v].arg)) continue;
         char line[CTL_LINE_MAX];

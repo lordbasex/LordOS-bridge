@@ -16,5 +16,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- an app that stops responding (ANR): boot-check checks that Android shows no dialog of its own -->
+        <activity android:name=".HangActivity"
+            android:label="CrashProbe hang (TEST)"
+            android:exported="true" />
     </application>
 </manifest>
