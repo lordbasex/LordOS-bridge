@@ -349,6 +349,9 @@ build_() {
     bsh "$JOBS" mesa-tools        # join prebuilts/mesa-tools' libLLVM before the read-only build (build.sh)
     # 1. everything, plus the host tools that unpack APEX payloads
     lunch_and build "m -j$JOBS systemimage vendorimage simg2img deapexer debugfs_static fsck.erofs"
+    # the number reached the image (product/etc/build.prop, what lord-droid reads); else collect would name nothing
+    grep -qxF "ro.lordos.image.build=$IMAGE_BUILD" "$(sed -n 's/^OUT=//p' "$STATE/out.env")/system/product/etc/build.prop" \
+        || die "ro.lordos.image.build=$IMAGE_BUILD is not in the built product/etc/build.prop"
     # 2. flattened APEXes (docs/ANDROID-IMAGE.md §3.5): payloads unpacked next to each .apex in the staging tree
     #    and added to each image's file list, then the two images packed again with the build's own build_image
     #    call and the image_info files step 1 wrote. Not with m: Kati regenerates on every m in LineageOS 24.0 and
