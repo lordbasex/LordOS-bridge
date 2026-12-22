@@ -312,8 +312,8 @@ class Checker:
             owner = owner.rsplit("/", 1)[0]
         pin = self.projects[owner].get("revision")
         with Scratch(os.path.join(self.top, owner)) as s:
-            r = s.git("--attr-source=" + pin, "cat-file", "--filters", "--path=" + rel[len(owner) + 1:], blob, ok=(0, 1, 128))
-        if r.returncode:
+            r = s.git("--attr-source=" + pin, "cat-file", "--filters", "--path=" + rel[len(owner) + 1:], blob, ok=range(256))
+        if r.returncode:                # (a blob our own patches made is not in the project: compared raw only)
             return False
         if len(r.stdout) < 1024 and (m := LFS.match(r.stdout)):
             return os.path.getsize(p) == int(m[2]) and hash_file(p, "sha256") == m[1].decode()
