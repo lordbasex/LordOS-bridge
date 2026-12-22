@@ -91,18 +91,23 @@ Data only: no maintainer scripts, no Depends. `lord-droid` still writes its `.im
 doesn't own it, so it stays after a removal and shows nothing once the images are gone. Files in that folder that
 belong to no package (images copied by hand on a test machine) are replaced by dpkg when the package is installed.
 
-Version: `<android>.<minor>~b<build>` for a test build of the image (`17.0~b25b`, the b25b image QA rounds 14 and 15
-ran), `<android>.<minor>` or `<android>.<minor>+b<build>` later. `~` sorts a build before the plain version, so a
-final `17.0` or `17.0+b26` sorts after every test build. A new image does not need a new bridge as long as it stays
+Version: `<android>.0~b<build>` for a test build of the image (`17.0~b25b`, the b25b image QA rounds 14 and 15 ran),
+`<android>.0+b<build>` for a signed release (`17.0+b26`). `~` sorts before the plain version and `+` after it, so
+`17.0~b25b << 17.0+b26 << 17.0+b27 << 18~`: every release replaces every test build and stays in the bridge's range, and
+a test build made later (`17.0~b27`) never replaces a release. The build number is the one LordOS's Settings shows
+(`ro.lordos.image.build`). A new image does not need a new bridge as long as it stays
 in the bridge's range.
 
 ### Building
 
 ```sh
-packaging/lordos-android-image/build.sh --version 17.0~b25b --test-keys <image folder> <output folder>
+packaging/lordos-android-image/build.sh <sign.sh's output folder> <output folder>          # a release: 17.0+b26
+packaging/lordos-android-image/build.sh --test-keys <image folder> <output folder>         # a test build: 17.0~b26
 #   <image folder>  what build-host.sh collect or sign.sh leaves in dist/: lordos-android[-TEST]-{system,vendor}.img
 #                   and SHA256SUMS listing both
-#   --test-keys     required for images signed with the AOSP test keys (ro.build.tags=test-keys), refused otherwise
+#   --version V     needed only for images without a build number (before b26); one that disagrees with the image is refused
+#   --test-keys     required for images signed with the AOSP test keys (ro.build.tags=test-keys), refused otherwise;
+#                   without it the image must be a user build with ro.build.tags=release-keys
 #   --commit REV    the commit whose control.in, copyright and time are used (HEAD by default)
 ```
 

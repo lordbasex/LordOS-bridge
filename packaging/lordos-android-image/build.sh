@@ -2,16 +2,21 @@
 # build.sh — builds lordos-android-image_<version>_amd64.deb (packaging/README.md): the two Android images that
 # lord-droid runs, at /var/lib/lordos/android/images/{system,vendor}.img. Data only: no maintainer scripts.
 #
-#   packaging/lordos-android-image/build.sh --version 17.0~b25b [--test-keys] [--commit REV] <image folder> <output folder>
+#   packaging/lordos-android-image/build.sh <sign.sh's output folder> <output folder>                 the release package
+#   packaging/lordos-android-image/build.sh --test-keys [--version 17.0~b25b] <image folder> <output folder>   a test one
+#   (both take --version V and --commit REV)
 #
 # <image folder> is what build-host.sh collect (TEST builds) or sign.sh (releases) leaves in dist/: the two images,
 # lordos-android-system.img and lordos-android-vendor.img (or lordos-android-TEST-*.img), and SHA256SUMS listing both.
 # Each image is checked against SHA256SUMS before it is packed, and again after it is unpacked from the built .deb.
 #
-# Version: <android>.<minor>~b<build> for a test build of the image (17.0~b25b), <android>.<minor> or
-# <android>.<minor>+b<build> for later ones; "~" sorts a build before the plain version. The Android major must match
-# ro.build.version.release in the system image. An image signed with the AOSP test keys (ro.build.tags=test-keys)
-# is packed only with --test-keys, and the package's changelog says so.
+# Version: read from the image unless --version gives it: <android>.0 with ~b<build> for a test build and +b<build> for a
+# release (ro.build.version.release and ro.lordos.image.build; images before b26 have no build number and need
+# --version). "~" sorts before the plain version and "+" after it, so 17.0~b25b << 17.0+b26 << 17.0+b27 << 18~: every
+# release replaces every test build, and a test build never replaces a release. A --version that names another Android
+# or another build than the image, or a test version for a release, is refused.
+# Without --test-keys the image must be a release: ro.build.tags=release-keys (sign.sh) and a user build. An image signed
+# with the AOSP test keys is packed only with --test-keys, and the package's changelog says so.
 #
 # Reproducible: SOURCE_DATE_EPOCH is the commit's time (HEAD by default), every file gets the same owner, mode and time,
 # and xz runs with a fixed preset and more than one thread (liblzma's block size then depends only on the preset), so
@@ -32,12 +37,12 @@ while [ $# -gt 2 ]; do
         *) break ;;
     esac
 done
-[ $# -eq 2 ] || { echo "usage: build.sh --version 17.0~b25b [--test-keys] [--commit REV] <image folder> <output folder>" >&2; exit 2; }
+[ $# -eq 2 ] || { echo "usage: build.sh [--test-keys] [--version 17.0+b26] [--commit REV] <image folder> <output folder>" >&2; exit 2; }
 IN=$1
 OUT=$2
 die() { echo "build.sh: $*" >&2; exit 1; }
-printf %s "$VERSION" | grep -Eq '^[1-9][0-9]*\.[0-9]+([~+]b[0-9]+[a-z]?)?$' || die "--version: like 17.0~b25b, 17.0 or 17.0+b26"
-MAJOR=${VERSION%%.*}
+version_ok() { printf %s "$1" | grep -Eq '^[1-9][0-9]*\.[0-9]+([~+]b[0-9]+[a-z]?)?$'; }
+[ -z "$VERSION" ] || version_ok "$VERSION" || die "--version: like 17.0~b25b, 17.0 or 17.0+b26"
 
 PKG=lordos-android-image
 ARCH=amd64
@@ -86,10 +91,28 @@ REL=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.version\.release=//p' | head
 TAGS=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.tags=//p' | head -1)
 BID=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.id=//p' | head -1)
 BTYPE=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.type=//p' | head -1)
-[ "$REL" = "$MAJOR" ] || die "the system image is Android '$REL', the version says $MAJOR"
+IB=$(debugfs -R "cat /system/product/etc/build.prop" "$IN/$NAME_system" 2>/dev/null | sed -n 's/^ro\.lordos\.image\.build=//p' | head -1)
 case "$TAGS" in
-    *test-keys*) [ "$TESTKEYS" = 1 ] || die "the images are signed with the test keys ($TAGS): pass --test-keys for a test package" ;;
-    *) [ "$TESTKEYS" = 0 ] || die "--test-keys, but the images say ro.build.tags=$TAGS" ;;
+    release-keys) [ "$TESTKEYS" = 0 ] || die "--test-keys, but the images say ro.build.tags=$TAGS"
+        [ "$BTYPE" = user ] || die "a release is a user build, this one is '$BTYPE'"
+        SEP=+ ;;
+    test-keys) [ "$TESTKEYS" = 1 ] || die "the images are signed with the test keys: pass --test-keys for a test package"
+        SEP='~' ;;
+    *) die "ro.build.tags='$TAGS': neither sign.sh's release-keys nor test-keys" ;;
+esac
+if [ -z "$VERSION" ]; then
+    [ -n "$IB" ] || die "the image has no build number (ro.lordos.image.build): pass --version"
+    VERSION=$REL.0${SEP}b$IB
+    version_ok "$VERSION" || die "no version from Android '$REL', build '$IB'"
+fi
+MAJOR=${VERSION%%.*}
+[ "$REL" = "$MAJOR" ] || die "the system image is Android '$REL', the version says $MAJOR"
+case "$VERSION" in
+    *~b*) [ "$TESTKEYS" = 1 ] || die "$VERSION is a test build's version: a release is $REL.0+b${IB:-N}" ;;
+    *) [ "$TESTKEYS" = 0 ] || die "$VERSION would replace a release: a test build is $REL.0~b${IB:-N}" ;;
+esac
+case "$VERSION" in
+    *[~+]b*) [ -z "$IB" ] || [ "${VERSION##*[~+]b}" = "$IB" ] || die "the image is build $IB, the version says ${VERSION##*[~+]b}" ;;
 esac
 
 # the tree: root's, 0755 folders and 0644 files; the images are copied while hashing and compared with SHA256SUMS
