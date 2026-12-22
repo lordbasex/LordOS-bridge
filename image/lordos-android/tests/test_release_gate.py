@@ -4,7 +4,9 @@
 Run: python3 -I image/lordos-android/tests/test_release_gate.py
 No Android tree and no key: git repositories, a source tree and target-files made here.
 """
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -210,14 +212,16 @@ class SourceTree(Temp):
         super().setUp()
         self.top, self.rec = self.d + "/top", self.d + "/rec"
         t = self.top
-        # a: Waydroid's patch and ours; b: ours, which adds, deletes and changes a mode; c: neither, with c/n inside it
+        # a: Waydroid's patch and ours; b: ours, which adds, deletes and changes a mode; c: neither, with c/deep/n inside it
         write(t + "/a/f", "one\n")
         write(t + "/b/keep", "keep\n")
         write(t + "/b/gone", "gone\n")
         write(t + "/c/f", "c\n")
         write(t + "/c/.gitignore", "*.o\n")
-        write(t + "/c/n/f", "n\n")
-        pins = {p: None for p in ("a", "b", "c/n", "c", "vendor/extra")}
+        write(t + "/c/deep/n/f", "n\n")
+        lib = hashlib.sha256(b"joined").hexdigest()
+        write(t + "/prebuilts/mesa-tools/root/lib64/libL.so.1.sha256", lib + "  libL.so.1\n")
+        pins = {p: None for p in ("a", "b", "c/deep/n", "c", "prebuilts/mesa-tools", "vendor/extra")}
         way = self.patch("a", {"f": "two\n"})
         write(t + "/vendor/extra/waydroid-patches/base-patches-37/a/0001-w.patch", way)
         for p in pins:
@@ -280,7 +284,7 @@ class SourceTree(Temp):
     def test_patched_tree_passes(self):
         p = self.run_()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("5 of 5 projects", p.stdout)
+        self.assertIn("of 6 projects compared", p.stdout)
 
     def test_another_commit_refused(self):
         write(self.top + "/c/f", "moved\n")
@@ -291,60 +295,133 @@ class SourceTree(Temp):
         write(self.top + "/a/g", "evil\n")
         git(self.top + "/a", "add", "g")
         git(self.top + "/a", "commit", "-qm", "looks like Waydroid's")
-        self.differs("a: HEAD is not the pin plus Waydroid's 1 patches: g")
+        self.differs("a: HEAD is ", "plus Waydroid's 1 patches")
 
     def test_missing_waydroid_patch_refused(self):
         git(self.top + "/a", "reset", "-q", "--hard", "HEAD^")
-        self.differs("a: HEAD is not the pin plus Waydroid's")
+        self.differs("a: HEAD is the pin without Waydroid's")
 
     def test_edited_waydroid_patches_refused(self):
         write(self.top + "/vendor/extra/waydroid-patches/base-patches-37/c/0001-evil.patch", "evil")
-        self.differs("vendor/extra:")
+        self.differs("c/0001-evil.patch is in the tree and nothing accounts for it")
+
+    def test_waydroid_patches_come_from_the_pin_not_the_working_tree(self):
+        # the edited patch and a tree patched with it agree with each other, not with the pin
+        w = self.top + "/vendor/extra/waydroid-patches/base-patches-37/a/0001-w.patch"
+        write(w, read(w).replace("+two", "+evil"))
+        write(self.top + "/a/f", "evil\n")
+        git(self.top + "/a", "commit", "-qa", "--amend", "-m", "x")
+        self.differs("a: HEAD is ")
 
     def test_local_edit_refused(self):
         write(self.top + "/c/f", "edited\n")
-        self.differs("c:  M f")
-
-    def test_staged_edit_refused(self):
-        write(self.top + "/b/keep", "staged\n")
-        git(self.top + "/b", "add", "keep")
-        write(self.top + "/b/keep", "kept\n")
-        self.differs("b: MM keep")
+        self.differs("c/f is not what it must be (bytes)")
 
     def test_edit_in_a_file_we_patch_refused(self):
         write(self.top + "/a/f", "three\nand more\n")
-        self.differs("a: f is not what our patches make it")
+        self.differs("a/f is not what it must be (bytes)")
 
-    def test_mode_change_in_a_file_we_patch_refused(self):
-        os.chmod(self.top + "/a/f", 0o755)
-        self.differs("a: f is not what our patches make it")
+    def test_mode_change_refused_whatever_core_filemode_says(self):
+        git(self.top + "/c", "config", "core.fileMode", "false")
+        os.chmod(self.top + "/c/f", 0o755)
+        self.differs("c/f is not what it must be (mode 100755, not 100644)")
+
+    def test_file_replaced_by_a_link_refused(self):
+        os.remove(self.top + "/c/f")
+        os.symlink("../a/f", self.top + "/c/f")
+        self.differs("c/f is not what it must be")
 
     def test_missing_patch_of_ours_refused(self):
         os.remove(self.top + "/b/new")
         write(self.top + "/b/gone", "gone\n")
-        self.differs("b: ", "new is missing", "our patch deletes gone")
+        self.differs("b/new is missing", "b/gone is in the tree and nothing accounts for it")
 
     def test_untracked_file_refused(self):
         write(self.top + "/c/Android.bp", "evil")
-        self.differs("c: ?? Android.bp")
+        self.differs("c/Android.bp is in the tree")
 
     def test_ignored_file_refused(self):
         write(self.top + "/c/x.o", "evil")
-        self.differs("c: !! x.o")
-        os.remove(self.top + "/c/x.o")
         write(self.top + "/c/.git/info/exclude", "Android.mk\n")
         write(self.top + "/c/Android.mk", "evil")
-        self.differs("c: !! Android.mk")
+        self.differs("c/x.o is in the tree", "c/Android.mk is in the tree")
 
-    def test_hidden_edit_refused(self):
-        git(self.top + "/c", "update-index", "--skip-worktree", "f")
-        write(self.top + "/c/f", "edited\n")
-        self.differs("c: files hidden from git status: f")
+    # review 2, finding 1
+    def test_replace_ref_refused(self):
+        # git then shows the evil commit under the pinned commit's name, and a clean status with it
+        c = self.top + "/c"
+        pin = git(c, "rev-parse", "HEAD")
+        write(c + "/f", "evil\n")
+        git(c, "commit", "-qam", "x")
+        evil = git(c, "rev-parse", "HEAD")
+        git(c, "update-ref", "HEAD", pin)
+        git(c, "replace", pin, evil)
+        self.assertEqual(git(c, "status", "--porcelain", "-uno"), "")
+        self.differs("c: it has replace refs", "c/f is ")
+
+    def test_grafts_refused(self):
+        c = self.top + "/c"
+        write(c + "/.git/info/grafts", git(c, "rev-parse", "HEAD") + "\n")
+        self.differs("c: it has grafts")
+
+    # review 2, finding 2
+    def test_edit_hidden_by_index_flags_refused(self):
+        for flag, f in (("--skip-worktree", "f"), ("--assume-unchanged", ".gitignore")):
+            git(self.top + "/c", "update-index", flag, f)
+            write(self.top + "/c/" + f, "edited\n")
+        self.differs("c/f is not what it must be (bytes)", "c/.gitignore is not what it must be (bytes)")
+
+    def test_edit_hidden_by_a_filter_or_attributes_refused(self):
+        c = self.top + "/c"
+        write(c + "/.git/info/attributes", "f filter=hide\n")
+        git(c, "config", "filter.hide.clean", "printf 'c\\n'")
+        write(c + "/f", "evil\n")
+        git(c, "add", "f")
+        self.assertEqual(git(c, "status", "--porcelain", "-uno"), "")
+        self.differs("c/f is not what it must be (bytes)")
+
+    # review 2, finding 3
+    def test_mesa_tools_only_the_joined_libraries(self):
+        d = self.top + "/prebuilts/mesa-tools/root/lib64/"
+        write(d + "libL.so.1", "joined")            # setUp committed libL.so.1.sha256 for these bytes
+        self.assertEqual(self.run_().returncode, 0, self.run_().stdout)
+        write(d + "libevil.so", "evil")
+        self.differs("root/lib64/libevil.so is in the tree and nothing accounts for it")
+        os.remove(d + "libevil.so")
+        write(d + "libL.so.1", "other")
+        self.differs("root/lib64/libL.so.1 does not match")
+
+    # review 2, finding 4
+    def test_stray_file_in_a_folder_between_projects_refused(self):
+        write(self.top + "/c/deep/Android.bp", "evil")
+        write(self.top + "/vendor/Android.mk", "evil")
+        self.differs("c/deep/Android.bp is in the tree", "vendor/Android.mk is in the tree")
+        self.assertNotIn("c/deep/n", self.run_().stdout)
 
     def test_file_outside_every_project_refused(self):
         write(self.top + "/stray/Android.bp", "evil")
         write(self.top + "/vendor/other/Android.mk", "evil")
-        self.differs("stray is in no project", "vendor/other is in no project")
+        os.makedirs(self.top + "/empty")
+        self.differs("stray/Android.bp is in the tree", "vendor/other/Android.mk is in the tree", "empty/ is an empty folder")
+
+    def test_only_a_marked_top_output_folder_is_skipped(self):
+        write(self.top + "/c/out/.out-dir")
+        write(self.top + "/out-other/.out-dir")
+        self.differs("c/out/.out-dir is in the tree", "out-other/.out-dir is in the tree")
+        os.remove(self.top + "/out/.out-dir")
+        self.differs("out/anything/Android.bp is in the tree")
+
+    def test_lfs_file_is_checked_against_its_pointer(self):
+        c = self.top + "/c"
+        sha = hashlib.sha256(b"big").hexdigest()
+        write(c + "/f", f"version https://git-lfs.github.com/spec/v1\noid sha256:{sha}\nsize 3\n")
+        git(c, "commit", "-qam", "x")
+        m = self.rec + "/manifests/lineage-24.0.pinned.xml"
+        write(m, re.sub(r'(path="c" name="c" revision=")[0-9a-f]{40}', r"\g<1>" + git(c, "rev-parse", "HEAD"), read(m)))
+        write(c + "/f", "big")
+        self.assertEqual(self.run_().returncode, 0, self.run_().stdout)
+        write(c + "/f", "bad")
+        self.differs("c/f is not what it must be (bytes)")
 
     def test_changed_link_refused(self):
         os.remove(self.top + "/l/f")
@@ -357,11 +434,40 @@ class SourceTree(Temp):
 
     def test_device_folder_must_be_the_recipes(self):
         write(self.top + "/device/lordos/Android.mk", "evil")
-        self.differs("device/lordos/Android.mk is not in the recipe")
+        write(self.top + "/device/lordos/x.mk", "changed")
+        self.differs("device/lordos/Android.mk is in the tree", "device/lordos/x.mk is not what it must be")
 
     def test_local_manifest_refused(self):
         write(self.top + "/.repo/local_manifests/x.xml", "<manifest/>")
         self.differs(".repo/local_manifests")
+
+
+class Record(Temp):
+    """A release's record names the exported recipe, not the checkout, which may have moved while it was building."""
+
+    def test_record_is_of_the_export(self):
+        r = self.d + "/repo/image/lordos-android"
+        write(r + "/manifests/lineage-24.0.pinned.xml", "pin one")
+        write(r + "/manifests/waydroid.lock", "lock one")
+        write(r + "/patches/lineage-24.0/a/0001.patch", "patch one")
+        commit(self.d + "/repo")
+        built = git(self.d + "/repo", "rev-parse", "HEAD")
+        dst = self.d + "/export"
+        self.assertEqual(self.sh('recipe_export "$1" "$2"', r, dst).returncode, 0)
+        text = read(os.path.join(REC, "build-host.sh"))
+        fn = text[text.index("record_recipe() {"):text.index("record_host() {")]
+        run = lambda *a: self.sh(fn + '\nHERE=$1; BASE=lineage-24.0; shift; record_recipe "$@"', r, *a).stdout
+        before = run(dst)
+        for f in ("manifests/lineage-24.0.pinned.xml", "manifests/waydroid.lock", "patches/lineage-24.0/a/0001.patch"):
+            write(r + "/" + f, "two")
+        commit(self.d + "/repo")
+        self.assertEqual(run(dst), before)
+        self.assertIn(built, before)
+        live = run().splitlines()
+        self.assertEqual(len(live), 4)
+        self.assertFalse(set(live) & set(before.splitlines()))
+        rel = text[text.index("\nrelease_() {"):text.index("# Any make targets")]
+        self.assertIn('record_recipe "$rec"', rel)
 
 
 class SignInput(Temp):

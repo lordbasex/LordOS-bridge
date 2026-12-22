@@ -100,7 +100,9 @@ sync() {
     if grep -E '<project ' "$PINNED" | grep -vqE 'revision="[0-9a-f]{40}"'; then
         die "$PINNED has a project without a commit SHA"
     fi
-    cd "$TOP"
+    mkdir -p "$TOP" && cd "$TOP"
+    # a new tree (a tools user's, a dedicated release tree): only the manifest repository; the pin decides the rest
+    [ -d .repo ] || repo init -u https://github.com/LineageOS/android.git -b "$LOS_BRANCH" --git-lfs --depth=1
     rm -rf .repo/local_manifests      # the pinned manifest is complete; fragments would duplicate projects
     # The pin becomes the checkout's active manifest (not `repo sync -m`, which is for that one run): later repo
     # commands, such as `repo info` in Waydroid's apply-patches.sh, must know the Waydroid projects too.
@@ -246,7 +248,10 @@ find_otatools() {
 # The signing side's tools (§6), built by a user that is neither the image's build user nor the signing user
 otatools() {
     local t0 out ota
+    recipe_require "$HERE" || die "the signing side's tools are built from a committed recipe"
     copy_device
+    mesa_tools
+    source_check
     lunch_user
     t0=$(date +%s)
     m -j"$JOBS" otatools-package

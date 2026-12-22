@@ -44,7 +44,8 @@
 #                                                    ro.lordos.image.date; LordOS shows "Android 17 · LordOS (build
 #                                                    26)") and names the dist dir <base>-<variant>-<day>-b<N>-TEST.
 #   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
-#   OUT_USER [$BUILD_ROOT/out-$BASE-user]         Android's OUT_DIR for `release`: the userdebug tree's out/ stays as it is
+#   OUT_USER [out-user]                           Android's OUT_DIR for `release`, in $TOP (siso, Android 17's ninja, takes
+#                                                    no folder outside the tree): the userdebug build's out/ stays as it is
 #   JOBS [10] SYNC_JOBS [8]                       parallel build / network jobs (m -jJOBS, also siso/ninja)
 #   HIGHMEM_JOBS [2]                              high-memory jobs at once (r8 and other JVM jobs)
 #   CPUSET [0-7,10-17]                            CPUs the heavy steps are pinned to (taskset)
@@ -71,7 +72,7 @@ TOP=${TOP:-$BUILD_ROOT/src-$BASE}
 DIST=${DIST:-$BUILD_ROOT/dist}
 LOGS=${LOGS:-$BUILD_ROOT/logs}
 STATE=$BUILD_ROOT/state/$BASE
-OUT_USER=${OUT_USER:-$BUILD_ROOT/out-$BASE-user}
+OUT_USER=${OUT_USER:-out-user}
 # Scope units carry the base, so that status/stop/retune of one base never touch another base's build
 # running at the same time from another checkout (e.g. lineage-23.2 and lineage-24.0).
 UNIT_PREFIX=lordos-android-$BASE
@@ -403,10 +404,10 @@ release_() {
         echo "# lordos-android build record — user build, UNSIGNED — not for release until sign.sh signs it"
         echo "date: $(date -Is)"
         echo "product: $PRODUCT-user  base: $BASE  image build: $IMAGE_BUILD"
-        record_recipe
+        record_recipe "$rec"
         record_host
         echo "source tree: $TOP ($(sed -n '1s/^# source tree: //p' "$out/SOURCES.txt"))"
-        echo "out: $OUT_USER"
+        echo "out: $TOP/$OUT_USER"
         echo "outputs:"
         (cd "$out" && for f in *.zip; do echo "  $f  $(stat -c %s "$f") bytes  sha256 $(sha256sum "$f" | cut -d' ' -f1)"; done)
     } > "$r"
@@ -470,12 +471,17 @@ check_flattened() {
     echo "flattened APEXes in the images: $n"
 }
 
-# The lines both records share: what was built from what, where and under which limits
+# The lines both records share: what was built from what, where and under which limits.
+# record_recipe [exported recipe]: a release names the commit it was exported from and hashes the files that were built;
+# without an argument (TEST builds) the live checkout, saying so when it is not what is committed.
 record_recipe() {
-    echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$([ -z "$(recipe_dirty "$HERE")" ] || echo ' +uncommitted changes')"
-    echo "pinned manifest: $(sha256sum "$HERE/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
-    echo "waydroid.lock: $(sha256sum "$HERE/manifests/waydroid.lock" | cut -d' ' -f1)"
-    echo "patches/$BASE: $( (cd "$HERE/patches/$BASE" 2>/dev/null && find . -name '*.patch' | sort | xargs -r sha256sum) | sha256sum | cut -d' ' -f1)"
+    local d=${1:-$HERE} c
+    if [ $# -gt 0 ]; then c="$(cat "$d/.recipe-commit") (exported to $d)"
+    else c="$(git -C "$HERE" rev-parse HEAD) ($(git -C "$HERE" rev-parse --abbrev-ref HEAD))$([ -z "$(recipe_dirty "$HERE")" ] || echo ' +uncommitted changes')"; fi
+    echo "recipe: LordOS-bridge $c"
+    echo "pinned manifest: $(sha256sum "$d/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
+    echo "waydroid.lock: $(sha256sum "$d/manifests/waydroid.lock" | cut -d' ' -f1)"
+    echo "patches/$BASE: $( (cd "$d/patches/$BASE" 2>/dev/null && find . -name '*.patch' | sort | xargs -r sha256sum) | sha256sum | cut -d' ' -f1)"
 }
 record_host() {
     echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"

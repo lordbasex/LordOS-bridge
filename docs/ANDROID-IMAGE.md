@@ -323,8 +323,34 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
                               # raw ext4 copies + BUILD-RECORD.txt + SHA256SUMS in
                               # $DIST/<base>-userdebug-<date>-b<N>-TEST (N: the image build number, below)
 ./build-host.sh test-boot     # VM 148 lbr-droid: tests/boot-check.sh under /tmp/lbr-droid.lock
+./build-host.sh release       # the user (release) build, UNSIGNED, for sign.sh (§6); see "Release builds" below
 ./build-host.sh status        # steps, durations, disk, running scopes, load
 ```
+
+- **Release builds** (`build-host.sh release`, 2026-12-22). `build.sh build` under this script's limits:
+  `lunch …-user`, `target-files-package`, `otatools-package`, into its own output folder (`$TOP/out-user`; the
+  userdebug build's `out/` stays as it is) and `$DIST/<base>-<day>-b<N>/`, with no `-TEST`: `unsigned-target_files.zip`,
+  `otatools.zip` (reference only, §6), `manifest.xml`, `SOURCES.txt`, `CHECKS.txt`, `unsigned.sha256` and
+  `BUILD-RECORD.txt`. The build's user, host and number are fixed names (`lordos`, `lordos-android`, `<day>.<N>`), so the
+  image says nothing about the machine or the person who built it. What must hold before the target-files gets the
+  name `sign.sh` takes (`recipe.sh`, tests in `tests/test_release_gate.py`):
+  1. **The recipe is a commit.** Changed, staged, untracked and hidden files under `image/lordos-android` are refused,
+     and so are ignored files under `patches/` and `device/` except the generated wallpaper. The build then runs from
+     a `git archive` export of `HEAD` in `$BUILD_ROOT/recipe/`, and the record names that commit and hashes those files.
+  2. **The source tree is the pin plus our patches** (`check-source-tree.py`, before the build and again after it).
+     The files each project must have are worked out from the pinned commit, Waydroid's patches in `vendor/extra`'s pinned
+     commit and ours, in a scratch repository, and every file in the tree is compared with that list by its raw bytes,
+     mode and link target. A file nothing accounts for fails, wherever it is.
+  3. **The result is a release build** (`tests/check-user-build.py`): type `user` in every partition, not debuggable, adb
+     off by default and asking for authorization, no debug-only file (`su`, `remount`, our TEST log buffer), no
+     boot-check probe, the image build number, microG's gate not preset, and no APK or APEX signed with a key
+     `sign.sh` would not replace. Until it passes the zip is called `unsigned-target_files.zip.unchecked`; a refused one
+     is removed. `sign.sh` runs the same check on its own copy before it needs any key.
+
+  **What this does not protect against:** a compromised build user. Whoever runs the build can edit the check, the git
+  objects it reads, the files between its two runs, the compiler's output or the finished zip. The checks catch what a
+  person or a tool left behind by mistake; trust assumption 2 (§6) stays as it is until a second, independent build
+  can be compared with this one.
 
 - **Image build number** (2026-12-20). Every image carries LordOS's own build number and day in its product
   partition: `ro.lordos.image.build` and `ro.lordos.image.date` (`lordos_android_x86_64.mk`, from the
@@ -407,6 +433,9 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     0700 directory). A tools zip inside the build's dist directory is refused. The build's own `otatools.zip` is
     never run. The passphrase file sits in a private tmpfs directory, is read only by these trusted tools, and is
     deleted as soon as signing ends.
+  - **A release build only:** `tests/check-user-build.py` runs on the private, sanitized copy before a key is looked for
+    or the passphrase asked, so a userdebug build, a preset debug property, a test probe or a presigned app stops here
+    whatever the build side said.
   - **No TOCTOU:** the unsigned target-files and the tools are copied into a private work directory (mode 0700, in
     the signing user's home) first. Signing, verification and image creation use only those copies, and the
     build's dist directory is only read. Zips are extracted by a small Python extractor that refuses `..` and
@@ -520,6 +549,10 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   `LORDOS_ANDROID_SIGNING=target-files` (the normal path, signed later by `sign.sh`) or `inline` with every base key
   present in `LORDOS_ANDROID_KEYS`. There is no silent fallback to the AOSP test keys. `userdebug`/`eng` builds may
   use test keys and are never published.
+- **The signing side's `otatools`** come from `build.sh otatools`, run by a third user (`lordos-tools`) that is neither the
+  build user nor the signing user, in its own source tree: `sync`, `patch`, `otatools`. It runs the same recipe and
+  source-tree checks and writes `$DIST/otatools-<base>/otatools.zip`. The signing user copies that file and records its
+  sha256 in `trusted/otatools-<base>.sha256`.
 - **Remaining trust assumptions** (accepted, written down):
   1. The pinned manifest is the root of trust. Whoever reviews and commits `manifests/<base>.pinned.xml` vouches
      for the sources. Both the image and the signing side's `otatools` are built from them, so a malicious
@@ -527,7 +560,8 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   2. The build user decides what goes into the image. `sign.sh` checks who signed what, not what the code does. A
      compromised build user can produce a harmful image that verifies and gets our signature; only review and
      a reproducible rebuild (a second, independent build of the same pin compared file by file, planned) catch
-     that.
+     that. The recipe, source-tree and result checks of `build-host.sh release` (§5.1) run as that same user: they stop
+     mistakes, not that user.
   3. The trusted `otatools` hash is only as good as how it was recorded: from a build on the signing VM or by a
      user with no access to the build user's files, never copied from the build's dist directory.
   4. `apksigner` (Debian's package, sandboxed) and `openssl` parse untrusted APKs and certificates during
