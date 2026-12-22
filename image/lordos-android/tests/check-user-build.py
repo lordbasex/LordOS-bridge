@@ -6,6 +6,7 @@ build-host.sh release runs it on the target-files zip. sign.sh checks who signed
   - no property says who or what machine built it (ro.build.user, ro.build.host, eng.<user> build numbers);
   - ro.lordos.image.build is the number asked for (LordOS's Settings show it), Android's flags for our flattened APEXes;
   - none of the files only userdebug/eng images have: su, remount, the userdebug policy, our TEST log buffer;
+  - nothing that target-files packs and the tested images never had (the PC feature's file, Mesa's VA-API links);
   - no boot-check probe (check-no-test-apps.py);
   - every APK and APEX gets one of our keys in sign.sh: a presigned APK, an APK with another certificate or an APEX
     missing from META/apexkeys.txt would stop it after the maintainer typed the passphrase.
@@ -26,6 +27,9 @@ PARTS = ("SYSTEM", "VENDOR", "PRODUCT", "SYSTEM_EXT", "ODM", "SYSTEM_DLKM", "VEN
 # files only a debuggable build installs
 DEBUG_FILES = re.compile(r"(/xbin/su|/bin/su|/bin/remount|/bin/set-verity-state|userdebug_plat_sepolicy\.cil|"
                          r"lordos-test-logd\.rc|/bin/procmem)$")
+# made in the staging folder outside the build's file list: target-files packs them, the TEST images (built from that
+# list) never had them, so nobody tested them (patches vendor/extra 0001 and external/mesa3d 0002)
+UNLISTED = re.compile(r"(^SYSTEM/etc/permissions/pc\.xml|^VENDOR/lib64/(radeonsi|virtio_gpu)_drv_video\.so|/\.[^/]+)$")
 # certificates sign.sh maps to our keys: the releasetools' -d set, nfc (-k), and the modules' own (keys/apk/<name>)
 BASE_CERTS = {"testkey", "devkey", "releasekey", "platform", "shared", "media", "networkstack", "sdk_sandbox",
               "bluetooth", "nfc"}
@@ -118,6 +122,8 @@ def check(path, build=None):
         # the image says what it is: a preset microG gate would turn the spoofing on for everybody (lord-droid sets it)
         add("microG gate not preset", values("ro.lordos.microg"))
         add("no debug-only file", [x for x in z.namelist() if x.split("/")[0] in PARTS + ("ROOT",) and DEBUG_FILES.search(x)])
+        add("nothing the TEST images don't have", [x for x in z.namelist()
+                                                  if x.split("/")[0] in PARTS and UNLISTED.search(x)])
         add("every signer is one sign.sh replaces", cert_problems(z))
     add("no test probe", test_apps(path))
     return res
@@ -168,6 +174,8 @@ def self_test():
     assert w("VENDOR/build.prop", "ro.lordos.apex.flattened=true\nro.lordos.microg=1\n") == ["microG gate not preset"]
     assert w("SYSTEM/xbin/su", "") == ["no debug-only file"]
     assert w("SYSTEM/etc/init/lordos-test-logd.rc", "") == ["no debug-only file"]
+    for f in ("SYSTEM/etc/permissions/pc.xml", "VENDOR/lib64/radeonsi_drv_video.so", "VENDOR/lib64/.symlinks.va.timestamp"):
+        assert w(f, "") == ["nothing the TEST images don't have"], f
     assert w("META/apkcerts.txt", 'name="A.apk" certificate="PRESIGNED" private_key=""\n') == ["every signer is one sign.sh replaces"]
     assert w("META/apexkeys.txt", 'name="com.android.x.apex" public_key="PRESIGNED" container_certificate="PRESIGNED"\n') == []
     assert w("SYSTEM/apex/com.android.y.apex", "") == ["every signer is one sign.sh replaces"]
