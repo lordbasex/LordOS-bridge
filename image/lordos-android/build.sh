@@ -286,7 +286,8 @@ build() {
     export BUILD_NUMBER=$LORDOS_IMAGE_DATE.$ib
     local t0 out ota
     t0=$(date +%s)
-    m -j"$JOBS" target-files-package otatools-package
+    # (-k: a long build names every error it has, not only the first; it still fails)
+    m -k -j"$JOBS" target-files-package otatools-package
     echo "build time: $(( ($(date +%s) - t0) / 60 )) min"
     out=$DIST/$BASE-$LORDOS_IMAGE_DATE-b$ib
     mkdir -p "$out"

@@ -200,7 +200,7 @@ class Gate(Temp):
                     self.assertNotRegex(line, r"\b(cp|mv|install)\b", f)
         text = read(os.path.join(REC, "build.sh"))
         b = text[text.index("\nbuild() {"):text.index("\ncase ${1:-}")]
-        order = [b.index(x) for x in ("recipe_require ", "    source_check\n", "lunch_user", "    m -j", 'source_check "$out',
+        order = [b.index(x) for x in ("recipe_require ", "    source_check\n", "lunch_user", "    m -k -j", 'source_check "$out',
                                       "gate_target_files ")]
         self.assertEqual(order, sorted(order))
 
