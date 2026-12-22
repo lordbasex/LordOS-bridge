@@ -1,26 +1,85 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: lordos-android
+Upstream-Contact: LordOS <lord.basex@gmail.com>
 Source: https://github.com/lordbasex/LordOS-bridge
 Comment:
  system.img and vendor.img are built by LordOS from the Android Open Source
  Project and LineageOS sources, with Waydroid's container changes and
- LordOS's own patches. The recipe, the pinned manifest that names every
- source project at a commit, and LordOS's patches are in LordOS-bridge
- (image/lordos-android/, patches/), and the Waydroid port is public at
- https://github.com/lordbasex/android_vendor_waydroid. Each source project
- keeps its own licence file; most of the images are under the Apache
- License 2.0, and some components are under other free licences (GPL,
- LGPL, BSD, MIT and others), whose texts are in the images themselves
- (/system/etc/NOTICE.xml.gz and the other partitions' NOTICE files).
+ LordOS's own patches and apps. The recipe, the pinned manifest that names
+ every source project at a commit
+ (image/lordos-android/manifests/lineage-24.0.pinned.xml) and LordOS's
+ patches are in LordOS-bridge (image/lordos-android/), and LordOS's Waydroid
+ vendor port is public at https://github.com/lordbasex/android_vendor_waydroid.
+ No Google proprietary prebuilts are built in (no ARM translation, no
+ Widevine).
+ .
+ Each source project keeps its own licence file. Most of the images are
+ under the Apache License 2.0; other components are under other free
+ licences (GPL-2, LGPL-2.1 or later, BSD, MIT, ISC, Zlib, MPL-2.0, CC-BY and
+ public-domain dedications, among others). Android's build lists every
+ component's licence text in the images: /system/etc/NOTICE.xml.gz in
+ system.img and /etc/NOTICE.xml.gz in vendor.img (/vendor/etc/NOTICE.xml.gz
+ inside Android).
  .
  Android is a trademark of Google LLC.
 
+Files: *
+Copyright: 2026 iPERFEX and the LordBridge contributors
+License: MIT
+Comment: The package's own files (this file and the changelog).
+
 Files: var/lib/lordos/android/images/*
-Copyright: 2008-2026 The Android Open Source Project
+Copyright: 2005-2026 The Android Open Source Project
+           2010-2016 The CyanogenMod Project
            2016-2026 The LineageOS Project
            2020-2026 Waydroid contributors
            2026 iPERFEX and the LordBridge contributors
-License: Apache-2.0 and others
+License: Apache-2.0 and MIT and other
+Comment: LordOS's patches and its apps in the images (LordOS Home, the icon
+ export and the share apps, image/lordos-android/device/lordos/) are
+ LordOS-bridge's, under the MIT licence. The other components' licences are
+ listed with their texts in the NOTICE files named above.
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ use this file except in compliance with the License. You may obtain a copy
+ of the License at
+ .
+     http://www.apache.org/licenses/LICENSE-2.0
+ .
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ License for the specific language governing permissions and limitations
+ under the License.
+ .
  On Debian systems, the full text of the Apache License 2.0 is in
- /usr/share/common-licenses/Apache-2.0. The licences of the other
- components are listed in the NOTICE files inside the images.
+ /usr/share/common-licenses/Apache-2.0.
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+
+License: other
+ The free licences of the images' other components, among them GPL-2,
+ LGPL-2.1+, BSD-2-clause, BSD-3-clause, ISC, Zlib, MPL-2.0 and CC-BY-4.0.
+ Their full texts, with the components each one covers, are in the images'
+ NOTICE files named above. On Debian systems, the full texts of the GNU
+ General Public License version 2 and the GNU Lesser General Public License
+ version 2.1 are in /usr/share/common-licenses/GPL-2 and
+ /usr/share/common-licenses/LGPL-2.1.

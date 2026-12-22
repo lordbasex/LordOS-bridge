@@ -1,8 +1,9 @@
 # The binary package's DEBIAN/control, filled in by build.sh: lines that start with '#' are dropped, @NAME@ is replaced.
 #
 # lordos (>= @LORDOS_MIN@): the first LordOS with stage A1 (Settings -> Android, admin.c's android-* actions that run
-# /usr/lib/lordos/bin/lord-droid, lord-server's share that runs /usr/lib/lordos/bin/lord-droid-wm). The default lower
-# bound is the test build 0.8.10.1+ws233; the final bound is decided at release (build.sh --lordos-min).
+# /usr/lib/lordos/bin/lord-droid, lord-server's share that runs /usr/lib/lordos/bin/lord-droid-wm), and the first whose
+# android-remove all leaves the images to the package engine: an older LordOS deletes /var/lib/lordos/android/images,
+# which are lordos-android-image's files, behind dpkg. The default lower bound is 0.8.10.3 (build.sh --lordos-min).
 # passt (/usr/bin/pasta), iproute2 (/usr/sbin/ip), util-linux (/usr/bin/nsenter; versioned because it is Essential) and
 # systemd (/usr/bin/systemd-run, systemctl, journalctl): the fixed programs lord-droid runs.
 # lordos-android-image: the images this lord-droid runs (/var/lib/lordos/android/images/{system,vendor}.img). The range

@@ -38,8 +38,9 @@ What it does **not** contain, on purpose:
 
 Depends: libc6 (from `dpkg-shlibdeps`), `passt` (`/usr/bin/pasta`), `iproute2` (`/usr/sbin/ip`), `util-linux`
 (`/usr/bin/nsenter`), `systemd` (`systemd-run`, `systemctl`, `journalctl`): the fixed programs lord-droid runs. And
-`lordos (>= 0.8.10.1+ws233)`, the first LordOS test build with stage A1; the final lower bound is decided at release
-(`--lordos-min`). And `lordos-android-image (>= 17.0~b25b), lordos-android-image (<< 18~)`: the image series this
+`lordos (>= 0.8.10.3)`, the first LordOS whose Settings → Android → Remove Android Completely leaves the images to the
+package engine (an older one's `android-remove all` deletes `/var/lib/lordos/android/images`, the files of
+`lordos-android-image`, behind dpkg); a test build against an earlier LordOS test build passes its own `--lordos-min`. And `lordos-android-image (>= 17.0~b25b), lordos-android-image (<< 18~)`: the image series this
 `lord-droid` was tested with. dpkg enforces a version range only for Depends, so the bridge and an image of another
 Android series never land together; the next series is a new bridge with a new range.
 
