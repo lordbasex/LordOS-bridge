@@ -81,6 +81,9 @@ echo "input unsigned target-files sha256 $UNSIGNED_SHA (content is checked after
 # rewritten with the tool keys forced to trusted names, no releasetools.py, no sign_tool, no IMAGES/.
 python3 -I "$HERE/signing/sanitize_target_files.py" "$HERE/signing/misc_info.allow" "$WORK/unsigned.zip" "$WORK/clean.zip"
 rm -f "$WORK/unsigned.zip"
+# A user build that says so in every property, with no debugging, adb root or test probe, and no signer the steps below
+# would leave alone. build.sh checks the same; this is the check that counts (our copy, our script, before any key).
+python3 -I "$HERE/tests/check-user-build.py" "$WORK/clean.zip" || die "not a release build; nothing was signed"
 
 # Extract zips without creating links, following one, or leaving the target directory (signing/extract_zip.py).
 extract() { python3 -I "$HERE/signing/extract_zip.py" "$1" "$2"; }

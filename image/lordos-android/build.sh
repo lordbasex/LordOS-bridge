@@ -42,6 +42,8 @@ case $BASE in
 esac
 
 die() { echo "build.sh: $*" >&2; exit 1; }
+# shellcheck source=recipe.sh
+. "$HERE/recipe.sh"
 need() { command -v "$1" >/dev/null || die "missing: $1"; }
 
 preflight() {
@@ -256,13 +258,21 @@ otatools() {
     echo "otatools in $out"
 }
 
+# The tree is the pin plus Waydroid's and our patches, project by project, and nothing else (check-source-tree.py)
+source_check() {
+    python3 -I "$HERE/check-source-tree.py" --base "$BASE" --jobs "$JOBS" ${1:+--report "$1"} "$TOP" "$HERE" \
+        || die "the source tree is not the reviewed pin plus our patches (see above); use a tree of its own for releases"
+}
+
 build() {
     local ib=${IMAGE_BUILD:-}
     [[ $ib =~ ^[0-9]+[a-z]?$ ]] && [ ${#ib} -le 8 ] \
         || die "IMAGE_BUILD='$ib': the image's build number is required (digits, at most one lowercase letter, 8 characters at most)"
+    recipe_require "$HERE" || die "a release is built from a committed recipe"
     "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
     copy_device
     mesa_tools
+    source_check
     lunch_user
     # the image's own build number and day (lordos_android_x86_64.mk)
     export LORDOS_IMAGE_BUILD=$ib LORDOS_IMAGE_DATE
@@ -274,13 +284,14 @@ build() {
     echo "build time: $(( ($(date +%s) - t0) / 60 )) min"
     out=$DIST/$BASE-$LORDOS_IMAGE_DATE-b$ib
     mkdir -p "$out"
-    cp "$(ls -t "$OUT"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip | head -1)" "$out/unsigned-target_files.zip"
-    # boot-check's probes (org.lordos.test.*) are installed into a test /data only, never built into an image
-    python3 -I "$HERE/tests/check-no-test-apps.py" "$out/unsigned-target_files.zip" \
-        || { rm -f "$out/unsigned-target_files.zip"; die "a test probe is in the release build"; }
+    # again, now that everything was read: nobody edited the tree while it was being built
+    source_check "$out/SOURCES.txt"
+    # what the tree really holds (Waydroid's commits included), not a copy of the pin
+    (cd "$TOP" && repo manifest -r --no-local-manifests -o "$out/manifest.xml") || die "repo manifest -r failed"
+    gate_target_files "$HERE" "$(ls -t "$OUT"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip | head -1)" "$out" "$ib" \
+        || die "not a release candidate"
     ota=$(find_otatools)
     cp "$ota" "$out/otatools.zip"
-    cp "$PINNED" "$out/manifest.xml"
     (cd "$out" && sha256sum unsigned-target_files.zip otatools.zip > unsigned.sha256)
     echo "unsigned target-files in $out; the signing user runs: sign.sh $out $BASE"
 }

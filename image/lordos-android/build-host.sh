@@ -13,8 +13,8 @@
 #   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record; the image
 #                              gets the next build number (IMAGE_BUILD, see below) as ro.lordos.image.build
 #   build-host.sh release      the user (release) build, unsigned: build.sh build under this script's limits, in its own
-#                              output folder ($OUT_USER), then the checks that need no key (tests/check-user-build.py)
-#                              and a record -> $DIST/<base>-<day>-b<N>/ (no -TEST). sign.sh signs it (§6); never publish
+#                              output folder ($OUT_USER), between checks of the recipe, of the source tree and of the
+#                              result (recipe.sh, check-source-tree.py, tests/check-user-build.py), and a record -> $DIST/<base>-<day>-b<N>/ (no -TEST). sign.sh signs it (§6); never publish
 #                              what is in there unsigned
 #   build-host.sh make <targets>   m <targets> in the build scope (a quick check of one module)
 #   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
@@ -181,6 +181,8 @@ next_image_build() {
     done
     echo $((max + 1))
 }
+# shellcheck source=recipe.sh
+. "$HERE/recipe.sh"
 say() { printf '%(%F %T)T %s\n' -1 "$*"; }
 
 # Run one step: a log under $LOGS with a timestamp on every line, a .done marker with start/end/rc.
@@ -379,21 +381,22 @@ build_() {
 
 # The unsigned release build (user variant). The keys are never here: build.sh refuses to run if it can read them.
 release_() {
-    local out r
+    local out r rec
     [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host's build user never uses signing keys"
-    git -C "$REPO_TOP" diff --quiet HEAD -- "$HERE" || die "a release is built from a committed recipe: commit or undo the changes under $HERE"
+    recipe_require "$HERE" || die "a release is built from a committed recipe"
+    # built from an export of the commit: a file git does not know cannot reach the image even if the check missed it
+    rec=$BUILD_ROOT/recipe/$(git -C "$HERE" rev-parse --short=12 HEAD)-$(date +%Y%m%d-%H%M%S)
+    recipe_export "$HERE" "$rec" || die "cannot export the recipe to $rec"
     IMAGE_BUILD=${IMAGE_BUILD:-$(next_image_build)}
     ! compgen -G "$DIST/*-b$IMAGE_BUILD" > /dev/null && ! compgen -G "$DIST/*-b$IMAGE_BUILD-TEST" > /dev/null \
         || die "build $IMAGE_BUILD is already in $DIST; set IMAGE_BUILD=${IMAGE_BUILD%[a-z]}b (or the next letter)"
     echo "image build $IMAGE_BUILD (user, unsigned)"
     # (step runs this without errexit: every failure is handled here)
-    bsh "$JOBS" patch || die "the source tree is not the pin plus our patches"
+    env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$JOBS" "$rec/build.sh" patch || die "the source tree is not the pin plus our patches"
     scoped release env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$JOBS" OUT_DIR="$OUT_USER" \
-        IMAGE_BUILD="$IMAGE_BUILD" GOMAXPROCS="$JOBS" NINJA_HIGHMEM_NUM_JOBS="$HIGHMEM_JOBS" "$HERE/build.sh" build \
+        IMAGE_BUILD="$IMAGE_BUILD" GOMAXPROCS="$JOBS" NINJA_HIGHMEM_NUM_JOBS="$HIGHMEM_JOBS" "$rec/build.sh" build \
         || die "the user build failed"
     out=$(compgen -G "$DIST/$BASE-[0-9]*-b$IMAGE_BUILD") && [ -d "$out" ] || die "no $DIST/$BASE-<day>-b$IMAGE_BUILD"
-    python3 -I "$HERE/tests/check-user-build.py" --build "$IMAGE_BUILD" "$out/unsigned-target_files.zip" | tee "$out/CHECKS.txt" \
-        || die "the user build does not pass tests/check-user-build.py; nothing to sign in $out"
     echo "$IMAGE_BUILD" > "$BUILD_ROOT/image-build-last"
     r=$out/BUILD-RECORD.txt
     {
@@ -402,6 +405,7 @@ release_() {
         echo "product: $PRODUCT-user  base: $BASE  image build: $IMAGE_BUILD"
         record_recipe
         record_host
+        echo "source tree: $TOP ($(sed -n '1s/^# source tree: //p' "$out/SOURCES.txt"))"
         echo "out: $OUT_USER"
         echo "outputs:"
         (cd "$out" && for f in *.zip; do echo "  $f  $(stat -c %s "$f") bytes  sha256 $(sha256sum "$f" | cut -d' ' -f1)"; done)
@@ -468,7 +472,7 @@ check_flattened() {
 
 # The lines both records share: what was built from what, where and under which limits
 record_recipe() {
-    echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$(git -C "$REPO_TOP" diff --quiet || echo ' +uncommitted changes')"
+    echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$([ -z "$(recipe_dirty "$HERE")" ] || echo ' +uncommitted changes')"
     echo "pinned manifest: $(sha256sum "$HERE/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
     echo "waydroid.lock: $(sha256sum "$HERE/manifests/waydroid.lock" | cut -d' ' -f1)"
     echo "patches/$BASE: $( (cd "$HERE/patches/$BASE" 2>/dev/null && find . -name '*.patch' | sort | xargs -r sha256sum) | sha256sum | cut -d' ' -f1)"
