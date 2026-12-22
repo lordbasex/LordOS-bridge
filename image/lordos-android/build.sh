@@ -287,7 +287,9 @@ build() {
     local t0 out ota
     t0=$(date +%s)
     # (-k: a long build names every error it has, not only the first; it still fails)
-    m -k -j"$JOBS" target-files-package otatools-package
+    # (once more after a failure: the linker crashed once on a host tool, 2026-12-22, and linked the same inputs five times
+    # in a row afterwards. An error in the sources fails again.)
+    m -k -j"$JOBS" target-files-package otatools-package || m -k -j"$JOBS" target-files-package otatools-package
     echo "build time: $(( ($(date +%s) - t0) / 60 )) min"
     out=$DIST/$BASE-$LORDOS_IMAGE_DATE-b$ib
     mkdir -p "$out"
