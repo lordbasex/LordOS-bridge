@@ -12,6 +12,10 @@
 #   build-host.sh patch        apply Waydroid's patches and patches/$BASE/ (build.sh patch)
 #   build-host.sh build        bootanimation + lunch $PRODUCT-$VARIANT + images, then the build record; the image
 #                              gets the next build number (IMAGE_BUILD, see below) as ro.lordos.image.build
+#   build-host.sh release      the user (release) build, unsigned: build.sh build under this script's limits, in its own
+#                              output folder ($OUT_USER), then the checks that need no key (tests/check-user-build.py)
+#                              and a record -> $DIST/<base>-<day>-b<N>/ (no -TEST). sign.sh signs it (§6); never publish
+#                              what is in there unsigned
 #   build-host.sh make <targets>   m <targets> in the build scope (a quick check of one module)
 #   build-host.sh test-boot    copy the images to a lord-droid test VM and run the boot checks (tests/boot-check.sh)
 #   build-host.sh vm-import    copy the reference test VM's disks (a Proxmox snapshot of VM_SRC_ID) into $VM_DIR
@@ -24,8 +28,9 @@
 #   build-host.sh status       steps done, durations, disk, running scopes, load
 #   build-host.sh clean        remove $TOP/out (CLEAN_ALL=1 also removes the source tree and the dist dir)
 #
-# Only VARIANT=userdebug (test-keys) is built here. Its outputs are named and labelled "TEST — not for release";
-# a release build is VARIANT=user through build.sh + sign.sh on the signing side (docs/ANDROID-IMAGE.md §5–6).
+# `build` makes VARIANT=userdebug (test-keys) only. Its outputs are named and labelled "TEST — not for release".
+# `release` makes the unsigned user build; only sign.sh, run by the signing user, turns it into a release
+# (docs/ANDROID-IMAGE.md §5–6).
 # This script never creates, reads or stores signing keys.
 #
 # Environment (defaults in brackets):
@@ -33,11 +38,13 @@
 #   IMAGE_BUILD [next]                            the image's own build number: digits, at most one lowercase letter
 #                                                    after them, 8 characters at most (26, or 25b for a second build
 #                                                    of 25). Default: one more than the highest number in the dist
-#                                                    names ($DIST/*-b<N>[x]-TEST) and $BUILD_ROOT/image-build-last.
+#                                                    names ($DIST/*-b<N>[x], with or without -TEST) and
+#                                                    $BUILD_ROOT/image-build-last.
 #                                                    It goes into the image (ro.lordos.image.build, with the day as
 #                                                    ro.lordos.image.date; LordOS shows "Android 17 · LordOS (build
 #                                                    26)") and names the dist dir <base>-<variant>-<day>-b<N>-TEST.
 #   TOP [$BUILD_ROOT/src-$BASE]  DIST [$BUILD_ROOT/dist]  LOGS [$BUILD_ROOT/logs]  LORDOS [LordOS checkout, for art]
+#   OUT_USER [$BUILD_ROOT/out-$BASE-user]         Android's OUT_DIR for `release`: the userdebug tree's out/ stays as it is
 #   JOBS [10] SYNC_JOBS [8]                       parallel build / network jobs (m -jJOBS, also siso/ninja)
 #   HIGHMEM_JOBS [2]                              high-memory jobs at once (r8 and other JVM jobs)
 #   CPUSET [0-7,10-17]                            CPUs the heavy steps are pinned to (taskset)
@@ -64,6 +71,7 @@ TOP=${TOP:-$BUILD_ROOT/src-$BASE}
 DIST=${DIST:-$BUILD_ROOT/dist}
 LOGS=${LOGS:-$BUILD_ROOT/logs}
 STATE=$BUILD_ROOT/state/$BASE
+OUT_USER=${OUT_USER:-$BUILD_ROOT/out-$BASE-user}
 # Scope units carry the base, so that status/stop/retune of one base never touch another base's build
 # running at the same time from another checkout (e.g. lineage-23.2 and lineage-24.0).
 UNIT_PREFIX=lordos-android-$BASE
@@ -164,7 +172,7 @@ IMAGE_BUILD=${IMAGE_BUILD:-} IMAGE_DATE=
 # one more than the highest number already used: the dist names (-b24-, -b25b-) and the last collected build
 next_image_build() {
     local max=0 n d
-    for d in "$DIST"/*-b[0-9]*-TEST "$BUILD_ROOT/image-build-last"; do
+    for d in "$DIST"/*-b[0-9]* "$BUILD_ROOT/image-build-last"; do
         [ -e "$d" ] || continue
         if [ -f "$d" ]; then n=$(head -c 16 "$d" | tr -d '\n'); else n=${d##*-b}; n=${n%-TEST}; fi
         image_build_ok "$n" || continue
@@ -369,6 +377,38 @@ build_() {
     collect
 }
 
+# The unsigned release build (user variant). The keys are never here: build.sh refuses to run if it can read them.
+release_() {
+    local out r
+    [ -z "${LORDOS_ANDROID_KEYS:-}" ] || die "LORDOS_ANDROID_KEYS is set; this host's build user never uses signing keys"
+    git -C "$REPO_TOP" diff --quiet HEAD -- "$HERE" || die "a release is built from a committed recipe: commit or undo the changes under $HERE"
+    IMAGE_BUILD=${IMAGE_BUILD:-$(next_image_build)}
+    ! compgen -G "$DIST/*-b$IMAGE_BUILD" > /dev/null && ! compgen -G "$DIST/*-b$IMAGE_BUILD-TEST" > /dev/null \
+        || die "build $IMAGE_BUILD is already in $DIST; set IMAGE_BUILD=${IMAGE_BUILD%[a-z]}b (or the next letter)"
+    echo "image build $IMAGE_BUILD (user, unsigned)"
+    # (step runs this without errexit: every failure is handled here)
+    bsh "$JOBS" patch || die "the source tree is not the pin plus our patches"
+    scoped release env TOP="$TOP" DIST="$DIST" LORDOS="$LORDOS" BASE="$BASE" PATH="$PATH" JOBS="$JOBS" OUT_DIR="$OUT_USER" \
+        IMAGE_BUILD="$IMAGE_BUILD" GOMAXPROCS="$JOBS" NINJA_HIGHMEM_NUM_JOBS="$HIGHMEM_JOBS" "$HERE/build.sh" build \
+        || die "the user build failed"
+    out=$(compgen -G "$DIST/$BASE-[0-9]*-b$IMAGE_BUILD") && [ -d "$out" ] || die "no $DIST/$BASE-<day>-b$IMAGE_BUILD"
+    python3 -I "$HERE/tests/check-user-build.py" --build "$IMAGE_BUILD" "$out/unsigned-target_files.zip" | tee "$out/CHECKS.txt" \
+        || die "the user build does not pass tests/check-user-build.py; nothing to sign in $out"
+    echo "$IMAGE_BUILD" > "$BUILD_ROOT/image-build-last"
+    r=$out/BUILD-RECORD.txt
+    {
+        echo "# lordos-android build record — user build, UNSIGNED — not for release until sign.sh signs it"
+        echo "date: $(date -Is)"
+        echo "product: $PRODUCT-user  base: $BASE  image build: $IMAGE_BUILD"
+        record_recipe
+        record_host
+        echo "out: $OUT_USER"
+        echo "outputs:"
+        (cd "$out" && for f in *.zip; do echo "  $f  $(stat -c %s "$f") bytes  sha256 $(sha256sum "$f" | cut -d' ' -f1)"; done)
+    } > "$r"
+    cat "$r"
+}
+
 # Any make targets in the build scope, for a quick check of one module: build-host.sh make apexd
 make_() { lunch_and make "m -j$JOBS $*"; }
 
@@ -426,6 +466,21 @@ check_flattened() {
     echo "flattened APEXes in the images: $n"
 }
 
+# The lines both records share: what was built from what, where and under which limits
+record_recipe() {
+    echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$(git -C "$REPO_TOP" diff --quiet || echo ' +uncommitted changes')"
+    echo "pinned manifest: $(sha256sum "$HERE/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
+    echo "waydroid.lock: $(sha256sum "$HERE/manifests/waydroid.lock" | cut -d' ' -f1)"
+    echo "patches/$BASE: $( (cd "$HERE/patches/$BASE" 2>/dev/null && find . -name '*.patch' | sort | xargs -r sha256sum) | sha256sum | cut -d' ' -f1)"
+}
+record_host() {
+    echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"
+    echo "limits budget: up to 80 % of the machine for the build, 20 % for the OS (maintainer, 2026-12-07; before: 12 CPUs, 1200 %, -j12, 56G/64G)"
+    echo "limits: CPUs $CPUSET, CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard $GUARD_METRIC (psi>$PSI_MAX% / load>$MAX_LOAD) or avail<${MIN_AVAIL_GB}G"
+    echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
+    echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
+}
+
 record() {
     local out=$1 OUT=$2 r=$1/BUILD-RECORD.txt s
     {
@@ -433,17 +488,10 @@ record() {
         echo "date: $(date -Is)"
         echo "product: $PRODUCT-$VARIANT  base: $BASE  keys: AOSP/LineageOS test-keys"
         echo "image build: $(sed -n 's/^ro\.lordos\.image\.build=//p' "$OUT/system/product/etc/build.prop" 2>/dev/null | head -1)  day: $(sed -n 's/^ro\.lordos\.image\.date=//p' "$OUT/system/product/etc/build.prop" 2>/dev/null | head -1)"
-        echo "recipe: LordOS-bridge $(git -C "$REPO_TOP" rev-parse HEAD) ($(git -C "$REPO_TOP" rev-parse --abbrev-ref HEAD))$(git -C "$REPO_TOP" diff --quiet || echo ' +uncommitted changes')"
-        echo "pinned manifest: $(sha256sum "$HERE/manifests/$BASE.pinned.xml" 2>/dev/null | cut -d' ' -f1)"
-        echo "waydroid.lock: $(sha256sum "$HERE/manifests/waydroid.lock" | cut -d' ' -f1)"
-        echo "patches/$BASE: $( (cd "$HERE/patches/$BASE" 2>/dev/null && find . -name '*.patch' | sort | xargs -r sha256sum) | sha256sum | cut -d' ' -f1)"
+        record_recipe
         echo "build fingerprint: $(grep -h '^ro.system.build.fingerprint=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
         echo "security patch: $(grep -h '^ro.build.version.security_patch=' "$OUT/system/build.prop" 2>/dev/null | cut -d= -f2)"
-        echo "host: $(uname -srm); $(. /etc/os-release; echo "$PRETTY_NAME"); $(nproc) threads; $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo) GB RAM"
-        echo "limits budget: up to 80 % of the machine for the build, 20 % for the OS (maintainer, 2026-12-07; before: 12 CPUs, 1200 %, -j12, 56G/64G)"
-        echo "limits: CPUs $CPUSET, CPUQuota=$CPU_QUOTA MemoryHigh=$MEM_HIGH MemoryMax=$MEM_MAX IOWeight=$IO_WEIGHT -j$JOBS nice 19 ionice idle; guard $GUARD_METRIC (psi>$PSI_MAX% / load>$MAX_LOAD) or avail<${MIN_AVAIL_GB}G"
-        echo "tools: repo $REPO_VERSION ($REPO_SHA256); $(git --version); $(python3 --version)"
-        echo "packages: $(dpkg-query -W -f='${Package}=${Version} ' $DEPS_PKGS 2>/dev/null)"
+        record_host
         echo "durations (min):"
         # last run of each step (a build whose collect failed has no .done but did build the images)
         for s in "$STATE"/*.last; do
@@ -725,6 +773,7 @@ case ${1:-} in
     sync) deps >/dev/null && step sync sync_ ;;
     patch) step patch patch_ ;;
     build) deps >/dev/null && step build build_ ;;
+    release) deps >/dev/null && step release release_ ;;
     collect) step collect collect ;;
     make) shift; deps >/dev/null && step make make_ "$@" ;;
     swap) shift; swap_ "$@" ;;
