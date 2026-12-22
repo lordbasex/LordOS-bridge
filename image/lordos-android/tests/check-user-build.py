@@ -7,8 +7,8 @@ build-host.sh release runs it on the target-files zip. sign.sh checks who signed
   - ro.lordos.image.build is the number asked for (LordOS's Settings show it), Android's flags for our flattened APEXes;
   - none of the files only userdebug/eng images have: su, remount, the userdebug policy, our TEST log buffer;
   - no boot-check probe (check-no-test-apps.py);
-  - every APK and APEX is signed by a key sign.sh replaces: a presigned one, or one with another certificate, would
-    stop sign.sh after the maintainer typed the passphrase.
+  - every APK and APEX gets one of our keys in sign.sh: a presigned APK, an APK with another certificate or an APEX
+    missing from META/apexkeys.txt would stop it after the maintainer typed the passphrase.
 
   check-user-build.py [--build N] target-files.zip      prints one line per check, exits 1 if any fails
   check-user-build.py --self-test
@@ -68,10 +68,10 @@ def cert_problems(z):
         if d + "/" == BASE_DIR and b in BASE_CERTS:
             continue
         bad.append("%s: %s" % (a["name"], c or "no certificate"))
-    for line in z.read("META/apexkeys.txt").decode().splitlines():
-        a = attrs(line)
-        if a and a["name"] in names and "PRESIGNED" in (a.get("public_key"), a.get("container_certificate")):
-            bad.append(a["name"] + ": presigned APEX")
+    # sign.sh gives a container and a payload key to every APEX listed here, a presigned one included
+    # (com.android.apex.cts.shim: sign_target_files_apks lets our explicit keys override PRESIGNED)
+    listed = {attrs(line).get("name") for line in z.read("META/apexkeys.txt").decode().splitlines()}
+    bad += [n + ": not in META/apexkeys.txt" for n in sorted(names) if n.endswith((".apex", ".capex")) and n not in listed]
     return bad
 
 
@@ -169,8 +169,8 @@ def self_test():
     assert w("SYSTEM/xbin/su", "") == ["no debug-only file"]
     assert w("SYSTEM/etc/init/lordos-test-logd.rc", "") == ["no debug-only file"]
     assert w("META/apkcerts.txt", 'name="A.apk" certificate="PRESIGNED" private_key=""\n') == ["every signer is one sign.sh replaces"]
-    assert w("META/apexkeys.txt", 'name="com.android.x.apex" public_key="PRESIGNED" container_certificate="c"\n') \
-        == ["every signer is one sign.sh replaces"]
+    assert w("META/apexkeys.txt", 'name="com.android.x.apex" public_key="PRESIGNED" container_certificate="PRESIGNED"\n') == []
+    assert w("SYSTEM/apex/com.android.y.apex", "") == ["every signer is one sign.sh replaces"]
     assert w("SYSTEM/app/CrashProbe/CrashProbe.apk", "") == ["no test probe"]
     print("check-user-build self-test: ok")
 

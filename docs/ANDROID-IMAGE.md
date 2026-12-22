@@ -343,8 +343,8 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
      mode and link target. A file nothing accounts for fails, wherever it is.
   3. **The result is a release build** (`tests/check-user-build.py`): type `user` in every partition, not debuggable, adb
      off by default and asking for authorization, no debug-only file (`su`, `remount`, our TEST log buffer), no
-     boot-check probe, the image build number, microG's gate not preset, and no APK or APEX signed with a key
-     `sign.sh` would not replace. Until it passes the zip is called `unsigned-target_files.zip.unchecked`; a refused one
+     boot-check probe, the image build number, microG's gate not preset, and no APK or APEX that
+     `sign.sh` has no key of ours for. Until it passes the zip is called `unsigned-target_files.zip.unchecked`; a refused one
      is removed. `sign.sh` runs the same check on its own copy before it needs any key.
 
   **What this does not protect against:** a compromised build user. Whoever runs the build can edit the check, the git
