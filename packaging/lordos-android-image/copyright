@@ -1,0 +1,26 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: lordos-android
+Source: https://github.com/lordbasex/LordOS-bridge
+Comment:
+ system.img and vendor.img are built by LordOS from the Android Open Source
+ Project and LineageOS sources, with Waydroid's container changes and
+ LordOS's own patches. The recipe, the pinned manifest that names every
+ source project at a commit, and LordOS's patches are in LordOS-bridge
+ (image/lordos-android/, patches/), and the Waydroid port is public at
+ https://github.com/lordbasex/android_vendor_waydroid. Each source project
+ keeps its own licence file; most of the images are under the Apache
+ License 2.0, and some components are under other free licences (GPL,
+ LGPL, BSD, MIT and others), whose texts are in the images themselves
+ (/system/etc/NOTICE.xml.gz and the other partitions' NOTICE files).
+ .
+ Android is a trademark of Google LLC.
+
+Files: var/lib/lordos/android/images/*
+Copyright: The Android Open Source Project
+           The LineageOS Project
+           Waydroid contributors
+           2026 iPERFEX and the LordBridge contributors
+License: Apache-2.0 and others
+ On Debian systems, the full text of the Apache License 2.0 is in
+ /usr/share/common-licenses/Apache-2.0. The licences of the other
+ components are listed in the NOTICE files inside the images.

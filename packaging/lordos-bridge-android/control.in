@@ -5,12 +5,15 @@
 # bound is the test build 0.8.10.1+ws233; the final bound is decided at release (build.sh --lordos-min).
 # passt (/usr/bin/pasta), iproute2 (/usr/sbin/ip), util-linux (/usr/bin/nsenter; versioned because it is Essential) and
 # systemd (/usr/bin/systemd-run, systemctl, journalctl): the fixed programs lord-droid runs.
+# lordos-android-image: the images this lord-droid runs (/var/lib/lordos/android/images/{system,vendor}.img). The range
+# is the tested series: dpkg enforces a version range only for Depends, so Android 17's bridge never lands with an
+# Android 18 image. The next series is a new bridge with a new range (LordOS docs/ANDROID-IMAGE-PACKAGE.md).
 Package: lordos-bridge-android
 Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: LordOS <lord.basex@gmail.com>
 Installed-Size: @INSTALLED_SIZE@
-Depends: @SHLIBS@, passt, iproute2, util-linux (>= 2.38), systemd, lordos (>= @LORDOS_MIN@)
+Depends: @SHLIBS@, passt, iproute2, util-linux (>= 2.38), systemd, lordos (>= @LORDOS_MIN@), lordos-android-image (>= 17.0~b25b), lordos-android-image (<< 18~)
 Section: misc
 Priority: optional
 Homepage: https://lordos.org
@@ -22,5 +25,5 @@ Description: LordOS Bridge: Android apps on the LordOS desktop (launcher)
  (Settings -> Android), lord-droid-wm by lord-server.
  .
  This package has no maintainer scripts: it loads no kernel module and
- starts nothing when installed. The Android images are downloaded and
- checked by LordOS (Settings -> Android).
+ starts nothing when installed. The Android images come in the package
+ lordos-android-image, which this package depends on.
