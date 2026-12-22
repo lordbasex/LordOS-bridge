@@ -219,7 +219,8 @@ apply_stack() {
 # lunch for the user build; every variable the build reads is set here
 lunch_user() {
     cd "$TOP"
-    set +u; source build/envsetup.sh >/dev/null; set -u
+    # (envsetup.sh's functions, lunch and m included, read variables that are not set: -u stays off after this)
+    set +u; source build/envsetup.sh >/dev/null
     # Signing happens only in sign.sh; BoardConfig.mk refuses a user build that does not say so.
     export LORDOS_ANDROID_SIGNING=target-files
     # The build's user and host names go into ro.build.user/ro.build.host and, with no BUILD_NUMBER, into every
