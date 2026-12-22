@@ -521,8 +521,8 @@ class SignInput(Temp):
         rec = self.d + "/rec"
         shutil.copytree(REC, rec, ignore=shutil.ignore_patterns("patches", "device", "out", "__pycache__"))
         text = read(rec + "/sign.sh")
-        self.assertIn("for t in apksigner bwrap debugfs python3;", text)
-        write(rec + "/sign.sh", text.replace("for t in apksigner bwrap debugfs python3;", "for t in python3;"))
+        self.assertIn("for t in apksigner bwrap debugfs java python3 unzip zip;", text)
+        write(rec + "/sign.sh", text.replace("for t in apksigner bwrap debugfs java python3 unzip zip;", "for t in python3;"))
         return subprocess.run(["bash", rec + "/sign.sh", dist, "lineage-24.0"], capture_output=True, text=True,
                               env={**ENV, "SIGNHOME": home}, stdin=subprocess.DEVNULL)
 
