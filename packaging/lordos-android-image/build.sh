@@ -84,7 +84,8 @@ done
 PROP=$(debugfs -R "cat /system/build.prop" "$IN/$NAME_system" 2>/dev/null) || die "$NAME_system: no /system/build.prop"
 REL=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.version\.release=//p' | head -1)
 TAGS=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.tags=//p' | head -1)
-FP=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.system\.build\.fingerprint=//p;s/^ro\.build\.fingerprint=//p' | head -1)
+BID=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.id=//p' | head -1)
+BTYPE=$(printf '%s\n' "$PROP" | sed -n 's/^ro\.build\.type=//p' | head -1)
 [ "$REL" = "$MAJOR" ] || die "the system image is Android '$REL', the version says $MAJOR"
 case "$TAGS" in
     *test-keys*) [ "$TESTKEYS" = 1 ] || die "the images are signed with the test keys ($TAGS): pass --test-keys for a test package" ;;
@@ -105,10 +106,10 @@ done
 install -m 644 "$T/copyright" "$DOC/copyright"
 {
     printf '%s (%s) trixie; urgency=medium\n\n' "$PKG" "$VERSION"
-    printf '  * Android %s images, %s.\n' "$MAJOR" "$( [ "$TESTKEYS" = 1 ] && echo "a TEST build signed with the AOSP test keys" || echo "signed with LordOS's keys")"
-    [ -z "$FP" ] || printf '  * Fingerprint %s.\n' "$FP"
-    printf '  * system.img SHA-256 %s.\n' "$SUM_system"
-    printf '  * vendor.img SHA-256 %s.\n' "$SUM_vendor"
+    printf '  * Android %s images, %s.\n' "$MAJOR" "$( [ "$TESTKEYS" = 1 ] && echo "a TEST build: AOSP test keys" || echo "signed with LordOS's keys")"
+    printf '  * Build %s, %s, %s.\n' "${BID:-unknown}" "${BTYPE:-unknown}" "${TAGS:-unknown}"
+    printf '  * system.img SHA-256:\n    %s\n' "$SUM_system"
+    printf '  * vendor.img SHA-256:\n    %s\n' "$SUM_vendor"
     printf '  * Packed by LordBridge commit %s.\n\n' "$(printf %s "$COMMIT" | cut -c1-12)"
     printf ' -- LordOS <lord.basex@gmail.com>  %s\n' "$(date -u -R -d "@$SOURCE_DATE_EPOCH")"
 } | gzip -9n > "$DOC/changelog.gz"

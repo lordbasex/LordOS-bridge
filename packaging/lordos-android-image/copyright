@@ -16,9 +16,9 @@ Comment:
  Android is a trademark of Google LLC.
 
 Files: var/lib/lordos/android/images/*
-Copyright: The Android Open Source Project
-           The LineageOS Project
-           Waydroid contributors
+Copyright: 2008-2026 The Android Open Source Project
+           2016-2026 The LineageOS Project
+           2020-2026 Waydroid contributors
            2026 iPERFEX and the LordBridge contributors
 License: Apache-2.0 and others
  On Debian systems, the full text of the Apache License 2.0 is in
