@@ -416,12 +416,43 @@ class SourceTree(Temp):
         sha = hashlib.sha256(b"big").hexdigest()
         write(c + "/f", f"version https://git-lfs.github.com/spec/v1\noid sha256:{sha}\nsize 3\n")
         git(c, "commit", "-qam", "x")
-        m = self.rec + "/manifests/lineage-24.0.pinned.xml"
-        write(m, re.sub(r'(path="c" name="c" revision=")[0-9a-f]{40}', r"\g<1>" + git(c, "rev-parse", "HEAD"), read(m)))
+        self.repin("c")
         write(c + "/f", "big")
         self.assertEqual(self.run_().returncode, 0, self.run_().stdout)
         write(c + "/f", "bad")
         self.differs("c/f is not what it must be (bytes)")
+
+    def repin(self, p):
+        m = self.rec + "/manifests/lineage-24.0.pinned.xml"
+        head = git(self.top + "/" + p, "rev-parse", "HEAD")
+        write(m, re.sub(rf'(path="{p}" name="{p}" revision=")[0-9a-f]{{40}}', r"\g<1>" + head, read(m)))
+
+    def test_line_endings_only_as_the_pinned_attributes_ask(self):
+        c = self.top + "/c"
+        write(c + "/.gitattributes", "*.bat text eol=crlf\n")
+        write(c + "/w.bat", "one\ntwo\n")
+        git(c, "add", ".gitattributes", "w.bat")
+        git(c, "commit", "-qm", "x")
+        self.repin("c")
+        write(c + "/w.bat", "one\r\ntwo\r\n")
+        self.assertEqual(self.run_().returncode, 0, self.run_().stdout)
+        write(c + "/w.bat", "one\r\nevil\r\n")
+        self.differs("c/w.bat is not what it must be (bytes)")
+        # what the project's own info/attributes asks does not count
+        write(c + "/w.bat", "one\ntwo\n")
+        write(c + "/.git/info/attributes", "f text eol=crlf\n")
+        write(c + "/f", "c\r\n")
+        self.differs("c/f is not what it must be (bytes)")
+
+    def test_submodule_is_an_empty_folder(self):
+        c = self.top + "/c"
+        git(c, "update-index", "--add", "--cacheinfo", "160000," + git(c, "rev-parse", "HEAD") + ",sub")
+        git(c, "commit", "-qm", "x")
+        self.repin("c")
+        os.makedirs(c + "/sub")
+        self.assertEqual(self.run_().returncode, 0, self.run_().stdout)
+        write(c + "/sub/Android.bp", "evil")
+        self.differs("c/sub/Android.bp is in the tree")
 
     def test_changed_link_refused(self):
         os.remove(self.top + "/l/f")

@@ -12,7 +12,7 @@ scripts edit. build.sh build runs this before the build and again after it; any 
    config, attributes, hooks, replace refs and grafts have no say in it. To that come the manifest's links and
    copies, device/lordos as the recipe has it, and the libraries of prebuilts/mesa-tools (joined).
 2. What is there. This script walks the whole tree itself and compares every file with that list: raw bytes (as a git
-   blob hash; a Git LFS file, against the SHA-256 its pointer names), the executable bit, link targets. A file, link or
+   blob hash; line endings as the pinned commit's .gitattributes asks; a Git LFS file, by the SHA-256 its pointer names), the executable bit, link targets. A file, link or
    empty folder that nothing accounts for fails, wherever it is, and so does a missing one.
 Left out of the walk, by exact path: .repo, <project>/.git, and out/ and out-user/ (build-host.sh's TEST and release
 builds) when they are Soong output folders, whose .out-dir mark also makes Soong skip them.
@@ -173,6 +173,7 @@ class Checker:
             with open(self.ours + "/waydroid-replaced.txt") as f:
                 self.replaced = {l.strip() for l in f if l.strip() and not l.startswith("#")}
         self.want = {}              # path under the tree -> (mode, blob id)
+        self.empty = set()          # folders that are there with nothing in them
         self.bad, self.rows = [], []
 
     def expect(self, path, mode, blob):
@@ -267,7 +268,7 @@ class Checker:
             with os.scandir(os.path.join(self.top, d)) as it:
                 entries = sorted(it, key=lambda e: e.name)
             entries = [e for e in entries if not (d == "" and (e.name == ".repo" or self.output(e)))]
-            if not entries:
+            if not entries and d not in self.empty:
                 self.bad.append("%s/ is an empty folder that nothing accounts for" % (d or "."))
             for e in entries:
                 r = d + "/" + e.name if d else e.name
@@ -299,17 +300,24 @@ class Checker:
     def output(e):
         return e.name in OUTPUTS and e.is_dir(follow_symlinks=False) and os.path.isfile(e.path + "/.out-dir")
 
-    def lfs(self, rel, blob):
-        """A file whose blob is a Git LFS pointer: its bytes must be the ones the pointer names."""
+    def checked_out(self, rel, blob):
+        """Whether a file whose bytes are not its blob's is how git writes that blob to a working tree: with the line
+        endings the pinned commit's own .gitattributes asks for (eol=crlf, about 600 Windows files), or, for a Git LFS
+        pointer, the file whose size and SHA-256 it names. Worked out in the scratch repository: attributes from the
+        pinned commit only, and no filter program exists there."""
         p, owner = os.path.join(self.top, rel), rel
         while owner not in self.projects:
             if "/" not in owner:
                 return False
             owner = owner.rsplit("/", 1)[0]
+        pin = self.projects[owner].get("revision")
         with Scratch(os.path.join(self.top, owner)) as s:
-            r = s.git("cat-file", "blob", blob, ok=(0, 128))
-        m = LFS.match(r.stdout) if r.returncode == 0 and len(r.stdout) < 1024 else None
-        return bool(m) and os.path.getsize(p) == int(m[2]) and hash_file(p, "sha256") == m[1].decode()
+            r = s.git("--attr-source=" + pin, "cat-file", "--filters", "--path=" + rel[len(owner) + 1:], blob, ok=(0, 1, 128))
+        if r.returncode:
+            return False
+        if len(r.stdout) < 1024 and (m := LFS.match(r.stdout)):
+            return os.path.getsize(p) == int(m[2]) and hash_file(p, "sha256") == m[1].decode()
+        return hash_file(p, "sha256") == hashlib.sha256(r.stdout).hexdigest()
 
     def run(self):
         if WAYDROID not in self.projects:
@@ -330,8 +338,10 @@ class Checker:
                     continue
                 self.rows.append(row)
                 for f, mode, kind, blob in files:
-                    if kind == "blob":              # (a submodule entry is a folder repo leaves alone: walked like any)
+                    if kind == "blob":
                         self.expect(n + "/" + f, mode, blob)
+                    else:                           # a submodule: repo leaves an empty folder there
+                        self.empty.add(n + "/" + f)
         self.device()
         links = {d: (kind, src) for d, kind, src in self.links()}
         joined = self.mesa()
@@ -347,7 +357,7 @@ class Checker:
             for res in ex.map(compare, chunks):
                 for p, why, blob in res:
                     r = os.path.relpath(p, self.top)
-                    if why == "bytes" and not os.path.islink(p) and self.lfs(r, blob):
+                    if why == "bytes" and not os.path.islink(p) and self.checked_out(r, blob):
                         continue
                     self.bad.append("%s is not what it must be (%s)" % (r, why))
         self.count = len(todo)
