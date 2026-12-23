@@ -415,15 +415,35 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
 - **Two users on the build host.** The build user (`build.sh`) runs the whole fetched Android tree (its build
   scripts, Waydroid's `apply-waydroid-patches`, prebuilt tools) and **never has the keys**: `build.sh` refuses to run
   if `LORDOS_ANDROID_KEYS` is set or a key directory is readable to it. It produces an unsigned
-  `target-files` zip plus `otatools.zip`. The signing user (`lordos-sign`, keys in `/home/lordos-sign/keys`, 0700,
-  ideally on an encrypted volume mounted only while signing) runs `sign.sh`. A separate signing VM is stronger
-  still and is the recommendation once the release process is set; the same scripts work there.
+  `target-files` zip plus `otatools.zip`. The signing user (`lordos-sign`, keys in `/home/lordos-sign/keys`, 0700) runs
+  `sign.sh`.
+- **The signing user lives in its own VM** (maintainer's decision, 2026-12-23), a local QEMU/KVM guest on his PC used
+  for nothing else. The build user, the desktop and the tools user are on the host; the keys exist only inside the
+  guest's disk.
+  - Debian 13 from the netinst image, checked against Debian's CD signing key. The root filesystem is on LUKS, with no
+    swap. `/boot` (kernel, initramfs and GRUB) is not encrypted. The person types the user's password and the disk
+    passphrase in the installer; neither is in the preseed file.
+  - The installer is the only run with a network (QEMU user networking). Keys and signing run with `-nic none`, and the
+    guest script refuses to go on if any interface other than `lo` exists. No guest agent, shared folder, ssh, clipboard
+    channel, QEMU monitor, snapshot or saved state; `dump-guest-core=off`, no core dumps, and the VM's memory is never
+    swapped by the host (`MemorySwapMax=0`).
+  - Inputs come on a read-only disk: the unsigned target-files and its records, the tools user's `otatools.zip` with its
+    hash, and this repository as a git bundle at one commit. The guest compares the zip, the otatools and the commit with
+    values installed in it, or asks the person to compare them with the guide of a newer version.
+  - Outputs leave on a second disk: the two images, `SHA256SUMS`, `INPUTS`, the public fingerprints, the log, and the
+    keys' backup, encrypted (AES-256, PBKDF2 with 600,000 rounds) and compared with the keys after being opened again.
+    Guest and host both refuse the disk if it holds any other file, and the guest looks for lines of the private keys in
+    every file on it.
+  - **What it doesn't protect against:** a compromised host while the VM runs or before it. Whoever controls the
+    maintainer's account or root can read the guest's memory, see what is typed in the terminal, or change `/boot` or the
+    inputs. While the VM is off, its disk is useless without the passphrase. A separate computer that never has a network is
+    stronger.
 - **Keys** (`keys/make-keys.sh`, openssl only, no code from the Android tree): RSA-4096 APK keys `releasekey`,
   `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, `nfc` (the NFC APEX's APK), private parts encrypted PKCS#8
   (AES-256) under one passphrase typed at the prompt; and for **every APEX the build lists** in
   `META/apexkeys.txt`, a container key (same form) and an AVB payload key (`.pem`; avbtool needs it unencrypted, so
-  it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the
-  maintainer's machine or another host; the SHA-256 fingerprints are printed and go into this document after the
+  it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), and outside the
+  signing VM they exist only in the encrypted backup; the SHA-256 fingerprints are printed and go into this document after the
   first build. Backups (encrypted, offline) are the maintainer's call; losing the platform key forces a `/data` wipe.
 - **`sign.sh <dist dir> <base>`** (signing user only) treats everything from the build side as data, never as code:
   - **Tools:** `sign_target_files_apks`, `avbtool` and `img_from_target_files` come from the signing side's own
@@ -553,11 +573,16 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   build user nor the signing user, in its own source tree: `sync`, `patch`, `otatools`. It runs the same recipe and
   source-tree checks and writes `$DIST/otatools-<base>/otatools.zip`. The signing user copies that file and records its
   sha256 in `trusted/otatools-<base>.sha256`.
-- **Rehearsal without keys, 2026-12-22 (first 24.0 user build).** Every step of `sign.sh` that needs no key ran on the
-  unsigned zip: sanitizing, the release check, the releasetools' own repacking, flattening the 41 APEXes, building both
-  images, and the file, owner, mode and capability comparisons (7,953 entries of `system.img`). All passed, in 9 min with
-  about 20 GB of work files. Signing itself and the signer checks have run on 23.2 only (2026-12-13, throwaway keys).
-  Android 17's releasetools pack with the host's `zip`, so `sign.sh` checks for it, for `unzip` and for `java` first.
+- **Rehearsals of the first 24.0 user build (b26).** Without keys (2026-12-22): sanitizing, the release check, the
+  releasetools' own repacking, flattening the 41 APEXes, building both images and the file, owner, mode and capability
+  comparisons (7,952 entries of `system.img`), in about 10 min with 20 GB of work files. With throwaway
+  keys (2026-12-23), in a test copy of the signing VM, from a fresh install to the collected output: 105 keys, the
+  encrypted backup reopened and compared, 123 APK/APEX signers and 41 payload keys checked, images compared, no key on
+  the output disk. Creating the keys took 40 s and `sign.sh` 21 min. The TEST-signed image (`release-keys`) boots in the
+  local VM. Its keys, images and VM were deleted, and nothing signed with them was published. Android 17's
+  releasetools pack with the host's `zip`, so `sign.sh` checks for it, for `unzip` and for `java` first. Their otatools
+  also bring an `apksigner` whose output differs from Debian's; `sign.sh` calls Debian's by its path (the first complete
+  attempt read every APK as unsigned and stopped, as it should).
 - **Remaining trust assumptions** (accepted, written down):
   1. The pinned manifest is the root of trust. Whoever reviews and commits `manifests/<base>.pinned.xml` vouches
      for the sources. Both the image and the signing side's `otatools` are built from them, so a malicious
