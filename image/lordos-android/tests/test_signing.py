@@ -832,12 +832,14 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual(paths, ["/usr/bin:/bin:/usr/sbin:/sbin"])
         self.assertNotIn("otatools/bin", text)
         self.assertIn('ours=$SAFE/ours', text)
+        # the otatools' own apksigner prints another format, which reads as "unsigned": Debian's, by its path
+        self.assertEqual(re.findall(r"(\S*apksigner) verify", text), ["/usr/bin/apksigner"])
         self.assertNotIn('"$WORK" "$WORK"', text)              # only signing_sandbox (sandbox.sh) binds WORK
         for n, line in enumerate(text.splitlines(), 1):
             code = line.split("#", 1)[0]
             for tool in ("avbtool", "sign_target_files_apks", "add_img_to_target_files", "img_from_target_files",
                          "apksigner verify", "debugfs -R"):
-                if re.search(rf"(^|[\s;(|&]){re.escape(tool)}\b", code):
+                if re.search(rf"(^|[\s;(|&/]){re.escape(tool)}\b", code):
                     self.assertRegex(code, r"(sandboxed|signing_sandbox|pubkey_sandbox)\b", f"sign.sh:{n}: {line}")
 
 

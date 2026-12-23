@@ -161,9 +161,11 @@ done > "$ours"
 TF=$REF/tf
 extract "$REF/signed.zip" "$TF"
 bad=0 count=0
+# (Debian's apksigner by its full path: Android 17's otatools bring their own, first in the sandbox's PATH, which prints
+# "V3.0 Signer:" instead of "Signer #1", so every APK read as unsigned in the first 24.0 signing, 2026-12-23)
 while IFS= read -r -d '' f; do
     count=$((count + 1))
-    digest=$(sandboxed "$(new_scratch)" --ro "$TF" apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+    digest=$(sandboxed "$(new_scratch)" --ro "$TF" /usr/bin/apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
     if [ -z "$digest" ] || ! grep -qx "$digest" "$ours"; then
         echo "NOT OURS: ${f#"$TF"/} (${digest:-unsigned})" >&2; bad=1
     fi
