@@ -890,7 +890,10 @@ once 24.0's network stack stopped crash-looping (build 11's 64 s).
 
 **First user build, 2026-12-22 (build 26, unsigned).** Made by `build-host.sh release` (§5.1). In a local headless VM
 (software rendering) it boots in about 20 s on a fresh `/data`, and boot-check passes with microG's gate off (microG keeps its
-own certificate) and on (only its two packages show Google's). `ro.debuggable=0`, `adbd` is stopped and
+own certificate) and on (only its two packages show Google's). In the fresh run one case failed: "crash three times with another
+app open", where the composer asked the host to raise the other app twice after an empty `SystemDialog` window; it passed
+in the next two runs and in 12 of 12 repeats, and b25b showed the raises in 2 of 12 repeats, so it is an open composer
+problem, not one of the user build. `ro.debuggable=0`, `adbd` is stopped and
 `adbroot_service` answers that adb root is not supported; its idle daemon is still in the image. boot-check runs on a
 user build because it enters the container as root (`lord-droid shell`), not through adb. What a user build can't do:
 `adb root`, `remount`, `run-as` and debuggers on release apps, `strace`, `sqlite3`, `procmem` and the other debug-only
