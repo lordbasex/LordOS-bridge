@@ -205,7 +205,8 @@ echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ou
 # shell then checks that its zip is the verified one plus payload trees and their fs_config lines, nothing else.
 s=$(new_scratch)
 put_file "$REF/signed.zip" "$s/signed.zip"
-sandboxed "$s" python3 -I "$HERE/signing/flatten_target_files.py" "$s/signed.zip" "$s/flat.zip" "$TOOLS"
+# (--ro: every sandbox hides the signing home, and this checkout usually is in it)
+sandboxed "$s" --ro "$HERE/signing" python3 -I "$HERE/signing/flatten_target_files.py" "$s/signed.zip" "$s/flat.zip" "$TOOLS"
 take_file "$s/flat.zip" || die "no flattened target-files"
 put_file "$s/flat.zip" "$REF/flat.zip"
 python3 -I "$HERE/signing/check_flattened.py" zip "$REF/signed.zip" "$REF/flat.zip" \
