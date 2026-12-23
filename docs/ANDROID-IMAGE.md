@@ -553,6 +553,11 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   build user nor the signing user, in its own source tree: `sync`, `patch`, `otatools`. It runs the same recipe and
   source-tree checks and writes `$DIST/otatools-<base>/otatools.zip`. The signing user copies that file and records its
   sha256 in `trusted/otatools-<base>.sha256`.
+- **Rehearsal without keys, 2026-12-22 (first 24.0 user build).** Every step of `sign.sh` that needs no key ran on the
+  unsigned zip: sanitizing, the release check, the releasetools' own repacking, flattening the 41 APEXes, building both
+  images, and the file, owner, mode and capability comparisons (7,953 entries of `system.img`). All passed, in 9 min with
+  about 20 GB of work files. Signing itself and the signer checks have run on 23.2 only (2026-12-13, throwaway keys).
+  Android 17's releasetools pack with the host's `zip`, so `sign.sh` checks for it, for `unzip` and for `java` first.
 - **Remaining trust assumptions** (accepted, written down):
   1. The pinned manifest is the root of trust. Whoever reviews and commits `manifests/<base>.pinned.xml` vouches
      for the sources. Both the image and the signing side's `otatools` are built from them, so a malicious
@@ -882,6 +887,14 @@ itself is not in the chain.)
 Single runs with mixed boot-check options (`--early`, `--locale`, `--multiwin`): the same 23.2 image took 47.7 s and
 40.5 s, a spread as wide as any gap between the images, so the table shows no measured difference between 16 and 17
 once 24.0's network stack stopped crash-looping (build 11's 64 s).
+
+**First user build, 2026-12-22 (build 26, unsigned).** Made by `build-host.sh release` (§5.1). In a local headless VM
+(software rendering) it boots in about 20 s on a fresh `/data`, and boot-check passes with microG's gate off (microG keeps its
+own certificate) and on (only its two packages show Google's). `ro.debuggable=0`, `adbd` is stopped and
+`adbroot_service` answers that adb root is not supported; its idle daemon is still in the image. boot-check runs on a
+user build because it enters the container as root (`lord-droid shell`), not through adb. What a user build can't do:
+`adb root`, `remount`, `run-as` and debuggers on release apps, `strace`, `sqlite3`, `procmem` and the other debug-only
+tools, and the 8 MiB log buffer (long cases can lose old log lines). `build-host.sh swap` works on TEST images only.
 
 **Not covered yet on 24.0.** The sound and microphone cases skip on the test VM (no ShareProbe.apk there and no
 sound server in its session), so ALSA 0001 is unverified on 24.0 until QA on a real LordOS. The task HAL codes:
