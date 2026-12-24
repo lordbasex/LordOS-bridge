@@ -72,6 +72,9 @@ stopping). The two options considered:
 - File names: Unicode kept, `/`, control characters and leading dots removed, ≤ 200 bytes, duplicates numbered.
 - MIME type: from LordOS's own detection (content sniff), not from the name alone; unknown = `application/octet-stream`.
 - If Android is not running: the drop is refused with a notification ("Android is off"); no auto-start from a drop.
+- A share the person started (Files' "Share with an Android app") keeps Android awake while its sheet is open and while
+  the pick is sent (30 s after it, for the app's share screen to map its window), and thaws a paused Android for it;
+  it never starts a stopped one (LordOS QA Round 15, SH-3: a pick made after the idle pause only said "paused").
 - If the app does not accept SEND for those types: notification "<App> can't receive these files", inbox removed.
 
 ## 6. Tests
