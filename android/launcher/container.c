@@ -1394,7 +1394,7 @@ int droid_run(DroidCfg *c) {
         /* every finished worker now, not one child a pass: a stale count would answer "busy" */
         for (int i = 0; i < CTL_WORKERS; i++)
             if (ctl_w[i] > 0 && waitpid(ctl_w[i], NULL, WNOHANG) == ctl_w[i]) { ctl_w[i] = -1; ctl_n--; }
-        if (w == pasta && pasta > 0) { 
+        if (w == pasta && pasta > 0) {
             logf_("pasta exited (%d)%s", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws),
                   stop_req ? "" : ": Android has no network until its next start");
             pasta = -1;
