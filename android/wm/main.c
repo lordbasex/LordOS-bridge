@@ -321,6 +321,20 @@ static void sweep_gone(const char *appdir, const char *icondir, const DwApp *app
     if (d) closedir(d);
 }
 
+/* The folder's time moves on once more after the last change in it. LordOS reads the entries again only when that time
+ * is not the one it read them at (server/src/apps.c), and it reads as soon as the first file appears (0.8.10.3 watches the
+ * folder). The kernel's file times advance in steps of up to 10 ms: a read in the same step as our last rename kept the
+ * list without the new app, and its Open said "android.noLauncherEntry" until something else changed (2026-12-24). */
+static void folder_settled(void) {
+    char dh[3000], appdir[4096];
+    data_home(dh, sizeof dh);
+    snprintf(appdir, sizeof appdir, "%s/applications", dh);
+    struct timespec t = { 0, 25 * 1000 * 1000 };
+    while (nanosleep(&t, &t) && errno == EINTR) ;
+    int d = open(appdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (d >= 0) { futimens(d, NULL); close(d); }
+}
+
 static int do_sync_locked(const char *list_file, int verbose, Stats *st);
 /* one sync at a time per person (LordOS asks every 2 s after a removal, plus its 20 s pass): a sweep of an unchanged
  * list must not run beside a sync that writes a newer one (review 2026-12-14); the lock is lordos/android/sync.lock */
@@ -333,6 +347,7 @@ static int do_sync(const char *list_file, int verbose, Stats *st) {
     int fd = open(lk, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd >= 0) flock(fd, LOCK_EX);
     int r = do_sync_locked(list_file, verbose, st);
+    if (st->written || st->removed) folder_settled();
     if (fd >= 0) close(fd);
     return r;
 }
