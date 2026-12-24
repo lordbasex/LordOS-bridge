@@ -5,8 +5,7 @@
 #
 # Starts Android for <uid>, waits for its launcher, then checks:
 #   1. no mount of the container is shared with or a slave of a host peer group (mountinfo IDs);
-#   2. the host has no mount under /var/lib/lordos/android/<uid> and, under /run/lordos-android/<uid>, only the
-#      launcher's two nsfs binds for pasta (ns/user, ns/net);
+#   2. the host has no mount under /var/lib/lordos/android/<uid> nor /run/lordos-android/<uid>;
 #   3. active probe: inside Android (lord-droid shell) a tmpfs and a bind under /data, the way vold binds
 #      /data/data on /data/user/0; neither appears on the host;
 #   4. after `lord-droid stop` (which runs its own leftover check), nothing is mounted under either directory.
@@ -60,8 +59,8 @@ grep -q '/data/user/0 ' /proc/"$PID"/mountinfo && ok "Android bound /data/user/0
     echo "note Android has not bound /data/user/0 yet; the probe below covers it"
 
 # 2. host mounts while running
-now=$(host_points | grep -vxF "$RUN/ns/user" | grep -vxF "$RUN/ns/net")
-[ -z "$now" ] && ok "host: only the nsfs binds under $RUN, nothing under $DATA" || { bad "host mounts while running:"; echo "$now"; }
+now=$(host_points)
+[ -z "$now" ] && ok "host: nothing mounted under $DATA or $RUN" || { bad "host mounts while running:"; echo "$now"; }
 
 # 3. active probe from inside Android
 "$LD" shell "$U" 'mkdir -p /data/local/tmp/mpsrc /data/local/tmp/mpbind /data/local/tmp/mptmp &&

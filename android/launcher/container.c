@@ -1003,8 +1003,8 @@ static pid_t start_pulse(const DroidCfg *c) {
     if (p == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         /* the supervisor's SIGTERM handler only sets stop_req: the proxy must die on SIGTERM (the supervisor's own at
-         * the end, systemd's at stop), or the supervisor waits on it until systemd's SIGKILL and its cleanup (the
-         * nsfs binds in run/ns) never runs */
+         * the end, systemd's at stop), or the supervisor waits on it until systemd's SIGKILL and its cleanup
+         * never runs */
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         int rd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);      /* nothing else of ours is kept */
@@ -1053,24 +1053,39 @@ static pid_t start_pulse(const DroidCfg *c) {
 }
 
 /* pasta runs as `base` (the owner of the container's user namespace, nothing else on the host) in its own
- * cgroup named like LordOS's other network components, so the firewall sees one row "lordos:android". It reaches
- * the namespaces through bind mounts of their nsfs files in run/ns (root 0755, files 0444). */
-static int ns_bind(const DroidCfg *c, pid_t pid, const char *ns) {
-    char src[64], dst[300];
-    snprintf(src, sizeof src, "/proc/%d/ns/%s", (int)pid, ns);
-    snprintf(dst, sizeof dst, "%s/ns/%s", c->run, ns);
-    umount2(dst, MNT_DETACH);
-    int fd = open(dst, O_CREAT | O_WRONLY | O_CLOEXEC, 0444);
-    if (fd < 0) return -1;
-    close(fd);
-    return mount(src, dst, NULL, MS_BIND, NULL);
+ * cgroup named like LordOS's other network components, so the firewall sees one row "lordos:android". It opens the
+ * container's namespaces at /proc/<pid>/ns/{user,net}, the names Debian's AppArmor profile for pasta allows. Up to
+ * 0.0.4 they were nsfs binds in run/ns, which that profile refuses: Android had no network wherever AppArmor was on.
+ * A launcher of that age that was killed leaves its binds behind: they go before this start looks for leftovers. */
+static void ns_unbind_old(const DroidCfg *c) {
+    static const char *const old[] = { "user", "net" };
+    char d[300], p[320];
+    snprintf(d, sizeof d, "%s/ns", c->run);
+    for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
+        snprintf(p, sizeof p, "%s/%s", d, old[i]);
+        umount2(p, MNT_DETACH | UMOUNT_NOFOLLOW);
+        unlink(p);
+    }
+    rmdir(d);
 }
-static void ns_unbind(const DroidCfg *c) {
-    char dst[300];
-    snprintf(dst, sizeof dst, "%s/ns/user", c->run);
-    umount2(dst, MNT_DETACH);
-    snprintf(dst, sizeof dst, "%s/ns/net", c->run);
-    umount2(dst, MNT_DETACH);
+/* The kernel lets `base` open those two only once the container's first process is Android's init: until its execve it
+ * is a copy of this root launcher, not dumpable. pasta tries once and gives up, so wait for it here, as `base`
+ * itself. 0 when both open; -1 (errno) after ms milliseconds, or at once when the process is gone. */
+static int ns_wait_openable(uid_t base, const char *userns, const char *netns, int ms) {
+    int r = -1, e = 0;
+    if (setresgid((gid_t)-1, base, (gid_t)-1) || setresuid((uid_t)-1, base, (uid_t)-1)) return -1;
+    for (int waited = 0;; waited += 10) {
+        int u = open(userns, O_RDONLY | O_CLOEXEC), n = u >= 0 ? open(netns, O_RDONLY | O_CLOEXEC) : -1;
+        e = errno;
+        if (u >= 0) close(u);
+        if (n >= 0) { close(n); r = 0; break; }
+        if ((e != EACCES && e != EPERM) || waited >= ms) break;
+        struct timespec ts = { 0, 10000000 };
+        nanosleep(&ts, NULL);
+    }
+    if (setresuid((uid_t)-1, 0, (uid_t)-1) || setresgid((gid_t)-1, 0, (gid_t)-1)) return -1;
+    errno = e;
+    return r;
 }
 /* Android 13's netd can't attach eth0 to its network without its BPF programs (networkAddInterface -> EINVAL),
  * so the per-network routing tables stay empty and every socket gets "network unreachable". Until BPF works in
@@ -1098,22 +1113,22 @@ static int net_fixup(pid_t pid) {
 }
 
 static pid_t start_pasta(const DroidCfg *c, pid_t pid) {
-    char d[300], u[320], n[320], ids[32];
-    snprintf(d, sizeof d, "%s/ns", c->run);
-    if ((mkdir(d, 0755) && errno != EEXIST) || ns_bind(c, pid, "user") || ns_bind(c, pid, "net")) {
-        logf_("namespaces for pasta: %s", strerror(errno));
-        return -1;
-    }
-    snprintf(u, sizeof u, "%s/user", d);
-    snprintf(n, sizeof n, "%s/net", d);
+    char u[64], n[64], ids[32];
+    if (droid_pasta_ns(u, sizeof u, pid, "user") || droid_pasta_ns(n, sizeof n, pid, "net")) return -1;
     snprintf(ids, sizeof ids, "%u:%u", (unsigned)c->base, (unsigned)c->base);
     pid_t p = fork();
     if (p == 0) {
+        signal(SIGTERM, SIG_DFL);                       /* on_term only sets a flag: a stop must end the wait below */
+        signal(SIGINT, SIG_DFL);
         cgroup_put("lordos-net-android.scope", 0);
         int nul = open("/dev/null", O_RDONLY);
         if (nul >= 0) dup2(nul, 0);
         const char *argv[DROID_PASTA_ARGS];             /* out only, gateway never the host's loopback (plan.c) */
         if (droid_pasta_argv(argv, DROID_PASTA_ARGS, ids, u, n) < 0) _exit(127);
+        if (ns_wait_openable(c->base, u, n, 30000)) {
+            logf_("network: the container's namespaces can't be opened for pasta: %s", strerror(errno));
+            _exit(126);
+        }
         execv("/usr/bin/pasta", (char *const *)argv);
         _exit(127);
     }
@@ -1256,6 +1271,7 @@ int droid_run(DroidCfg *c) {
     if (chown(c->data, c->base + DROID_HOST_AID, c->base + DROID_HOST_AID) || chmod(c->data, 0771))
         FAIL("%s: %s", c->data, strerror(errno));
     if (c->render[0] && render_setup(c)) FAIL("no GPU for Android");
+    ns_unbind_old(c);
     if (droid_leftover_mounts(c, 1) > 0) logf_("mounts from an earlier start are still on the host (a reboot clears them)");
     char props[2048];
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
@@ -1378,7 +1394,11 @@ int droid_run(DroidCfg *c) {
         /* every finished worker now, not one child a pass: a stale count would answer "busy" */
         for (int i = 0; i < CTL_WORKERS; i++)
             if (ctl_w[i] > 0 && waitpid(ctl_w[i], NULL, WNOHANG) == ctl_w[i]) { ctl_w[i] = -1; ctl_n--; }
-        if (w == pasta && pasta > 0) { logf_("pasta exited"); pasta = -1; }
+        if (w == pasta && pasta > 0) {
+            logf_("pasta exited (%d)%s", WIFEXITED(ws) ? WEXITSTATUS(ws) : -WTERMSIG(ws),
+                  stop_req ? "" : ": Android has no network until its next start");
+            pasta = -1;
+        }
         if (w == recv && recv > 0) {
             recv = -1;
             if (WIFEXITED(ws) && WEXITSTATUS(ws) == 4 && !stop_req) {
@@ -1492,7 +1512,6 @@ int droid_run(DroidCfg *c) {
     }
     snprintf(p, sizeof p, "%s/pulse/native", c->run);
     unlink(p);
-    ns_unbind(c);
     logf_("peak memory %ld MiB", cgroup_read("android", "memory.peak") / 1048576);
     snprintf(p, sizeof p, "%s/state", c->run);
     unlink(p);
@@ -1509,7 +1528,6 @@ int droid_run(DroidCfg *c) {
 fail:
     if (C > 0) { kill(C, SIGKILL); waitpid(C, NULL, 0); }
     if (snd > 0) { kill(snd, SIGKILL); waitpid(snd, NULL, 0); }
-    ns_unbind(c);
     if (pasta > 0) { kill(pasta, SIGKILL); waitpid(pasta, NULL, 0); }
     if (close_wr >= 0) close(close_wr);
     for (int i = 0; i < DROID_INPUT_FIFOS; i++) if (input_hold[i] >= 0) close(input_hold[i]);

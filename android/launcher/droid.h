@@ -83,6 +83,10 @@ int droid_gralloc_ok(const char *g);               /* the gralloc HALs Waydroid'
  * entries, NULL-terminated, pointing into ids/userns/netns. Returns the count, or -1. */
 #define DROID_DNS_ADDR    "169.254.0.53"
 #define DROID_PASTA_ARGS  40
+/* Where pasta finds the container's "user" or "net" namespace: /proc/<pid>/ns/<ns>, pid the container's first process on
+ * the host. Only there: Debian's AppArmor profile for pasta lets it read /proc/<a number>/ns/{net,user} and no path of
+ * ours. 0 or -1 */
+int droid_pasta_ns(char *out, size_t n, pid_t pid, const char *ns);
 int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char *userns, const char *netns);
 
 /* Mount propagation (docs/ANDROID.md §9.2). Every mount in the container's namespace is private before Android starts:
@@ -355,8 +359,8 @@ int droid_run(DroidCfg *c);
  * seed 0 (ctl's locale=): persist.sys.locale and system_locales. seed 1 (start --locale, once Android is ready):
  * system_locales only, and only when droid_locales_unset. 0 done or nothing to do, 1 failed. */
 int droid_locale_apply(pid_t pid, const char *tag, int seed);         /* the supervisor: builds the container, waits, cleans up */
-/* Host mounts left under the person's Android data or run directory (none once Android has stopped: the nsfs binds
- * for pasta are removed by then). Each one is logged when report is set. Returns the count, or -1. */
+/* Host mounts left under the person's Android data or run directory (none, whether Android runs or
+ * not). Each one is logged when report is set. Returns the count, or -1. */
 int droid_leftover_mounts(const DroidCfg *c, int report);
 
 /* received.c: moves what Android apps shared with "LordOS" (LordOSShareTarget's outbox) into ~/Android/Received/, as
