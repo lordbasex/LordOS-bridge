@@ -417,7 +417,13 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   if `LORDOS_ANDROID_KEYS` is set or a key directory is readable to it. It produces an unsigned
   `target-files` zip plus `otatools.zip`. The signing user (`lordos-sign`, keys in `/home/lordos-sign/keys`, 0700) runs
   `sign.sh`.
-- **The signing user lives in its own VM** (maintainer's decision, 2026-12-23), a local QEMU/KVM guest on his PC used
+- **How build 26 (`17.0+b26`, the first release) was signed.** On 2026-12-23 the maintainer decided not to use the VM
+  described below: the keys were made and the image was signed on the maintainer's PC, with the reviewed `make-keys.sh` and
+  `sign.sh` (commit 9eb3459) and the tools user's `otatools.zip`. Signing ran as the same user that builds, so the rule of
+  two users did **not** hold for this build. The keys are to move into an encrypted volume, open only while signing.
+  `sign.sh` ran all of its checks and they passed. The SHA-256 fingerprints of the public certificates are in
+  `image/lordos-android/signing/b26-fingerprints.txt`.
+- **The signing user lives in its own VM** (prepared on 2026-12-23, not used so far), a local QEMU/KVM guest on his PC used
   for nothing else. The build user, the desktop and the tools user are on the host; the keys exist only inside the
   guest's disk.
   - Debian 13 from the netinst image, checked against Debian's CD signing key. The root filesystem is on LUKS, with no
