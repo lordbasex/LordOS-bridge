@@ -323,8 +323,34 @@ git add manifests/$BASE.pinned.xml && git commit -s   # after reading it (remote
                               # raw ext4 copies + BUILD-RECORD.txt + SHA256SUMS in
                               # $DIST/<base>-userdebug-<date>-b<N>-TEST (N: the image build number, below)
 ./build-host.sh test-boot     # VM 148 lbr-droid: tests/boot-check.sh under /tmp/lbr-droid.lock
+./build-host.sh release       # the user (release) build, UNSIGNED, for sign.sh (§6); see "Release builds" below
 ./build-host.sh status        # steps, durations, disk, running scopes, load
 ```
+
+- **Release builds** (`build-host.sh release`, 2026-12-22). `build.sh build` under this script's limits:
+  `lunch …-user`, `target-files-package`, `otatools-package`, into its own output folder (`$TOP/out-user`; the
+  userdebug build's `out/` stays as it is) and `$DIST/<base>-<day>-b<N>/`, with no `-TEST`: `unsigned-target_files.zip`,
+  `otatools.zip` (reference only, §6), `manifest.xml`, `SOURCES.txt`, `CHECKS.txt`, `unsigned.sha256` and
+  `BUILD-RECORD.txt`. The build's user, host and number are fixed names (`lordos`, `lordos-android`, `<day>.<N>`), so the
+  image says nothing about the machine or the person who built it. What must hold before the target-files gets the
+  name `sign.sh` takes (`recipe.sh`, tests in `tests/test_release_gate.py`):
+  1. **The recipe is a commit.** Changed, staged, untracked and hidden files under `image/lordos-android` are refused,
+     and so are ignored files under `patches/` and `device/` except the generated wallpaper. The build then runs from
+     a `git archive` export of `HEAD` in `$BUILD_ROOT/recipe/`, and the record names that commit and hashes those files.
+  2. **The source tree is the pin plus our patches** (`check-source-tree.py`, before the build and again after it).
+     The files each project must have are worked out from the pinned commit, Waydroid's patches in `vendor/extra`'s pinned
+     commit and ours, in a scratch repository, and every file in the tree is compared with that list by its raw bytes,
+     mode and link target. A file nothing accounts for fails, wherever it is.
+  3. **The result is a release build** (`tests/check-user-build.py`): type `user` in every partition, not debuggable, adb
+     off by default and asking for authorization, no debug-only file (`su`, `remount`, our TEST log buffer), no
+     boot-check probe, the image build number, microG's gate not preset, and no APK or APEX that
+     `sign.sh` has no key of ours for. Until it passes the zip is called `unsigned-target_files.zip.unchecked`; a refused one
+     is removed. `sign.sh` runs the same check on its own copy before it needs any key.
+
+  **What this does not protect against:** a compromised build user. Whoever runs the build can edit the check, the git
+  objects it reads, the files between its two runs, the compiler's output or the finished zip. The checks catch what a
+  person or a tool left behind by mistake; trust assumption 2 (§6) stays as it is until a second, independent build
+  can be compared with this one.
 
 - **Image build number** (2026-12-20). Every image carries LordOS's own build number and day in its product
   partition: `ro.lordos.image.build` and `ro.lordos.image.date` (`lordos_android_x86_64.mk`, from the
@@ -389,15 +415,35 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
 - **Two users on the build host.** The build user (`build.sh`) runs the whole fetched Android tree (its build
   scripts, Waydroid's `apply-waydroid-patches`, prebuilt tools) and **never has the keys**: `build.sh` refuses to run
   if `LORDOS_ANDROID_KEYS` is set or a key directory is readable to it. It produces an unsigned
-  `target-files` zip plus `otatools.zip`. The signing user (`lordos-sign`, keys in `/home/lordos-sign/keys`, 0700,
-  ideally on an encrypted volume mounted only while signing) runs `sign.sh`. A separate signing VM is stronger
-  still and is the recommendation once the release process is set; the same scripts work there.
+  `target-files` zip plus `otatools.zip`. The signing user (`lordos-sign`, keys in `/home/lordos-sign/keys`, 0700) runs
+  `sign.sh`.
+- **The signing user lives in its own VM** (maintainer's decision, 2026-12-23), a local QEMU/KVM guest on his PC used
+  for nothing else. The build user, the desktop and the tools user are on the host; the keys exist only inside the
+  guest's disk.
+  - Debian 13 from the netinst image, checked against Debian's CD signing key. The root filesystem is on LUKS, with no
+    swap. `/boot` (kernel, initramfs and GRUB) is not encrypted. The person types the user's password and the disk
+    passphrase in the installer; neither is in the preseed file.
+  - The installer is the only run with a network (QEMU user networking). Keys and signing run with `-nic none`, and the
+    guest script refuses to go on if any interface other than `lo` exists. No guest agent, shared folder, ssh, clipboard
+    channel, QEMU monitor, snapshot or saved state; `dump-guest-core=off`, no core dumps, and the VM's memory is never
+    swapped by the host (`MemorySwapMax=0`).
+  - Inputs come on a read-only disk: the unsigned target-files and its records, the tools user's `otatools.zip` with its
+    hash, and this repository as a git bundle at one commit. The guest compares the zip, the otatools and the commit with
+    values installed in it, or asks the person to compare them with the guide of a newer version.
+  - Outputs leave on a second disk: the two images, `SHA256SUMS`, `INPUTS`, the public fingerprints, the log, and the
+    keys' backup, encrypted (AES-256, PBKDF2 with 600,000 rounds) and compared with the keys after being opened again.
+    Guest and host both refuse the disk if it holds any other file, and the guest looks for lines of the private keys in
+    every file on it.
+  - **What it doesn't protect against:** a compromised host while the VM runs or before it. Whoever controls the
+    maintainer's account or root can read the guest's memory, see what is typed in the terminal, or change `/boot` or the
+    inputs. While the VM is off, its disk is useless without the passphrase. A separate computer that never has a network is
+    stronger.
 - **Keys** (`keys/make-keys.sh`, openssl only, no code from the Android tree): RSA-4096 APK keys `releasekey`,
   `platform`, `shared`, `media`, `networkstack`, `sdk_sandbox`, `bluetooth`, `nfc` (the NFC APEX's APK), private parts encrypted PKCS#8
   (AES-256) under one passphrase typed at the prompt; and for **every APEX the build lists** in
   `META/apexkeys.txt`, a container key (same form) and an AVB payload key (`.pem`; avbtool needs it unencrypted, so
-  it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), never copied to the
-  maintainer's machine or another host; the SHA-256 fingerprints are printed and go into this document after the
+  it relies on the 0700 directory and the encrypted volume). Never committed (`.gitignore`), and outside the
+  signing VM they exist only in the encrypted backup; the SHA-256 fingerprints are printed and go into this document after the
   first build. Backups (encrypted, offline) are the maintainer's call; losing the platform key forces a `/data` wipe.
 - **`sign.sh <dist dir> <base>`** (signing user only) treats everything from the build side as data, never as code:
   - **Tools:** `sign_target_files_apks`, `avbtool` and `img_from_target_files` come from the signing side's own
@@ -407,6 +453,9 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
     0700 directory). A tools zip inside the build's dist directory is refused. The build's own `otatools.zip` is
     never run. The passphrase file sits in a private tmpfs directory, is read only by these trusted tools, and is
     deleted as soon as signing ends.
+  - **A release build only:** `tests/check-user-build.py` runs on the private, sanitized copy before a key is looked for
+    or the passphrase asked, so a userdebug build, a preset debug property, a test probe or a presigned app stops here
+    whatever the build side said.
   - **No TOCTOU:** the unsigned target-files and the tools are copied into a private work directory (mode 0700, in
     the signing user's home) first. Signing, verification and image creation use only those copies, and the
     build's dist directory is only read. Zips are extracted by a small Python extractor that refuses `..` and
@@ -520,6 +569,20 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   `LORDOS_ANDROID_SIGNING=target-files` (the normal path, signed later by `sign.sh`) or `inline` with every base key
   present in `LORDOS_ANDROID_KEYS`. There is no silent fallback to the AOSP test keys. `userdebug`/`eng` builds may
   use test keys and are never published.
+- **The signing side's `otatools`** come from `build.sh otatools`, run by a third user (`lordos-tools`) that is neither the
+  build user nor the signing user, in its own source tree: `sync`, `patch`, `otatools`. It runs the same recipe and
+  source-tree checks and writes `$DIST/otatools-<base>/otatools.zip`. The signing user copies that file and records its
+  sha256 in `trusted/otatools-<base>.sha256`.
+- **Rehearsals of the first 24.0 user build (b26).** Without keys (2026-12-22): sanitizing, the release check, the
+  releasetools' own repacking, flattening the 41 APEXes, building both images and the file, owner, mode and capability
+  comparisons (7,952 entries of `system.img`), in about 10 min with 20 GB of work files. With throwaway
+  keys (2026-12-23), in a test copy of the signing VM, from a fresh install to the collected output: 105 keys, the
+  encrypted backup reopened and compared, 123 APK/APEX signers and 41 payload keys checked, images compared, no key on
+  the output disk. Creating the keys took 40 s and `sign.sh` 21 min. The TEST-signed image (`release-keys`) boots in the
+  local VM. Its keys, images and VM were deleted, and nothing signed with them was published. Android 17's
+  releasetools pack with the host's `zip`, so `sign.sh` checks for it, for `unzip` and for `java` first. Their otatools
+  also bring an `apksigner` whose output differs from Debian's; `sign.sh` calls Debian's by its path (the first complete
+  attempt read every APK as unsigned and stopped, as it should).
 - **Remaining trust assumptions** (accepted, written down):
   1. The pinned manifest is the root of trust. Whoever reviews and commits `manifests/<base>.pinned.xml` vouches
      for the sources. Both the image and the signing side's `otatools` are built from them, so a malicious
@@ -527,7 +590,8 @@ Signing **fails closed** and the keys never sit where fetched code runs unprotec
   2. The build user decides what goes into the image. `sign.sh` checks who signed what, not what the code does. A
      compromised build user can produce a harmful image that verifies and gets our signature; only review and
      a reproducible rebuild (a second, independent build of the same pin compared file by file, planned) catch
-     that.
+     that. The recipe, source-tree and result checks of `build-host.sh release` (§5.1) run as that same user: they stop
+     mistakes, not that user.
   3. The trusted `otatools` hash is only as good as how it was recorded: from a build on the signing VM or by a
      user with no access to the build user's files, never copied from the build's dist directory.
   4. `apksigner` (Debian's package, sandboxed) and `openssl` parse untrusted APKs and certificates during
@@ -744,6 +808,8 @@ Every `patches/lineage-23.2/` patch has a `patches/lineage-24.0/` copy, made on 
 | system/core 0002 ashmem readlink EPERM | rewritten: Android 17 has no `has_memfd_support()`; memfd is chosen by `use_memfd()` (`sys.use_memfd`). On EPERM with memfd in use, the name check is skipped and the new seal check (b/498720726: `F_GET_SEALS`, sealed against grow and shrink) decides, which is stricter than 23.2's "assume memfd" |
 | device/waydroid 0001–0002, hardware/waydroid 0001–0012, llvm-project 0001, mesa3d 0001 | unchanged: same Waydroid and upstream pins as 23.2 |
 | system/core 0004 metadata tmpfs | context moved; placement checked (first `on early-init` in init.rc) |
+| system/core 0006 (new, 2026-12-22) | our 24.0 port of Waydroid's system/core 0021 (`waydroid-preinit` first) had landed in the wrong function, and `argv` does not exist there. Only the ramdisk's and recovery's init compile that file and only `target-files-package` builds them, so the first user build found it; the block is back at the start of `FirstStageMain`. `system.img` and `vendor.img` do not change |
+| vendor/extra 0001, external/mesa3d 0002 (new, 2026-12-22) | `target-files` packs the whole staging folder, while the TEST images hold only the build's file list. Four files are made outside that list: an empty `etc/permissions/pc.xml` (Waydroid's init then mounts the real one over it and Android declares `android.hardware.type.pc`), Mesa's two `*_drv_video.so` links (VA-API decoding) and a stamp. The first user image had them and no TEST image ever did, so the two patches stop making them: what was tested is what is released. Turning on the PC feature or VA-API is a separate change, with its own tests |
 | system/bpf 0001 | rewritten: `bpfloader.rs` builds its program list at run time (`get_file_vec`); same rule (no bpffs: no panic) |
 | DnsResolver 0001 | rewritten: Android 17 calls `ADnsHelper_init()` in the `DnsProxyListener` constructor and aborts on any error. On ENOENT (no BPF maps) it now logs once and `isUidNetworkingBlocked` answers "not blocked", as on 23.2. Fuzz had put the 23.2 hunk into the wrong function |
 | system/apex 0001 flattened payloads | `apex_database.cpp` now resolves mounts from a `MountInfo`; the flattened check stays after the temp-mount check (fuzz had moved it before) |
@@ -846,6 +912,17 @@ itself is not in the chain.)
 Single runs with mixed boot-check options (`--early`, `--locale`, `--multiwin`): the same 23.2 image took 47.7 s and
 40.5 s, a spread as wide as any gap between the images, so the table shows no measured difference between 16 and 17
 once 24.0's network stack stopped crash-looping (build 11's 64 s).
+
+**First user build, 2026-12-22 (build 26, unsigned).** Made by `build-host.sh release` (§5.1). In a local headless VM
+(software rendering) it boots in about 20 s on a fresh `/data`, and boot-check passes with microG's gate off (microG keeps its
+own certificate) and on (only its two packages show Google's). In the fresh run one case failed: "crash three times with another
+app open", where the composer asked the host to raise the other app twice after an empty `SystemDialog` window; it passed
+in the next two runs and in 12 of 12 repeats, and b25b showed the raises in 2 of 12 repeats, so it is an open composer
+problem, not one of the user build. `ro.debuggable=0`, `adbd` is stopped and
+`adbroot_service` answers that adb root is not supported; its idle daemon is still in the image. boot-check runs on a
+user build because it enters the container as root (`lord-droid shell`), not through adb. What a user build can't do:
+`adb root`, `remount`, `run-as` and debuggers on release apps, `strace`, `sqlite3`, `procmem` and the other debug-only
+tools, and the 8 MiB log buffer (long cases can lose old log lines). `build-host.sh swap` works on TEST images only.
 
 **Not covered yet on 24.0.** The sound and microphone cases skip on the test VM (no ShareProbe.apk there and no
 sound server in its session), so ALSA 0001 is unverified on 24.0 until QA on a real LordOS. The task HAL codes:

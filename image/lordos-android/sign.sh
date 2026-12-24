@@ -37,7 +37,7 @@ OTATOOLS=${OTATOOLS:-$SIGNHOME/otatools/$BASE/otatools.zip}
 OUTROOT=${OUTROOT:-$SIGNHOME/out}
 BASE_KEYS="releasekey platform shared media networkstack sdk_sandbox bluetooth nfc"
 die() { echo "sign.sh: $*" >&2; exit 1; }
-for t in apksigner bwrap debugfs python3; do command -v $t >/dev/null || die "missing $t (Debian: apksigner, bubblewrap, e2fsprogs, python3)"; done
+for t in apksigner bwrap debugfs java python3 unzip zip; do command -v $t >/dev/null || die "missing $t (Debian: apksigner, bubblewrap, e2fsprogs, openjdk-21-jre-headless, python3, unzip, zip)"; done
 case $BASE in *[!A-Za-z0-9._-]*) die "bad base name" ;; esac
 
 me=$(id -un)
@@ -81,6 +81,9 @@ echo "input unsigned target-files sha256 $UNSIGNED_SHA (content is checked after
 # rewritten with the tool keys forced to trusted names, no releasetools.py, no sign_tool, no IMAGES/.
 python3 -I "$HERE/signing/sanitize_target_files.py" "$HERE/signing/misc_info.allow" "$WORK/unsigned.zip" "$WORK/clean.zip"
 rm -f "$WORK/unsigned.zip"
+# A user build that says so in every property, with no debugging, adb root or test probe, and no signer the steps below
+# would leave alone. build.sh checks the same; this is the check that counts (our copy, our script, before any key).
+python3 -I "$HERE/tests/check-user-build.py" "$WORK/clean.zip" || die "not a release build; nothing was signed"
 
 # Extract zips without creating links, following one, or leaving the target directory (signing/extract_zip.py).
 extract() { python3 -I "$HERE/signing/extract_zip.py" "$1" "$2"; }
@@ -158,9 +161,11 @@ done > "$ours"
 TF=$REF/tf
 extract "$REF/signed.zip" "$TF"
 bad=0 count=0
+# (Debian's apksigner by its full path: Android 17's otatools bring their own, first in the sandbox's PATH, which prints
+# "V3.0 Signer:" instead of "Signer #1", so every APK read as unsigned in the first 24.0 signing, 2026-12-23)
 while IFS= read -r -d '' f; do
     count=$((count + 1))
-    digest=$(sandboxed "$(new_scratch)" --ro "$TF" apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+    digest=$(sandboxed "$(new_scratch)" --ro "$TF" /usr/bin/apksigner verify --print-certs "$f" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
     if [ -z "$digest" ] || ! grep -qx "$digest" "$ours"; then
         echo "NOT OURS: ${f#"$TF"/} (${digest:-unsigned})" >&2; bad=1
     fi
@@ -200,7 +205,8 @@ echo "verified: $count APK/APEX files and ${#APEXES[@]} APEX payload keys are ou
 # shell then checks that its zip is the verified one plus payload trees and their fs_config lines, nothing else.
 s=$(new_scratch)
 put_file "$REF/signed.zip" "$s/signed.zip"
-sandboxed "$s" python3 -I "$HERE/signing/flatten_target_files.py" "$s/signed.zip" "$s/flat.zip" "$TOOLS"
+# (--ro: every sandbox hides the signing home, and this checkout usually is in it)
+sandboxed "$s" --ro "$HERE/signing" python3 -I "$HERE/signing/flatten_target_files.py" "$s/signed.zip" "$s/flat.zip" "$TOOLS"
 take_file "$s/flat.zip" || die "no flattened target-files"
 put_file "$s/flat.zip" "$REF/flat.zip"
 python3 -I "$HERE/signing/check_flattened.py" zip "$REF/signed.zip" "$REF/flat.zip" \

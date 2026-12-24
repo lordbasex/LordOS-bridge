@@ -12,12 +12,13 @@
 # linked back with .gnu_debuglink. Lintian runs if it is installed.
 #
 # Version: LB_VERSION of src/main.c, plus --suffix for test builds (0.0.2+ws233). --lordos-min sets the lower bound
-# of Depends: lordos (see control.in). Needs make, a C compiler, dpkg-dev (dpkg-buildflags, dpkg-shlibdeps), binutils.
+# of Depends: lordos (see control.in; default 0.8.10.3: a test build against an earlier LordOS test build passes its
+# own, e.g. --lordos-min 0.8.10.2+ws262). Needs make, a C compiler, dpkg-dev (dpkg-buildflags, dpkg-shlibdeps), binutils.
 set -eu
 umask 022
 
 SUFFIX=
-LORDOS_MIN=0.8.10.1+ws233
+LORDOS_MIN=0.8.10.3
 REV=HEAD
 DEBUG_DIR=
 while [ $# -gt 1 ]; do

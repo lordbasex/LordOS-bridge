@@ -16,12 +16,16 @@
 #                                            one lowercase letter after them, 8 characters at most (26, 25b), carried in
 #                                            the image as ro.lordos.image.build with the day as ro.lordos.image.date
 #                                            (LordOS's Settings > Android: "Android 17 · LordOS (build 26)")
+#   BASE=lineage-24.0 ./build.sh otatools    m otatools-package only -> $DIST/otatools-<base>/otatools.zip and its sha256:
+#                                            for the tools user of docs/ANDROID-IMAGE.md §6 (its own tree, no keys)
 #
+# On the maintainer's PC a release build runs through build-host.sh release, which puts it under the resource limits.
 # The otatools.zip in the dist dir is for reference only; sign.sh never runs it (it uses the signing side's own).
 # BASE: lineage-20 (patch-validation only), lineage-23.2, lineage-24.0 (our port of Waydroid's 23.2 line, fragments from
 # lordbasex/android_vendor_waydroid; see docs/ANDROID-IMAGE.md §11).
 # Environment: TOP (default /srv/lordos-android/src-$BASE), DIST (default /srv/lordos-android/dist),
-# LORDOS (LordOS checkout for branding), JOBS (default nproc).
+# LORDOS (LordOS checkout for branding), JOBS (default nproc), OUT_DIR (Android's own variable, default $TOP/out: another
+# output folder, e.g. to keep a userdebug tree's incremental build while a user build runs).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=${BASE:-lineage-23.2}
@@ -38,6 +42,8 @@ case $BASE in
 esac
 
 die() { echo "build.sh: $*" >&2; exit 1; }
+# shellcheck source=recipe.sh
+. "$HERE/recipe.sh"
 need() { command -v "$1" >/dev/null || die "missing: $1"; }
 
 preflight() {
@@ -94,7 +100,9 @@ sync() {
     if grep -E '<project ' "$PINNED" | grep -vqE 'revision="[0-9a-f]{40}"'; then
         die "$PINNED has a project without a commit SHA"
     fi
-    cd "$TOP"
+    mkdir -p "$TOP" && cd "$TOP"
+    # a new tree (a tools user's, a dedicated release tree): only the manifest repository; the pin decides the rest
+    [ -d .repo ] || repo init -u https://github.com/LineageOS/android.git -b "$LOS_BRANCH" --git-lfs --depth=1
     rm -rf .repo/local_manifests      # the pinned manifest is complete; fragments would duplicate projects
     # The pin becomes the checkout's active manifest (not `repo sync -m`, which is for that one run): later repo
     # commands, such as `repo info` in Waydroid's apply-patches.sh, must know the Waydroid projects too.
@@ -210,17 +218,16 @@ apply_stack() {
     done
 }
 
-build() {
-    local ib=${IMAGE_BUILD:-}
-    [[ $ib =~ ^[0-9]+[a-z]?$ ]] && [ ${#ib} -le 8 ] \
-        || die "IMAGE_BUILD='$ib': the image's build number is required (digits, at most one lowercase letter, 8 characters at most)"
-    "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
-    copy_device
-    mesa_tools
+# lunch for the user build; every variable the build reads is set here
+lunch_user() {
     cd "$TOP"
-    set +u; source build/envsetup.sh >/dev/null; set -u
+    # (envsetup.sh's functions, lunch and m included, read variables that are not set: -u stays off after this)
+    set +u; source build/envsetup.sh >/dev/null
     # Signing happens only in sign.sh; BoardConfig.mk refuses a user build that does not say so.
     export LORDOS_ANDROID_SIGNING=target-files
+    # The build's user and host names go into ro.build.user/ro.build.host and, with no BUILD_NUMBER, into every
+    # fingerprint ("eng.<user>"): fixed names, so an image says nothing about the machine it was built on.
+    export BUILD_USERNAME=lordos BUILD_HOSTNAME=lordos-android
     local aosp_target_release=""
     [ -f vendor/lineage/vars/aosp_target_release ] && source vendor/lineage/vars/aosp_target_release
     # Android 14+ lunch takes <product>-<release>-<variant> (LineageOS 20 still takes <product>-<variant>)
@@ -228,25 +235,72 @@ build() {
     # LineageOS turns on its board config (kernel variables its soong modules need) only for products named
     # lineage_*; ours is not, so say it is a Lineage build of this device.
     export LINEAGE_BUILD=lordos_android_x86_64
+}
+
+# Soong's otatools-package (Android 16 on); older trees left otatools.zip in $OUT
+find_otatools() {
+    local ota=$OUT/otatools.zip
+    [ -f "$ota" ] || ota=$(ls -t "${OUT_DIR:-out}"/soong/.intermediates/build/make/tools/otatools_package/otatools-package/*/gen/otatools.zip 2>/dev/null | head -1)
+    [ -n "$ota" ] && [ -f "$ota" ] || die "no otatools.zip (neither \$OUT nor Soong's otatools-package)"
+    printf '%s\n' "$ota"
+}
+
+# The signing side's tools (§6), built by a user that is neither the image's build user nor the signing user
+otatools() {
+    local t0 out ota
+    recipe_require "$HERE" || die "the signing side's tools are built from a committed recipe"
+    copy_device
+    mesa_tools
+    source_check
+    lunch_user
+    t0=$(date +%s)
+    m -j"$JOBS" otatools-package
+    echo "build time: $(( ($(date +%s) - t0) / 60 )) min"
+    ota=$(find_otatools)
+    out=$DIST/otatools-$BASE
+    mkdir -p "$out"
+    cp "$ota" "$out/otatools.zip"
+    (cd "$out" && sha256sum otatools.zip | tee otatools.sha256)
+    echo "otatools in $out"
+}
+
+# The tree is the pin plus Waydroid's and our patches, project by project, and nothing else (check-source-tree.py)
+source_check() {
+    python3 -I "$HERE/check-source-tree.py" --base "$BASE" --jobs "$JOBS" ${1:+--report "$1"} "$TOP" "$HERE" \
+        || die "the source tree is not the reviewed pin plus our patches (see above); use a tree of its own for releases"
+}
+
+build() {
+    local ib=${IMAGE_BUILD:-}
+    [[ $ib =~ ^[0-9]+[a-z]?$ ]] && [ ${#ib} -le 8 ] \
+        || die "IMAGE_BUILD='$ib': the image's build number is required (digits, at most one lowercase letter, 8 characters at most)"
+    recipe_require "$HERE" || die "a release is built from a committed recipe"
+    "$HERE/bootanimation/make-bootanimation.sh" "$LORDOS"
+    copy_device
+    mesa_tools
+    source_check
+    lunch_user
     # the image's own build number and day (lordos_android_x86_64.mk)
     export LORDOS_IMAGE_BUILD=$ib LORDOS_IMAGE_DATE
     LORDOS_IMAGE_DATE=$(date +%Y%m%d)
-    local t0 out
+    export BUILD_NUMBER=$LORDOS_IMAGE_DATE.$ib
+    local t0 out ota
     t0=$(date +%s)
-    m -j"$JOBS" target-files-package otatools-package
+    # (-k: a long build names every error it has, not only the first; it still fails)
+    # (once more after a failure: the linker crashed once on a host tool, 2026-12-22, and linked the same inputs five times
+    # in a row afterwards. An error in the sources fails again.)
+    m -k -j"$JOBS" target-files-package otatools-package || m -k -j"$JOBS" target-files-package otatools-package
     echo "build time: $(( ($(date +%s) - t0) / 60 )) min"
     out=$DIST/$BASE-$LORDOS_IMAGE_DATE-b$ib
     mkdir -p "$out"
-    cp "$(ls -t "$OUT"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip | head -1)" "$out/unsigned-target_files.zip"
-    # boot-check's probes (org.lordos.test.*) are installed into a test /data only, never built into an image
-    python3 -I "$HERE/tests/check-no-test-apps.py" "$out/unsigned-target_files.zip" \
-        || { rm -f "$out/unsigned-target_files.zip"; die "a test probe is in the release build"; }
-    # Android 16 builds otatools-package with Soong; older trees left otatools.zip in $OUT
-    local ota="$OUT/otatools.zip"
-    [ -f "$ota" ] || ota=$(ls -t out/soong/.intermediates/build/make/tools/otatools_package/otatools-package/*/gen/otatools.zip 2>/dev/null | head -1)
-    [ -n "$ota" ] && [ -f "$ota" ] || die "no otatools.zip (neither \$OUT nor Soong's otatools-package)"
+    # again, now that everything was read: nobody edited the tree while it was being built
+    source_check "$out/SOURCES.txt"
+    # what the tree really holds (Waydroid's commits included), not a copy of the pin
+    (cd "$TOP" && repo manifest -r --no-local-manifests -o "$out/manifest.xml") || die "repo manifest -r failed"
+    gate_target_files "$HERE" "$(ls -t "$OUT"/obj/PACKAGING/target_files_intermediates/*-target_files*.zip | head -1)" "$out" "$ib" \
+        || die "not a release candidate"
+    ota=$(find_otatools)
     cp "$ota" "$out/otatools.zip"
-    cp "$PINNED" "$out/manifest.xml"
     (cd "$out" && sha256sum unsigned-target_files.zip otatools.zip > unsigned.sha256)
     echo "unsigned target-files in $out; the signing user runs: sign.sh $out $BASE"
 }
@@ -258,5 +312,6 @@ case ${1:-} in
     copy-device) copy_device ;;
     mesa-tools) mesa_tools ;;
     build) preflight; build ;;
-    *) echo "usage: $0 bootstrap|sync|patch|build" >&2; exit 2 ;;
+    otatools) preflight; otatools ;;
+    *) echo "usage: $0 bootstrap|sync|patch|build|otatools" >&2; exit 2 ;;
 esac

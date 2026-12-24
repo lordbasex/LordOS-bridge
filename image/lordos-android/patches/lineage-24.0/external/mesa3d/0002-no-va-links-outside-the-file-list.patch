@@ -1,0 +1,29 @@
+From: Federico Pereira <lord.basex@gmail.com>
+Subject: [PATCH] android: no VA-API driver links in /vendor/lib64
+
+radeonsi_drv_video.so and virtio_gpu_drv_video.so (links to libgallium_dri.so) and a build stamp
+were made in the staging folder, outside the build's file list: the TEST images never had them,
+target-files packs them. Same reason as vendor/extra 0001: video decoding through Mesa's VA-API
+was never tested with our images.
+diff --git a/android/mesa3d_cross.mk b/android/mesa3d_cross.mk
+index 8b0fc35..9cf788f 100644
+--- a/android/mesa3d_cross.mk
++++ b/android/mesa3d_cross.mk
+@@ -324,14 +324,11 @@ endef
+ $(foreach driver,$(BOARD_MESA3D_VULKAN_DRIVERS), $(eval $(call vulkan_target,$(driver))))
+ 
+ ifeq ($(strip $(BOARD_MESA3D_GALLIUM_VA)),enabled)
+-$($(M_TARGET_PREFIX)TARGET_OUT_VENDOR_SHARED_LIBRARIES)/.symlinks.va.timestamp: MESA3D_GALLIUM_DIR:=$(MESA3D_GALLIUM_DIR)
+-$($(M_TARGET_PREFIX)TARGET_OUT_VENDOR_SHARED_LIBRARIES)/.symlinks.va.timestamp: $(MESON_OUT_DIR)/install/.install.timestamp
+-	# Create Symlinks
+-	mkdir -p $(dir $@)
+-	for f in $(MESA3D_GALLIUM_DIR)/dri/*_drv_video.so ; do ln -s -f libgallium_dri.so $(dir $@)/$$(basename $$f) ; done
++# lordos-android: no *_drv_video.so links and no stamp in /vendor/lib64 (see the patch)
++$(MESON_OUT_DIR)/.va.timestamp: $(MESON_OUT_DIR)/install/.install.timestamp
+ 	touch $@
+ 
+-$($(M_TARGET_PREFIX)MESA3D_GALLIUM_BIN): $(TARGET_OUT_VENDOR)/$(MESA3D_LIB_DIR)/.symlinks.va.timestamp
++$($(M_TARGET_PREFIX)MESA3D_GALLIUM_BIN): $(MESON_OUT_DIR)/.va.timestamp
+ 	echo "Build $@"
+ 	touch $@
+ endif

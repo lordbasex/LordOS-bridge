@@ -518,6 +518,7 @@ static int attach_shared(const DroidCfg *c, int m) {
     return r ? -1 : 0;
 }
 
+#define DROID_MATRIX "system/etc/vintf/compatibility_matrix.device.xml"
 /* A copy of one of the image's init files, edited line by line, bound over the original. The image is data:
  * size-capped read, no links followed, only whole lines dropped or replaced. */
 typedef const char *(*LineEdit)(const char *line, size_t len);
@@ -584,6 +585,16 @@ static const char *edit_manifest(const char *l, size_t n) {
                "    </hal>\n"
                "</manifest>\n";
     return NULL;
+}
+
+/* A `user` image compares the kernel with its framework compatibility matrix at every boot (Build.isBuildConsistent;
+ * userdebug images skip it) and, when they don't match, shows "There's an internal problem with your device" over the
+ * first app. libvintf reads the kernel's SELinux policy version from selinuxfs, which the container doesn't have, so
+ * it is always 0 here and the matrix asks for 30. The version it asks for is all that changes: the rest of the check
+ * (manifests against matrices) still runs. */
+static const char *edit_matrix(const char *l, size_t n) {
+    (void)n;
+    return starts(l, "<kernel-sepolicy-version>") ? "        <kernel-sepolicy-version>0</kernel-sepolicy-version>\n" : NULL;
 }
 
 /* A build.prop of the mounted system image (sys), never through a link, at most 64 KiB; its length or -1 */
@@ -691,9 +702,11 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
      * ueventd.rc asking for 128 KiB is bound over it. */
     /* Android 14+ images have no system/etc/init/bpfloader.rc (netbpfload lives in the Tethering APEX;
      * lordos-android's loader copes with a refused bpf(2) by itself), so that edit only applies when the file is there. */
+    int has_mtx = faccessat(sys, DROID_MATRIX, F_OK, AT_SYMLINK_NOFOLLOW) == 0;
     int has_bpfrc = faccessat(sys, "system/etc/init/bpfloader.rc", F_OK, AT_SYMLINK_NOFOLLOW) == 0;
     if (patch_rc(sys, "system/etc/ueventd.rc", c->run, "ueventd.rc", edit_ueventd) ||
-        (has_bpfrc && patch_rc(sys, "system/etc/init/bpfloader.rc", c->run, "bpfloader.rc", edit_bpfloader)))
+        (has_bpfrc && patch_rc(sys, "system/etc/init/bpfloader.rc", c->run, "bpfloader.rc", edit_bpfloader)) ||
+        (has_mtx && patch_rc(sys, DROID_MATRIX, c->run, "compatibility_matrix.xml", edit_matrix)))
         return -1;
     int data = bind_tree(c->data);
     snprintf(p, sizeof p, "%s/waydroid.prop", c->run);
@@ -713,7 +726,12 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         snprintf(p, sizeof p, "%s/bpfloader.rc", c->run);
         bpf = bind_tree(p);
     }
-    if (uev < 0 || bpf == -1) return -1;
+    int mtx = -2;
+    if (has_mtx) {
+        snprintf(p, sizeof p, "%s/compatibility_matrix.xml", c->run);
+        mtx = bind_tree(p);
+    }
+    if (uev < 0 || bpf == -1 || mtx == -1) return -1;
     int man = -2;
     if (c->location) {
         if (patch_rc(ven, "etc/vintf/manifest.xml", c->run, "manifest.xml", edit_manifest)) return -1;
@@ -725,6 +743,7 @@ static int build_mounts(const DroidCfg *c, int userns, int mntns) {
         attach(run, c->root, "/run") || attach(data, c->root, "/data") ||
         attach(prop, c->root, "/vendor/waydroid.prop") || attach(uev, c->root, "/system/etc/ueventd.rc") ||
         (bpf >= 0 && attach(bpf, c->root, "/system/etc/init/bpfloader.rc")) || (wl >= 0 && attach(wl, c->root, "/run/xdg/wayland-0")) ||
+        (mtx >= 0 && attach(mtx, c->root, "/" DROID_MATRIX)) ||
         (man >= 0 && attach(man, c->root, "/vendor/etc/vintf/manifest.xml")) ||
         (snd >= 0 && attach(snd, c->root, DROID_PULSE_DIR "/native")))
         return -1;

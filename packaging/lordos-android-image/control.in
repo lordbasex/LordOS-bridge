@@ -1,0 +1,21 @@
+# The binary package's DEBIAN/control, filled in by build.sh: lines that start with '#' are dropped, @NAME@ is replaced.
+#
+# No Depends: the images are data. lordos-bridge-android says which image versions its lord-droid runs, with
+# Depends: lordos-android-image (>= <first>), lordos-android-image (<< <next major>~), so the two never land in an
+# untested combination. amd64 only: the images are x86_64.
+Package: lordos-android-image
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: LordOS <lord.basex@gmail.com>
+Installed-Size: @INSTALLED_SIZE@
+Section: misc
+Priority: optional
+Homepage: https://lordos.org
+Description: LordOS Bridge: system images for Android apps on LordOS
+ The Android @MAJOR@ system and vendor images that lord-droid (package
+ lordos-bridge-android) mounts read-only for each person's Android
+ container, at /var/lib/lordos/android/images/system.img and vendor.img.
+ Built by LordOS from LineageOS sources.
+ .
+ This package has no maintainer scripts: installing it starts nothing.
+ Android is a trademark of Google LLC.

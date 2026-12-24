@@ -805,6 +805,18 @@ class Sandboxes(unittest.TestCase):
         self.assertIn("refused", p.stdout)
         self.assertEqual(read(os.path.join(ref, "a")), "verified")
 
+    def test_the_recipe_in_the_signing_home_is_visible_where_a_step_runs_it(self):
+        # sandboxed hides the signing home; the first 24.0 rehearsal had this checkout there, and flattening found no script
+        rec = os.path.join(self.home, "LordOS-bridge", "signing")
+        os.makedirs(rec)
+        with open(os.path.join(rec, "x.py"), "w") as f:
+            f.write("print('ran')")
+        p = self.run_sh('sandboxed "$(new_scratch)" --ro "$1" python3 -I "$1/x.py"', rec)
+        self.assertEqual(p.stdout, "ran\n", p.stderr)
+        for line in read(SIGN).splitlines():
+            if line.startswith("sandboxed") and "$HERE/" in line:
+                self.assertIn('--ro "$HERE/signing"', line)
+
     def test_pubkey_sandbox_sees_one_key_and_writes_only_its_scratch(self):
         p = self.run_sh('s=$(new_scratch); pubkey_sandbox "$1" "$s"; take_file "$s/pubkey"; cat "$s/pubkey"', self.payload)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -832,12 +844,14 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual(paths, ["/usr/bin:/bin:/usr/sbin:/sbin"])
         self.assertNotIn("otatools/bin", text)
         self.assertIn('ours=$SAFE/ours', text)
+        # the otatools' own apksigner prints another format, which reads as "unsigned": Debian's, by its path
+        self.assertEqual(re.findall(r"(\S*apksigner) verify", text), ["/usr/bin/apksigner"])
         self.assertNotIn('"$WORK" "$WORK"', text)              # only signing_sandbox (sandbox.sh) binds WORK
         for n, line in enumerate(text.splitlines(), 1):
             code = line.split("#", 1)[0]
             for tool in ("avbtool", "sign_target_files_apks", "add_img_to_target_files", "img_from_target_files",
                          "apksigner verify", "debugfs -R"):
-                if re.search(rf"(^|[\s;(|&]){re.escape(tool)}\b", code):
+                if re.search(rf"(^|[\s;(|&/]){re.escape(tool)}\b", code):
                     self.assertRegex(code, r"(sandboxed|signing_sandbox|pubkey_sandbox)\b", f"sign.sh:{n}: {line}")
 
 
