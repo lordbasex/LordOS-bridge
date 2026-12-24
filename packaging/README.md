@@ -56,8 +56,8 @@ sync rewrites entries an older version wrote with `/usr/bin/waydroid` and remove
 ### Building
 
 ```sh
-packaging/lordos-bridge-android/build.sh <output folder>                       # release: 0.0.4
-packaging/lordos-bridge-android/build.sh --suffix +ws233 <output folder>       # test build: 0.0.4+ws233
+packaging/lordos-bridge-android/build.sh <output folder>                       # release: 0.0.5
+packaging/lordos-bridge-android/build.sh --suffix +ws233 <output folder>       # test build: 0.0.5+ws233
 #   --lordos-min VERSION   Depends: lordos (>= VERSION)     --commit REV   another commit than HEAD
 #   --debug-dir DIR        where lord-droid.debug and lord-droid-wm.debug go
 #                          (default <output>/lordos-bridge-android_<version>_<arch>.debug)

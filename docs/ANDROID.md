@@ -404,6 +404,17 @@ How it is built (docs/ANDROID.md §7, as implemented):
   libwayland). lord-server shows Android's window ("Waydroid", 1280x800) and treats it as a sandboxed client.
 - Network: pasta (`--config-net -I eth0 --dhcp-dns`, IPv4, no port forwards) as the container's base uid. Android's
   DHCP client gets the address, gateway and DNS; `ping f-droid.org` works from inside Android.
+- pasta opens the container's user and network namespaces at `/proc/<pid>/ns/{user,net}`, where `<pid>` is the
+  container's first process: the names Debian's AppArmor profile for pasta (package `passt`,
+  `/etc/apparmor.d/usr.bin.pasta`) lets it read. Up to 0.0.4 the launcher bound those two files under
+  `/run/lordos-android/<uid>/ns`, which the profile refuses ("Couldn't open user namespace: Permission denied"), so
+  **Android had no network wherever Debian's `apparmor` package was installed**. A Debian 13 has it by default; the
+  LordOS image doesn't bring it, but Debian's kernel packages recommend it. Nothing of AppArmor's is changed: pasta
+  runs under Debian's own profile, in enforce mode.
+  The kernel lets the base uid open the two files only once that process is Android's init (until its `execve` it is a
+  copy of the root launcher, not dumpable: about 50 ms on the test VM), so pasta's process waits for that, as the base
+  uid, up to 30 s, before it becomes pasta. The binds are gone, so nothing is mounted under `/run/lordos-android/<uid>`.
+  `tests/droid_net_vm.sh` checks the network and its isolation on a test VM, with AppArmor on or off.
 - The gateway is **not** the host's loopback: pasta's default maps traffic to the gateway address onto the host's
   127.0.0.1, which would let any app reach every service listening there (ssh `-L` forwards, a local LLM server,
   CUPS, debug ports). The launcher passes `--no-map-gw --map-host-loopback none` (`droid_pasta_argv` in
@@ -466,7 +477,7 @@ Privileged steps the prototype needs (each becomes a closed `admin.c` action, do
    had the IPv4 `iptable_*` and `xt_*` modules from the LordOS firewall.
 3. `lord-droid start/stop <uid>` as root (X3): the unit above; `lord-droid run` does, as root: the loop devices and
    idmapped mounts, the private `/dev` nodes, `/var/lib/lordos/android/<uid>/data` (owned by the mapped `system`
-   uid), the uid/gid maps, cgroup delegation, the nsfs bind mounts for pasta, the route rule in the container's
+   uid), the uid/gid maps, cgroup delegation, the namespaces pasta opens (`/proc/<pid>/ns`), the route rule in the container's
    netns. Nothing else on the host changes.
 4. Images root-owned in `/var/lib/lordos/android/images` (X2).
 

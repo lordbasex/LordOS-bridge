@@ -55,7 +55,8 @@ person's Google credentials.
   uinput, no uevents, never a permission change on a host node. Network through `pasta`, so the LordOS firewall sees
   one row "Android" with Allow / Ask / Block; outgoing only, and the gateway is never mapped to the host's loopback
   (`--no-map-gw`, `--map-host-loopback none`), so Android apps can't reach services listening on the host's
-  127.0.0.1; DNS reaches a loopback resolver only through one forwarded address (docs/ANDROID.md). One shared
+  127.0.0.1; DNS reaches a loopback resolver only through one forwarded address (docs/ANDROID.md). Where AppArmor is on, pasta runs under
+  Debian's own profile for it, enforced and unchanged. One shared
   folder (`~/Android`), nothing else of the home folder. Every mount of the container is private (no propagation in
   either direction; checked before Android starts, fail closed), so nothing Android mounts appears in the host's
   mount namespace (docs/ANDROID.md §9.2).

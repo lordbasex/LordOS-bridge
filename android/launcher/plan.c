@@ -193,6 +193,11 @@ int droid_dev_input(int devdir, uid_t owner, gid_t group) {
     return r ? -1 : 0;
 }
 
+int droid_pasta_ns(char *out, size_t n, pid_t pid, const char *ns) {
+    if (!out || !ns || pid <= 1 || (strcmp(ns, "user") && strcmp(ns, "net"))) return -1;
+    int k = snprintf(out, n, "/proc/%d/ns/%s", (int)pid, ns);
+    return k > 0 && (size_t)k < n ? 0 : -1;
+}
 int droid_pasta_argv(const char **argv, size_t max, const char *ids, const char *userns, const char *netns) {
     /* --dhcp-dns: in pasta mode DHCP carries no DNS servers unless asked (Android reads them only from DHCP) */
     const char *const a[] = { "pasta", "-f", "-q", "--runas", ids, "--config-net", "-I", "eth0", "--ipv4-only",
