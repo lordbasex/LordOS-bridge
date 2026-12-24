@@ -8,7 +8,7 @@
 # first line says which. Starts Android for <uid> and checks:
 #   1. eth0 is up in the container, pasta runs as Android's base uid in its own cgroup, and under AppArmor it is
 #      confined by its profile in enforce mode and nothing was denied to it;
-#   2. from Android: an address on the internet and a name answer;
+#   2. from Android: an address on the internet and a name answer, and a download works;
 #   3. from Android: a listener on the host's 127.0.0.1 doesn't answer at 127.0.0.1, the gateway, the DNS address or
 #      the host's own address; one on an abstract socket of the host's isn't there; LordOS's sockets and the other
 #      person's folder aren't in its file tree; nothing of Android's listens on the host;
@@ -66,13 +66,17 @@ else bad "pasta isn't running in $SCOPE"; fi
 i=0
 while [ $i -lt 90 ] && ! "$LD" status "$U" 2>/dev/null | grep -q '^launcher=up'; do sleep 2; i=$((i + 1)); done
 [ $i -lt 90 ] && ok "Android's launcher is up" || bad "Android's launcher did not come up in 180 s"
-sh_in() { timeout 40 "$LD" shell "$U" "$@" 2>&1; }
+# LordOS pauses an Android nobody is using (android/cgroup.freeze), and a paused netd answers no connect(): thawed first
+thaw() { echo 0 >"/sys/fs/cgroup/system.slice/lordos-android-$U.service/android/cgroup.freeze"; }
+sh_in() { thaw; timeout 40 "$LD" shell "$U" "$1" 2>&1; }      # full paths: the caller's PATH may not have Android's
 
 # 2. outwards
 i=0
-while [ $i -lt 10 ] && ! sh_in ping -c1 -W3 1.1.1.1 | grep -q ' 0% packet loss'; do sleep 3; i=$((i + 1)); done
+while [ $i -lt 10 ] && ! sh_in "/system/bin/ping -c1 -W3 1.1.1.1" | grep -q ' 0% packet loss'; do sleep 3; i=$((i + 1)); done
 [ $i -lt 10 ] && ok "Android reaches the internet" || bad "ping 1.1.1.1 from Android"
-sh_in ping -c1 -W5 deb.debian.org | grep -q ' 0% packet loss' && ok "Android resolves names" || bad "DNS from Android"
+sh_in "/system/bin/ping -c1 -W5 deb.debian.org" | grep -q ' 0% packet loss' && ok "Android resolves names" || bad "DNS from Android"
+sh_in "/system/bin/curl -sS -m 20 -o /dev/null -w code=%{http_code} http://deb.debian.org/debian/" | grep -q 'code=200' &&
+    ok "Android downloads over TCP" || bad "HTTP from Android"
 
 # 3. nothing of the host's
 cat >"$T/listen.py" <<'P'
@@ -90,13 +94,21 @@ GW=$(ip -4 route show default | awk '{ print $3; exit }')
 HOST=${A%%/*}
 [ -n "$PORT" ] && timeout 3 python3 -I -c "import socket;s=socket.create_connection(('127.0.0.1',$PORT),2);assert s.recv(9)==b'LBR-HOST\n'" &&
     ok "the probe listener answers on the host" || bad "the probe listener doesn't answer on the host"
-sh_in 'command -v nc' | grep -q nc || bad "no nc in Android: the next checks prove nothing"
+# the probe can tell: the same nc gets the answer of a listener inside Android
+"$LD" shell "$U" "echo LBR-HOST | /system/bin/nc -l -s 127.0.0.1 -p 5599" >/dev/null 2>&1 </dev/null & N=$!
+sleep 3
+thaw
+timeout 20 "$LD" shell "$U" "/system/bin/sleep 2 | /system/bin/nc -w 3 127.0.0.1 5599" 2>&1 | grep -q LBR-HOST &&
+    ok "nc in Android reads a listener of Android's own" || bad "nc in Android doesn't work: the next checks prove nothing"
+kill $N 2>/dev/null
 for a in 127.0.0.1 "$GW" 169.254.0.53 "$HOST"; do
-    out=$(sh_in "nc -w 3 $a $PORT </dev/null")
+    out=$(sh_in "/system/bin/sleep 2 | /system/bin/nc -w 3 $a $PORT")
     case "$out" in *LBR-HOST*) bad "Android reached the host's 127.0.0.1:$PORT at $a" ;; *) ok "the host's 127.0.0.1 doesn't answer at $a" ;; esac
 done
 grep -q '@lbr-net-probe' /proc/net/unix || bad "the abstract probe socket isn't on the host"
-sh_in 'cat /proc/net/unix' | grep -q '@lbr-net-probe' && bad "Android sees the host's abstract sockets" || ok "Android doesn't see the host's abstract sockets"
+ux=$(sh_in '/system/bin/cat /proc/net/unix')
+echo "$ux" | grep -q '/dev/socket' || bad "can't read Android's /proc/net/unix"
+echo "$ux" | grep -q '@lbr-net-probe' && bad "Android sees the host's abstract sockets" || ok "Android doesn't see the host's abstract sockets"
 R=/proc/$PID/root
 seen=
 for p in "/run/user/$U" /run/lordos /run/lordos-android /home /var/lib/lordos /run/dbus /run/systemd /run/cups; do
