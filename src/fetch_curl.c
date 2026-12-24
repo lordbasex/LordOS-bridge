@@ -92,7 +92,7 @@ static int curl_get(void *ud, const char *url, uint64_t from, LbHttp *h, int (*h
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "lordos-bridge/0.0.2");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "lordos-bridge/0.0.3");
     curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, NULL);           /* the bytes on the wire are the file */
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     if (from) {

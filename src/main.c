@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define LB_VERSION "0.0.2"
+#define LB_VERSION "0.0.3"
 
 static void json_str(const char *s) {
     putchar('"');
