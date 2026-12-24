@@ -1,11 +1,13 @@
 # packaging/
 
-Debian packaging (Debian 13 "trixie", amd64 and arm64). Two packages, kept apart:
+Debian packaging (Debian 13 "trixie", amd64 and arm64). Three packages, kept apart:
 
 - **`lordos-bridge`** (not packaged yet): the command, at `/usr/lib/lordos/bin/lordos-bridge`, and its documents.
 - **`lordos-bridge-android`** ([lordos-bridge-android/](lordos-bridge-android/)): the Android launcher that LordOS's
   stage A1 runs. Settings → Android installs it by name (`pkg-install lordos-bridge-android`, LordOS
   `sdk/androidsys.js`) from the LordOS APT repository.
+- **`lordos-android-image`** ([lordos-android-image/](lordos-android-image/)): the Android images that
+  `lordos-bridge-android` depends on, amd64 only. Settings → Android installs both in one `pkg-install`.
 
 ## lordos-bridge-android
 
@@ -23,20 +25,24 @@ and executable; `build.sh` checks the same in the built `.deb`.
 What it does **not** contain, on purpose:
 
 - **No maintainer scripts.** Installing it loads no kernel module and starts nothing. Every root step stays in LordOS's
-  `admin.c`: `android-binder` (modprobe), `android-image-get`/`-install` (the images), `android-start`/`-stop`/`-freeze`,
-  `android-remove`.
+  `admin.c`: `android-binder` (modprobe), `android-start`/`-stop`/`-freeze`, `android-remove`. The images come in
+  `lordos-android-image` (below).
 - **No systemd unit files.** `lord-droid start <uid>` creates `lordos-android-<uid>.service` itself with
   `systemd-run --collect` (a transient unit that goes away when it stops).
 - **No folders under `/var` or `/run`.** `/var/lib/lordos/android/` (with `images/` and `<uid>/`) is made and checked by
   admin.c and lord-droid (root's, mode 0755, never writable by others); `/run/lordos-android/<uid>/state` by
-  lord-droid at start. Removing the package therefore leaves the images and each person's Android data: they go only
-  through Settings → Android → Remove (`android-remove data|all`).
+  lord-droid at start. Removing the package therefore leaves each person's Android data: it goes only through
+  Settings → Android → Remove (`android-remove data|all`). The two image files belong to `lordos-android-image`
+  and go when that package is removed.
 - **Not `droidhal`** (the sensors and location prototype, stage A3) nor the `lordos-bridge` command.
 
 Depends: libc6 (from `dpkg-shlibdeps`), `passt` (`/usr/bin/pasta`), `iproute2` (`/usr/sbin/ip`), `util-linux`
 (`/usr/bin/nsenter`), `systemd` (`systemd-run`, `systemctl`, `journalctl`): the fixed programs lord-droid runs. And
-`lordos (>= 0.8.10.1+ws233)`, the first LordOS test build with stage A1; the final lower bound is decided at release
-(`--lordos-min`).
+`lordos (>= 0.8.10.3)`, the first LordOS whose Settings → Android → Remove Android Completely leaves the images to the
+package engine (an older one's `android-remove all` deletes `/var/lib/lordos/android/images`, the files of
+`lordos-android-image`, behind dpkg); a test build against an earlier LordOS test build passes its own `--lordos-min`. And `lordos-android-image (>= 17.0~b25b), lordos-android-image (<< 18~)`: the image series this
+`lord-droid` was tested with. dpkg enforces a version range only for Depends, so the bridge and an image of another
+Android series never land together; the next series is a new bridge with a new range.
 
 The person-to-root step (decision B, approved by the maintainer on 2026-12-08): `lord-droid run`, the root supervisor
 of a running Android, listens on `/run/lordos-android/<uid>/ctl.sock` (the person's, mode 0600, SO_PEERCRED checked) and
@@ -70,3 +76,51 @@ packaging/lordos-bridge-android/build.sh --suffix +ws233 <output folder>       #
 - Needs `make`, a C compiler, `dpkg-dev`, `binutils` and `git`.
 
 The package is published in the LordOS APT repository with LordOS's release (`tools/release/apt-repo.sh` in LordOS).
+
+## lordos-android-image
+
+What it installs (amd64 only; the images are x86_64):
+
+| Path | Mode | Read by |
+|---|---|---|
+| `/var/lib/lordos/android/images/system.img` | `0644 root:root` | `lord-droid`, which mounts it read-only for each person's container (`DROID_IMAGES`, `android/launcher/droid.h`) |
+| `/var/lib/lordos/android/images/vendor.img` | `0644 root:root` | the same |
+| `/usr/share/doc/lordos-android-image/{copyright,changelog.gz}` | `0644` | |
+
+Data only: no maintainer scripts, no Depends. `lord-droid` still writes its `.image-info` record in that folder; dpkg
+doesn't own it, so it stays after a removal and shows nothing once the images are gone. Files in that folder that
+belong to no package (images copied by hand on a test machine) are replaced by dpkg when the package is installed.
+
+Version: `<android>.0~b<build>` for a test build of the image (`17.0~b25b`, the b25b image QA rounds 14 and 15 ran),
+`<android>.0+b<build>` for a signed release (`17.0+b26`). `~` sorts before the plain version and `+` after it, so
+`17.0~b25b << 17.0+b26 << 17.0+b27 << 18~`: every release replaces every test build and stays in the bridge's range, and
+a test build made later (`17.0~b27`) never replaces a release. The build number is the one LordOS's Settings shows
+(`ro.lordos.image.build`). A new image does not need a new bridge as long as it stays
+in the bridge's range.
+
+### Building
+
+```sh
+packaging/lordos-android-image/build.sh <sign.sh's output folder> <output folder>          # a release: 17.0+b26
+packaging/lordos-android-image/build.sh --test-keys <image folder> <output folder>         # a test build: 17.0~b26
+#   <image folder>  what build-host.sh collect or sign.sh leaves in dist/: lordos-android[-TEST]-{system,vendor}.img
+#                   and SHA256SUMS listing both
+#   --version V     needed only for images without a build number (before b26); one that disagrees with the image is refused
+#   --test-keys     required for images signed with the AOSP test keys (ro.build.tags=test-keys), refused otherwise;
+#                   without it the image must be a user build with ro.build.tags=release-keys
+#   --commit REV    the commit whose control.in, copyright and time are used (HEAD by default)
+```
+
+- Each image is checked against `SHA256SUMS` while it is copied into the package, and again after it is unpacked
+  from the built `.deb`. The Android major of `--version` must match `ro.build.version.release` in the system image
+  (read with `debugfs`, no mount and no root).
+- The `.deb` must stay under 4 GiB (LordOS's package engine keeps a `.deb`'s size in 32 bits); a bigger one is refused.
+- Reproducible: `SOURCE_DATE_EPOCH` is the commit's time, owner, modes and times are fixed, and xz runs with preset 9
+  and more than one thread, so the same images and commit give the same `.deb`.
+- The images are large: the staging folder is made under `$TMPDIR`, which must have room for them (not a small
+  tmpfs). xz -9 on a 2.7 GB image takes several minutes.
+- Lintian runs (errors and warnings fail the build) when it is installed.
+- Needs `dpkg-dev`, `e2fsprogs` (`debugfs`) and `git`.
+
+The package is published in the LordOS APT repository only when the image changes (`tools/release/apt-repo.sh` in
+LordOS), and an image of a new Android series only together with the bridge whose range accepts it.
